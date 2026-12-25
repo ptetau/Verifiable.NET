@@ -11,13 +11,14 @@ using Verifiable.Shared;
 namespace Verifiable.Analyzers;
 
 /// <summary>
-/// The stored members a constructor may leave at a default that breaks their type, by documentation ID (#366). Another
+/// The stored members a constructor may leave at a default that breaks their type, each as its documentation ID and, where
+/// that depends on the caller, <c>|</c> and the condition (<see cref="StorageAnalysis.Risk"/>) (#366). Another
 /// assembly cannot see an initializer, a private member or a constructor's body, so the library's build records this set
 /// for each constructor (<see cref="Kind"/>), and a caller takes a constructor with no record as unknown.
 /// </summary>
 internal static class ConstructionSets
 {
-    /// <summary>The entry kind. Its value is <c>;</c> and then the IDs, separated by <c>;</c>, so it is never empty.</summary>
+    /// <summary>The entry kind. Its value is <c>;</c> and then the items, separated by <c>;</c>, so it is never empty.</summary>
     internal const string Kind = "Unset";
 
     private static readonly ConditionalWeakTable<IAssemblySymbol, Dictionary<string, string>> Records = new();
@@ -27,7 +28,15 @@ internal static class ConstructionSets
     /// <paramref name="own"/> false, members a type of this compilation declares are left out: they are judged where they
     /// are declared and made. A <see langword="required"/> member is left out where C# makes the caller set it.
     /// </summary>
-    internal static ImmutableHashSet<string>? LeftBy(IMethodSymbol constructor, Compilation compilation, bool own, CancellationToken cancellationToken)
+    internal static ImmutableHashSet<string>? LeftBy(IMethodSymbol constructor, Compilation compilation, bool own, CancellationToken cancellationToken) =>
+        LeftBy(constructor, compilation, own, [with(SymbolEqualityComparer.Default)], cancellationToken);
+
+    /// <summary>The member ID of an item.</summary>
+    internal static string IdOf(string item) => item.Split('|')[0];
+
+    /// <summary><paramref name="chain"/> holds the constructors being followed: one met again is in a circle (CS0768), so not known.</summary>
+    private static ImmutableHashSet<string>? LeftBy(IMethodSymbol constructor, Compilation compilation, bool own, HashSet<IMethodSymbol> chain,
+        CancellationToken cancellationToken)
     {
         var definition = constructor.OriginalDefinition;
         if (IsTrusted(definition, compilation))
@@ -36,7 +45,7 @@ internal static class ConstructionSets
         }
 
         return SymbolEqualityComparer.Default.Equals(definition.ContainingAssembly, compilation.Assembly)
-            ? LeftBySource(constructor, compilation, own, cancellationToken)
+            ? LeftBySource(constructor, compilation, own, chain, cancellationToken)
             : Recorded(definition);
     }
 
@@ -60,50 +69,79 @@ internal static class ConstructionSets
             : null;
     }
 
-    private static ImmutableHashSet<string>? LeftBySource(IMethodSymbol constructor, Compilation compilation, bool own, CancellationToken cancellationToken)
+    private static ImmutableHashSet<string>? LeftBySource(IMethodSymbol constructor, Compilation compilation, bool own,
+        HashSet<IMethodSymbol> chain, CancellationToken cancellationToken)
     {
         var chained = Chained(constructor, compilation, cancellationToken, out var toThis);
-        var left = chained is null ? ImmutableHashSet<string>.Empty : LeftBy(chained, compilation, own, cancellationToken);
-        if (left is null || (chained is null && !toThis && HasUnknownBase(constructor.ContainingType, compilation)))
+        if (!chain.Add(constructor) || (chained.Count == 0 && !toThis && HasUnknownBase(constructor.ContainingType, compilation)))
         {
             return null;
         }
 
+        var left = ImmutableHashSet<string>.Empty.WithComparer(StringComparer.Ordinal);
+        foreach (var first in chained)
+        {
+            if (LeftBy(first, compilation, own, chain, cancellationToken) is not { } before)
+            {
+                return null;
+            }
+
+            left = left.Union(before);
+        }
+
+        chain.Remove(constructor);
         bool Assigns(ISymbol member) => ConstructorAssignment.Assigns(constructor, member, compilation, cancellationToken);
-        left = left.Except(Members(constructor.ContainingType).Where(Assigns).Select(Id));
+        var assigned = Members(constructor.ContainingType).Where(Assigns).Select(Id).ToImmutableHashSet(StringComparer.Ordinal);
+        left = left.Except(left.Where(item => assigned.Contains(IdOf(item))).ToList());
         if (own && !toThis)
         {
             left = left.Union(Members(constructor.ContainingType, inherited: false)
-                .Where(m => IsOwnUnset(constructor, m, cancellationToken) && !Assigns(m)).Select(Id));
+                .Where(m => !Assigns(m)).SelectMany(m => OwnUnset(constructor, m, compilation, cancellationToken)));
         }
 
-        // [SetsRequiredMembers] lets the caller leave out what C# would have made it set.
         return StorageAnalysis.SetsRequiredMembers(constructor)
-            ? left.Union(Members(constructor.ContainingType.BaseType)
-                .Where(m => StorageAnalysis.IsRequired(m) && !StorageAnalysis.HasInitializer(m, cancellationToken) && !Assigns(m)).Select(Id))
+            ? left.Union(RequiredUnset(constructor, compilation, own, cancellationToken))
             : left;
     }
 
-    private static bool IsOwnUnset(IMethodSymbol constructor, ISymbol member, CancellationToken cancellationToken)
-    {
-        if (StorageAnalysis.StoredType(member) is not { } type || !StorageAnalysis.MayBreak(type))
-        {
-            return false;
-        }
+    /// <summary>
+    /// [SetsRequiredMembers] lets the caller leave out what C# would have made it set, in its own type too, when the
+    /// constructor it chains to did not have to set it. This compilation's own members are judged where they are declared.
+    /// </summary>
+    private static IEnumerable<string> RequiredUnset(IMethodSymbol constructor, Compilation compilation, bool own, CancellationToken cancellationToken) =>
+        Members(constructor.ContainingType)
+            .Where(m => StorageAnalysis.IsRequired(m) && (own || !SymbolEqualityComparer.Default.Equals(m.ContainingAssembly, compilation.Assembly)) &&
+                !StorageAnalysis.HasInitializer(m, cancellationToken) && !ConstructorAssignment.Assigns(constructor, m, compilation, cancellationToken))
+            .SelectMany(m => Item(m, m is IFieldSymbol field ? field.Type : ((IPropertySymbol)m).Type, compilation));
 
-        if (StorageAnalysis.IsRequired(member) && !StorageAnalysis.SetsRequiredMembers(constructor))
+    private static IEnumerable<string> OwnUnset(IMethodSymbol constructor, ISymbol member, Compilation compilation, CancellationToken cancellationToken)
+    {
+        if (StorageAnalysis.StoredType(member) is not { } type ||
+            StorageAnalysis.IsRequired(member) && !StorageAnalysis.SetsRequiredMembers(constructor))
         {
-            return false;
+            return [];
         }
 
         // A copy constructor runs no initializer, and neither does the compiler's constructor of a struct.
         var runsInitializers = !StorageAnalysis.IsCopyConstructor(constructor) &&
             !(constructor.IsImplicitlyDeclared && constructor.ContainingType.IsValueType);
-        return !runsInitializers || !StorageAnalysis.HasInitializer(member, cancellationToken);
+        return runsInitializers && StorageAnalysis.HasInitializer(member, cancellationToken) ? [] : Item(member, type, compilation);
     }
 
-    /// <summary>The constructor <paramref name="constructor"/> runs first: its <c>this(...)</c> or <c>base(...)</c>.</summary>
-    private static IMethodSymbol? Chained(IMethodSymbol constructor, Compilation compilation, CancellationToken cancellationToken, out bool toThis)
+    private static IEnumerable<string> Item(ISymbol member, ITypeSymbol type, Compilation compilation) =>
+        StorageAnalysis.Risk(member, type, compilation) switch
+        {
+            null => [],
+            "" => [Id(member)],
+            var condition => [Id(member) + "|" + condition],
+        };
+
+    /// <summary>
+    /// The constructors <paramref name="constructor"/> may run first: its <c>this(...)</c> or <c>base(...)</c>. A base
+    /// call that is not written binds a constructor that takes no argument, or one whose parameters are all optional or
+    /// <see langword="params"/>: where there are several, all are followed.
+    /// </summary>
+    private static List<IMethodSymbol> Chained(IMethodSymbol constructor, Compilation compilation, CancellationToken cancellationToken, out bool toThis)
     {
         toThis = false;
         var written = constructor.DeclaringSyntaxReferences.Select(r => r.GetSyntax(cancellationToken)).Select(syntax => syntax switch
@@ -119,15 +157,21 @@ internal static class ConstructionSets
             if (toThis && named.IsImplicitlyDeclared)
             {
                 toThis = false;
-                return null;
+                return [];
             }
 
-            return named;
+            return [named];
         }
 
-        return HasBase(constructor.ContainingType)
-            ? constructor.ContainingType.BaseType!.InstanceConstructors.FirstOrDefault(c => c.Parameters.IsEmpty)
-            : null;
+        if (!HasBase(constructor.ContainingType))
+        {
+            return [];
+        }
+
+        var bound = constructor.ContainingType.BaseType!.InstanceConstructors
+            .Where(c => c.Parameters.All(static p => p.IsOptional || p.IsParams)).ToList();
+        var parameterless = bound.Where(static c => c.Parameters.IsEmpty).ToList();
+        return parameterless.Count > 0 ? parameterless : bound;
     }
 
     private static bool HasBase(INamedTypeSymbol type) =>

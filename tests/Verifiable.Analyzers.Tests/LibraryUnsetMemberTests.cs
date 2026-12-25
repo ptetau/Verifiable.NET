@@ -25,7 +25,7 @@ public class LibraryUnsetMemberTests
     public enum MemberKind
     {
         InitProperty, Field, Required, SetByCaller, LibraryInitializer, ConstructorSets, ConstructorSetsOnOnePath,
-        SetsRequiredMembersUnset, PrivateSetter, PrivateFieldRead, Nullable, ThenWith,
+        SetsRequiredMembersUnset, SetsRequiredThroughThis, PrivateSetter, PrivateFieldRead, Nullable, ThenWith,
     }
 
     public enum TypeForm
@@ -43,6 +43,7 @@ public class LibraryUnsetMemberTests
         [MemberKind.ConstructorSets] = false,
         [MemberKind.ConstructorSetsOnOnePath] = true,
         [MemberKind.SetsRequiredMembersUnset] = true,
+        [MemberKind.SetsRequiredThroughThis] = true,
         [MemberKind.PrivateSetter] = true,
         [MemberKind.PrivateFieldRead] = true,
         [MemberKind.Nullable] = false,
@@ -57,7 +58,8 @@ public class LibraryUnsetMemberTests
         // Not C#: a generic library cannot make a T, a struct has no derived type, and only a record has `with`.
         public bool Exists =>
             !(IsGeneric && Member is MemberKind.LibraryInitializer or MemberKind.ConstructorSets or MemberKind.ConstructorSetsOnOnePath) &&
-            !(Member == MemberKind.ThenWith && Form is TypeForm.Class);
+            !(Member == MemberKind.ThenWith && Form is TypeForm.Class) &&
+            !(Member == MemberKind.SetsRequiredThroughThis && Form is TypeForm.LibraryDerived or TypeForm.CallerDerived);
 
         private string Declared(string name)
         {
@@ -70,6 +72,7 @@ public class LibraryUnsetMemberTests
                 MemberKind.ConstructorSets => $"public {type} S {{ get; init; }} public {name}() {{ S = new Square(1); }}",
                 MemberKind.ConstructorSetsOnOnePath => $"public {type} S {{ get; init; }} public {name}() {{ if (Flag.Off) {{ S = new Square(1); }} }}",
                 MemberKind.SetsRequiredMembersUnset => $"public required {type} S {{ get; init; }} [System.Diagnostics.CodeAnalysis.SetsRequiredMembers] public {name}() {{ }}",
+                MemberKind.SetsRequiredThroughThis => $"public required {type} S {{ get; init; }} public {name}() {{ }} [System.Diagnostics.CodeAnalysis.SetsRequiredMembers] public {name}(int x) : this() {{ }}",
                 MemberKind.PrivateSetter => $"public {type} S {{ get; private set; }}",
                 MemberKind.PrivateFieldRead => $"private readonly {type} _s; public {type} S => _s;",
                 MemberKind.Nullable => $"public {type}? S {{ get; init; }}",
@@ -111,6 +114,7 @@ public class LibraryUnsetMemberTests
             var creation = Member switch
             {
                 MemberKind.Required or MemberKind.SetByCaller => $"new {made} {{ S = new Square(1) }}",
+                MemberKind.SetsRequiredThroughThis => $"new {made}(1)",
                 MemberKind.ThenWith => $"new {made}() with {{ S = new Square(1) }}",
                 _ => $"new {made}()",
             };
@@ -150,12 +154,17 @@ public class LibraryUnsetMemberTests
     }
 
     /// <summary>The names of the members of the consumer that this rule's <c>VER008</c> is reported in; other rules of a struct aside.</summary>
-    private static async Task<List<string>> RefusedIn(CSharpCompilation compilation, bool optIn)
+    private static async Task<List<string>> RefusedIn(CSharpCompilation compilation, bool optIn, string? setting = null)
     {
         var properties = new Dictionary<string, string>(AnalyzerTestHarness.CheckedBuild, StringComparer.Ordinal);
         if (optIn)
         {
             properties["build_property.VerifiableEnforceInboundBoundary"] = "true";
+        }
+
+        if (setting is not null)
+        {
+            properties[setting] = "true";
         }
 
         var diagnostics = await compilation.WithAnalyzers(
@@ -256,5 +265,99 @@ public class LibraryUnsetMemberTests
             library);
 
         Assert.Equal(["B"], await RefusedIn(consumer, optIn: false));
+    }
+
+    [Theory]
+    [InlineData("private System.TimeSpan _x;", false)]
+    [InlineData("private System.Guid _x;", false)]
+    [InlineData("private System.DateTimeOffset _x;", false)]
+    [InlineData("private System.Threading.CancellationToken _x;", false)]
+    [InlineData("private int _x;", false)]
+    [InlineData("private (int, string?) _x;", false)]
+    [InlineData("private Ints _x;", false)]
+    [InlineData("private System.Collections.Immutable.ImmutableArray<int> _x;", false)]
+    [InlineData("private One _x;", false)]
+    [InlineData("private Square _x;", true)]
+    [InlineData("private (Square, int) _x;", true)]
+    [InlineData("private Wrap _x;", true)]
+    public async Task AMemberOnlyTheLibrarySeesIsJudgedByItsType(string member, bool refused)
+    {
+        var (_, library) = Library(
+            "#pragma warning disable CS0169, CS8618\n" + Shared +
+            "public struct Wrap { public Square S; }\npublic struct Ints { public int A; }\npublic enum One { First = 1 }\n" +
+            $"[Verifiable] public sealed class H {{ {member} }}");
+        var consumer = Consumer("[Verifiable] public static class Probe {\n public static object Make() => new H(); }", library);
+
+        Assert.Equal(refused, (await RefusedIn(consumer, optIn: false)).Count > 0);
+    }
+
+    [Theory]
+    [InlineData("build_property.VerifiableNonDefaultImmutableArrays", "System.Collections.Immutable.ImmutableArray<int>")]
+    [InlineData("build_property.VerifiableClosedEnums", "One")]
+    public async Task ASettingOfTheConsumerDecides(string setting, string type)
+    {
+        var (_, library) = Library($"#pragma warning disable CS0169\npublic enum One {{ First = 1 }}\n[Verifiable] public sealed class H {{ private {type} _x; }}");
+        var consumer = Consumer("[Verifiable] public static class Probe {\n public static object Make() => new H(); }", library);
+
+        Assert.Equal(["Make"], await RefusedIn(consumer, optIn: false, setting));
+    }
+
+    [Fact]
+    public async Task AMemberOfATypeParameterIsJudgedByTheArgument()
+    {
+        var (_, library) = Library("#pragma warning disable CS0169, CS8618\n" + Shared + "[Verifiable] public class Gen<T> { private T _last; }\n[Verifiable] public sealed class Sub : Gen<int>;");
+        var consumer = Consumer(
+            """
+            [Verifiable] public static class Probe {
+             public static object A() => new Gen<int>();
+             public static object B() => new Gen<Square>();
+             public static object C() => new Sub(); }
+            """,
+            library);
+
+        Assert.Equal(["B"], await RefusedIn(consumer, optIn: false));
+    }
+
+    [Fact]
+    public async Task ABaseConstructorThatCSharpBindsWithNoArgumentsIsFollowed()
+    {
+        var (_, library) = Library(
+            "[Verifiable] public class Optional { public Optional(int x = 0) { } }\n[Verifiable] public class Many { public Many(params int[] x) { } }\n" +
+            "[Verifiable] public class Od : Optional { public Od() { } }\n[Verifiable] public class Od2 : Optional;\n[Verifiable] public class Pd : Many;");
+        var consumer = Consumer(
+            """
+            [Verifiable] public class Mine : Optional;
+            [Verifiable] public static class Probe {
+             public static object A() => new Od();
+             public static object B() => new Od2();
+             public static object C() => new Pd();
+             public static object D() => new Mine(); }
+            """,
+            library);
+
+        Assert.Empty(await RefusedIn(consumer, optIn: false));
+    }
+
+    [Fact]
+    public void ConstructorsThatChainInACircleAreNotKnown()
+    {
+        var compiled = AnalyzerTestHarness.LibraryCompilation(
+            "public class C { public C() : this(1) { } public C(int x) : this() { } }", "Lib", buildProperties: null,
+            AnalyzerTestHarness.CreateLibraryGenerators(), extraReferences: null);
+
+        Assert.Equal(["CS0768"], compiled.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id).Distinct(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task ThePlainMessageSaysWhoCanSetTheMember()
+    {
+        var (_, library) = Library("#pragma warning disable CS0169, CS8618\n" + Shared + "[Verifiable] public sealed class H { private Square _x; }");
+        var consumer = Consumer("[Verifiable] public static class Probe {\n public static object Make() => new H(); }", library);
+
+        var diagnostics = await consumer.WithAnalyzers(
+            [new InboundBoundaryAnalyzer()],
+            new AnalyzerOptions(additionalFiles: [], AnalyzerTestHarness.GeneratorOptions(AnalyzerTestHarness.CheckedBuild))).GetAllDiagnosticsAsync();
+
+        Assert.Contains("only the library can set it", Message(Assert.Single(diagnostics, d => d.Id == "VER008")), StringComparison.Ordinal);
     }
 }

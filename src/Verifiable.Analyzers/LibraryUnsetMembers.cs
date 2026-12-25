@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -80,16 +81,62 @@ internal static class LibraryUnsetMembers
             .ToImmutableHashSet(StringComparer.Ordinal);
         var settings = CageEntryContract.SettingsFor(ctx.Options, creation.Syntax.SyntaxTree);
         var members = ConstructionSets.Members(type).ToList();
-        foreach (var id in left.Except(set).OrderBy(i => i, StringComparer.Ordinal))
+        foreach (var item in left.OrderBy(i => i, StringComparer.Ordinal))
         {
+            var id = ConstructionSets.IdOf(item);
             var member = members.Find(m => string.Equals(ConstructionSets.Id(m), id, StringComparison.Ordinal));
-            var stored = member switch { IFieldSymbol field => field.Type, IPropertySymbol property => property.Type, _ => null };
-            if (member is null || stored is null || StorageAnalysis.DefaultMayBreakAFact(member, stored, settings))
+            if (!set.Contains(id) && MayBreak(member, item.Substring(id.Length).TrimStart('|'), type, settings))
             {
-                return $"a value with `new` that leaves `{id.Substring(id.LastIndexOf('.') + 1)}` unset (it starts as `default`)";
+                var who = IsSettable(member, ctx.Compilation) ? string.Empty : "; only the library can set it";
+                return $"a value with `new` that leaves `{id.Substring(id.LastIndexOf('.') + 1)}` unset (it starts as `default`{who})";
             }
         }
 
         return null;
     }
+
+    /// <summary>A member seen here is judged by its type; one only the library sees, by the condition it recorded.</summary>
+    private static bool MayBreak(ISymbol? member, string condition, INamedTypeSymbol type, CageEntrySettings settings)
+    {
+        if ((member switch { IFieldSymbol field => field.Type, IPropertySymbol property => property.Type, _ => null }) is { } stored)
+        {
+            return StorageAnalysis.DefaultMayBreakAFact(member!, stored, settings);
+        }
+
+        if (condition.StartsWith("p:", StringComparison.Ordinal))
+        {
+            var parts = condition.Substring(2).Split('#');
+            var argument = Argument(type, parts[0], int.Parse(parts[1], CultureInfo.InvariantCulture), out var parameter);
+            return argument is null || CageEntryContract.IsNonNull(argument, parameter!) || CageEntryContract.IsNonDefaultable(argument, settings);
+        }
+
+        return condition.Length == 0 ||
+            settings.ClosedEnums && condition.IndexOf('e') >= 0 ||
+            settings.NonDefaultArrays && condition.IndexOf('a') >= 0;
+    }
+
+    private static ITypeSymbol? Argument(INamedTypeSymbol type, string owner, int ordinal, out ITypeParameterSymbol? parameter)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            for (var declaring = current; declaring is not null; declaring = declaring.ContainingType)
+            {
+                if (string.Equals(declaring.OriginalDefinition.GetDocumentationCommentId(), owner, StringComparison.Ordinal))
+                {
+                    parameter = declaring.TypeParameters[ordinal];
+                    return declaring.TypeArguments[ordinal];
+                }
+            }
+        }
+
+        parameter = null;
+        return null;
+    }
+
+    private static bool IsSettable(ISymbol? member, Compilation compilation) => member switch
+    {
+        IFieldSymbol field => !field.IsReadOnly && compilation.IsSymbolAccessibleWithin(field, compilation.Assembly),
+        IPropertySymbol { SetMethod: { } setter } => compilation.IsSymbolAccessibleWithin(setter, compilation.Assembly),
+        _ => false,
+    };
 }
