@@ -63,29 +63,14 @@ internal static partial class StorageAnalysis
 
     private static bool IsNonDefaultableCore(ITypeSymbol type, CageEntrySettings settings, Dictionary<ITypeSymbol, int> visited, int depth)
     {
-        if (!IsFollowed(type, visited, depth))
+        if (!IsFollowed(type, visited, depth) || type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
         {
             return false;
         }
 
-        if (type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        if (DecidedByType(type, settings) is { } decided)
         {
-            return false;
-        }
-
-        if (ClosedEnumValues(type, settings.ClosedEnums) is { } values)
-        {
-            return !values.Contains(BigInteger.Zero);
-        }
-
-        if (IsImmutableArrayType(type))
-        {
-            return settings.NonDefaultArrays;
-        }
-
-        if (TryGetConstrainedUnderlying(type, out _, out _) || GetInvariantMembers(type).Count > 0)
-        {
-            return true;
+            return decided;
         }
 
         if (type is INamedTypeSymbol { IsTupleType: true } tuple)
@@ -99,6 +84,22 @@ internal static partial class StorageAnalysis
         }
 
         return InstanceFields(type).Any(field => IsUnsafeDefaultField(field, settings, visited, depth));
+    }
+
+    /// <summary>The answer where the type itself gives it: a closed enum, an <c>ImmutableArray</c> or a type with a rule.</summary>
+    private static bool? DecidedByType(ITypeSymbol type, CageEntrySettings settings)
+    {
+        if (ClosedEnumValues(type, settings.ClosedEnums) is { } values)
+        {
+            return !values.Contains(BigInteger.Zero);
+        }
+
+        if (IsImmutableArrayType(type))
+        {
+            return settings.NonDefaultArrays;
+        }
+
+        return TryGetConstrainedUnderlying(type, out _, out _) || GetInvariantMembers(type).Count > 0 ? true : null;
     }
 
     /// <summary>
@@ -181,29 +182,16 @@ internal static partial class StorageAnalysis
 
     internal static bool TryGetConstrainedUnderlying(ITypeSymbol type, out ITypeSymbol? underlying, out string? description)
     {
-        if (type is INamedTypeSymbol named)
-        {
-            foreach (var attr in named.GetAttributes())
-            {
-                if (attr.AttributeClass is { IsGenericType: true, TypeArguments.Length: 1 } ac)
-                {
-                    var defName = Verifiable.Shared.CheckedCodeRules.ContractsName(ac.ConstructedFrom);
-                    if (defName is "Verifiable.Contracts.TypeAliasAttribute<TUnderlying>" or "Verifiable.Contracts.RefinedAttribute<TUnderlying>")
-                    {
-                        underlying = ac.TypeArguments[0];
-                        description = attr.ConstructorArguments.Length >= 1
-                            ? attr.ConstructorArguments[0].Value as string
-                            : null;
-                        return true;
-                    }
-                }
-            }
-        }
-
-        underlying = null;
-        description = null;
-        return false;
+        var rule = (type as INamedTypeSymbol)?.GetAttributes().FirstOrDefault(IsConstraint);
+        underlying = rule?.AttributeClass?.TypeArguments[0];
+        description = rule is { ConstructorArguments.Length: >= 1 } ? rule.ConstructorArguments[0].Value as string : null;
+        return rule is not null;
     }
+
+    private static bool IsConstraint(AttributeData attribute) =>
+        attribute.AttributeClass is { IsGenericType: true, TypeArguments.Length: 1 } type &&
+        Verifiable.Shared.CheckedCodeRules.ContractsName(type.ConstructedFrom)
+            is "Verifiable.Contracts.TypeAliasAttribute<TUnderlying>" or "Verifiable.Contracts.RefinedAttribute<TUnderlying>";
 
     internal static IReadOnlyList<ISymbol> GetInvariantMembers(ITypeSymbol type)
     {
@@ -222,32 +210,19 @@ internal static partial class StorageAnalysis
         while (stack.Count > 0)
         {
             var cur = stack.Pop();
-            foreach (var m in cur.GetMembers().OfType<IMethodSymbol>())
-            {
-                if (!m.IsStatic &&
-                    m.MethodKind == MethodKind.Ordinary &&
-                    m.Parameters.Length == 0 &&
-                    m.ReturnType.SpecialType == SpecialType.System_Boolean &&
-                    HasAttribute(m, InvariantAttr))
-                {
-                    list.Add(m);
-                }
-            }
-
-            foreach (var p in cur.GetMembers().OfType<IPropertySymbol>())
-            {
-                if (!p.IsStatic &&
-                    !p.IsIndexer &&
-                    p.Type.SpecialType == SpecialType.System_Boolean &&
-                    HasAttribute(p, InvariantAttr))
-                {
-                    list.Add(p);
-                }
-            }
+            list.AddRange(cur.GetMembers().OfType<IMethodSymbol>().Where(IsInvariantMethod));
+            list.AddRange(cur.GetMembers().OfType<IPropertySymbol>().Where(IsInvariantProperty));
         }
 
         return list;
     }
+
+    private static bool IsInvariantMethod(IMethodSymbol method) =>
+        method is { IsStatic: false, MethodKind: MethodKind.Ordinary, Parameters.Length: 0, ReturnType.SpecialType: SpecialType.System_Boolean } &&
+        HasAttribute(method, InvariantAttr);
+
+    private static bool IsInvariantProperty(IPropertySymbol property) =>
+        property is { IsStatic: false, IsIndexer: false, Type.SpecialType: SpecialType.System_Boolean } && HasAttribute(property, InvariantAttr);
 
     /// <summary>
     /// Whether <paramref name="symbol"/> has the attribute. An attribute of namespace <c>Verifiable.Contracts</c> counts only

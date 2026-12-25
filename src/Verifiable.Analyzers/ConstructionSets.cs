@@ -97,7 +97,7 @@ internal static class ConstructionSets
         if (own && !toThis)
         {
             left = left.Union(Members(constructor.ContainingType, inherited: false)
-                .Where(m => !Assigns(m)).SelectMany(m => OwnUnset(constructor, m, compilation, cancellationToken)));
+                .Where(m => !Assigns(m)).SelectMany(m => OwnUnset(constructor, m, cancellationToken)));
         }
 
         return StorageAnalysis.SetsRequiredMembers(constructor)
@@ -118,10 +118,10 @@ internal static class ConstructionSets
 
         return Members(constructor.ContainingType)
             .Where(m => IsJudgedHere(m) && IsLeftOut(m))
-            .SelectMany(m => Item(m, m is IFieldSymbol field ? field.Type : ((IPropertySymbol)m).Type, compilation));
+            .SelectMany(m => Item(m, m is IFieldSymbol field ? field.Type : ((IPropertySymbol)m).Type));
     }
 
-    private static IEnumerable<string> OwnUnset(IMethodSymbol constructor, ISymbol member, Compilation compilation, CancellationToken cancellationToken)
+    private static IEnumerable<string> OwnUnset(IMethodSymbol constructor, ISymbol member, CancellationToken cancellationToken)
     {
         if (StorageAnalysis.StoredType(member) is not { } type ||
             StorageAnalysis.IsRequired(member) && !StorageAnalysis.SetsRequiredMembers(constructor))
@@ -132,14 +132,14 @@ internal static class ConstructionSets
         // A copy constructor runs no initializer, and neither does the compiler's constructor of a struct.
         var runsInitializers = !StorageAnalysis.IsCopyConstructor(constructor) &&
             !(constructor.IsImplicitlyDeclared && constructor.ContainingType.IsValueType);
-        return runsInitializers && StorageAnalysis.HasInitializer(member, cancellationToken) ? [] : Item(member, type, compilation);
+        return runsInitializers && StorageAnalysis.HasInitializer(member, cancellationToken) ? [] : Item(member, type);
     }
 
     /// <summary>
     /// The member as it is recorded: nothing when no caller's settings make its default break a fact, else its ID and, when
     /// that depends on the caller, the condition. A member typed by a type parameter names it, for the argument to be judged.
     /// </summary>
-    private static IEnumerable<string> Item(ISymbol member, ITypeSymbol type, Compilation compilation)
+    private static IEnumerable<string> Item(ISymbol member, ITypeSymbol type)
     {
         if (type is ITypeParameterSymbol { DeclaringType: { } owner } parameter && type.NullableAnnotation != NullableAnnotation.Annotated)
         {
