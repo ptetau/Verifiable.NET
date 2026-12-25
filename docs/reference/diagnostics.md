@@ -257,6 +257,8 @@ An `out` value of a failed `TryFrom` or `TryGetValue` is not refused here; the p
 
 **In code that is not verified: opt-in with `<VerifiableEnforceInboundBoundary>true</VerifiableEnforceInboundBoundary>`.** Unverified code may break the cage entry contract: the facts the prover assumes when a proved member starts. Any caller that is not proved counts, including Candidate, `[PureAxiom]` and `[Ghost]` code. It is reported when such code:
 
+An argument also counts where C# does not know whether it is null: from code where nullable annotations are off (the calling file, or a library), or after `!`. Enable nullable there, or check the value (`?? throw`).
+
 - calls an `[InboundPort]` method, or any member guarded by `Spec.Requires` (generated `ReadUnchecked` too), directly;
 - passes a proved member a value that may be `null`, an undeclared value of a closed enum, or a `default` `ImmutableArray`, itself or in a part up to eight down (the deepest the proof assumes anything of), the `Value` of a `Result` included;
 - constructs or mutates an `[Invariant]` type outside the generated `*Port` / `*Gate` wrappers;

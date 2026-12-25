@@ -264,7 +264,7 @@ internal sealed class StructuralModel
             return null;
         }
 
-        foreach (var argument in named.TypeArguments)
+        foreach (var argument in CfgSsaLowerer.AllTypeArguments(named))
         {
             if (ComputeEqualityReason(argument, viaOperator: false, seen) is { } argumentReason)
             {
@@ -690,7 +690,7 @@ internal sealed class StructuralModel
     /// </summary>
     private string? FrameworkHashCodeReason(INamedTypeSymbol named, HashSet<ITypeSymbol> seen) =>
         named.IsValueType && named.IsGenericType
-            ? named.TypeArguments.Select(a => HashCodeReason(a, seen)).FirstOrDefault(r => r is not null)
+            ? CfgSsaLowerer.AllTypeArguments(named).Select(a => HashCodeReason(a, seen)).FirstOrDefault(r => r is not null)
             : null;
 
     /// <summary>Why a <c>GetHashCode</c> a user wrote on <paramref name="named"/> or a base class is not trusted, or null.</summary>
