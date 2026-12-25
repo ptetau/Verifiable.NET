@@ -19,20 +19,15 @@ public partial class UserCodeChannelTests
 
         /// <summary>No code of the program runs through this.</summary>
         NoUserCode,
-
-        /// <summary>A false proof, open under an issue.</summary>
-        Gap,
     }
 
-    private sealed record Row(Handling Handling, string? ProgramName = null, string? Reason = null, int Issue = 0);
+    private sealed record Row(Handling Handling, string? ProgramName = null, string? Reason = null);
 
     private static Row Funnelled(string program) => new(Handling.Funnelled, program);
 
     private static Row Refused(string program) => new(Handling.Refused, program);
 
     private static Row None(string reason) => new(Handling.NoUserCode, Reason: reason);
-
-    private static Row Open(int issue, string program) => new(Handling.Gap, program, Issue: issue);
 
     private const string Structure = "Holds other operations and calls nothing itself.";
     private const string Value = "Reads or makes a value without calling a member.";
@@ -265,6 +260,6 @@ public partial class UserCodeChannelTests
         ["null argument of a tuple element conversion"] = Refused("tuple-conversion-argument"),
         ["null argument of an operator"] = Refused("operator-argument"),
         ["null argument of a conversion"] = Refused("conversion-argument"),
-        ["code behind a look-alike GeneratedRegexAttribute"] = Open(330, "forged-generated-regex"),
+        ["code behind a look-alike GeneratedRegexAttribute"] = Refused("forged-generated-regex"),
     };
 }

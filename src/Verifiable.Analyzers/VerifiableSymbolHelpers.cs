@@ -334,8 +334,8 @@ internal static class VerifiableSymbolHelpers
     /// <summary>
     /// Whether the analyzers leave <paramref name="symbol"/> out of proof as generated code: every declaration of it is in
     /// Verifiable generator output that the one exempt list names (<see cref="Verifiable.Shared.GeneratedCodeExemptions"/>,
-    /// #332), or it is a <c>[GeneratedRegex]</c> member, whose body the Regex generator writes (a hand-written body does not
-    /// compile) and which the prover models as the regex. Other generator output (<c>[MapTo]</c>, <c>[EffectiveFrom]</c>,
+    /// #332), or it is a <c>[GeneratedRegex]</c> member whose body the Regex generator wrote
+    /// (<see cref="TryGetGeneratedRegexAttribute"/>) and which the prover models as the regex. Other generator output (<c>[MapTo]</c>, <c>[EffectiveFrom]</c>,
     /// <c>[ValueTable]</c>) is proved like the project's code; a type with a part the project wrote is analysed too.
     /// </summary>
     public static bool IsExemptGeneratedCode(ISymbol symbol)
@@ -869,9 +869,16 @@ internal static class VerifiableSymbolHelpers
             ? method.DeclaringSyntaxReferences.Concat(impl.DeclaringSyntaxReferences)
             : method.DeclaringSyntaxReferences;
 
-    public const string GeneratedRegexAttr = "System.Text.RegularExpressions.GeneratedRegexAttribute";
+    public const string GeneratedRegexAttr = Verifiable.Shared.CheckedCodeRules.GeneratedRegexAttributeName;
 
-    public static bool TryGetGeneratedRegexAttribute(ISymbol symbol, out string pattern, out int options)
+    /// <summary>
+    /// The pattern and options of <paramref name="symbol"/> when the prover may model it as that regex: .NET's
+    /// <c>[GeneratedRegex]</c> on a member whose body the Regex generator wrote (#330).
+    /// </summary>
+    public static bool TryGetGeneratedRegexAttribute(ISymbol symbol, out string pattern, out int options) =>
+        TryGetAnyPartGeneratedRegexAttribute(symbol, out pattern, out options) && Verifiable.Shared.CheckedCodeRules.HasRegexGeneratorBody(symbol);
+
+    private static bool TryGetAnyPartGeneratedRegexAttribute(ISymbol symbol, out string pattern, out int options)
     {
         if (TryGetGeneratedRegexAttributeDirect(symbol, out pattern, out options))
         {
@@ -940,7 +947,7 @@ internal static class VerifiableSymbolHelpers
 
         foreach (var attr in symbol.GetAttributes())
         {
-            if (attr.AttributeClass?.ToDisplayString() == GeneratedRegexAttr &&
+            if (Verifiable.Shared.CheckedCodeRules.IsGeneratedRegexAttribute(attr.AttributeClass) &&
                 attr.ConstructorArguments.Length >= 1 &&
                 attr.ConstructorArguments[0].Value is string pat)
             {

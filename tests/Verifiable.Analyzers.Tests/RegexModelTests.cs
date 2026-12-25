@@ -12,7 +12,7 @@ namespace Verifiable.Analyzers.Tests;
 
 public class RegexModelTests
 {
-    private static IEnumerable<ISourceGenerator> LoadSdkRegexGenerators()
+    internal static IEnumerable<ISourceGenerator> LoadSdkRegexGenerators()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "System.Text.RegularExpressions.Generator.dll");
         if (!File.Exists(path))

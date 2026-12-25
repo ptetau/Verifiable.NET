@@ -477,6 +477,8 @@ Limits are listed in [CI: Weakened checks](../guides/ci.md#weakened-checks-ver10
 
 Other assemblies believe a library's `[VerifiableContractMetadata]` entries: its members' contracts, and which members its build checked (see [Code the library checked](../guides/cross-assembly.md)). Only the Verifiable generators write them. One written in source is reported here. So is any file in the source at the output path of a Verifiable generator (`<assembly>/Verifiable.Generators/Verifiable.Generators.<generator>/...` or `.../Verifiable.Analyzers/Verifiable.Analyzers.<generator>/...`), with or without a stamp: a generator never sees another generator's output, so such a file was written by hand, or by a generator that happens to choose such a path. The build then records none of its members as checked and writes a withheld `CheckedBuild` entry in place of the positive one, and other assemblies believe nothing it records, even if this error is suppressed.
 
+It is also reported for any file in the source at the output path of the .NET Regex generator: the prover models a `[GeneratedRegex]` member without reading a body in that file (#330). No `VER108` report can be configured away or suppressed.
+
 It is also reported for an assembly built under the name `Verifiable.Contracts`. The analyzers give the contracts library's `Spec`, `Result`, `Unit` and attributes their meaning by that assembly's name, so that assembly's own types would pass for them. Its build writes a withheld `CheckedBuild` entry too.
 
 It is also reported for a `[TypeAlias]` or `[Refined]` struct with a part that another source generator added (#339). The Verifiable generator that completes the struct sees only the project's source. It decides from that source whether its generated members run any code but their own, and it records them for other assemblies. A part it did not see could add a field or an initializer that runs inside those members. An alias nested in another alias is not reported: the inner alias's generated file declares the outer one only as a wrapper around it (#348).
@@ -509,7 +511,7 @@ A Verifiable error is switched off or lowered somewhere in the compilation (#358
 
 Why it exists: `VerifiedBuildGenerator` cannot see other generators' output, so it cannot tell that a generated `[assembly: SuppressMessage("V", "VER102")]` hides the errors. The analyzers see the whole compilation. This error fails the build, so no assembly ships with a positive `CheckedBuild` entry from it.
 
-`VER110` is tagged `NotConfigurable`: `<NoWarn>`, severity settings, `#pragma` and diagnostic suppressors cannot hide it. An `[assembly: SuppressMessage]` that names `VER110` itself can, because Roslyn applies such an attribute to any diagnostic. That is deliberate evasion, which the [trust model](../trusted-core.md#trust-model-generators-analyzers-and-build-tasks) does not defend against.
+`VER110` is tagged `NotConfigurable` and `Compiler`: `<NoWarn>`, severity settings, `#pragma`, `[SuppressMessage]` (on any declaration, a local function or a lambda included) and diagnostic suppressors cannot hide it. To leave code out of verification, mark it `[Unverifiable]`.
 
 A bare `#pragma warning disable` (no IDs) counts in every file that is not generated, because some errors (`VER008`, `VER006`) are reported in code that is not proved. In a generated file it counts only when the file holds proved code or calls, constructs or names proved code; the Regex generator's files do not.
 
