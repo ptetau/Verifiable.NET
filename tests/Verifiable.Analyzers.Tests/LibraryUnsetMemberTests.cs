@@ -1,0 +1,260 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.Loader;
+using System.Text;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Verifiable.Analyzers;
+using Verifiable.Contracts;
+using Xunit;
+
+namespace Verifiable.Analyzers.Tests;
+
+/// <summary>
+/// <c>new</c> of a library's type that leaves a member at a default its type forbids (#366): each kind of stored member,
+/// in each kind of type. The library is compiled with the generators that record a checked build, and every refused
+/// program is also run, to show that the member really is null.
+/// </summary>
+public class LibraryUnsetMemberTests
+{
+    public enum MemberKind
+    {
+        InitProperty, Field, Required, SetByCaller, LibraryInitializer, ConstructorSets, ConstructorSetsOnOnePath,
+        SetsRequiredMembersUnset, PrivateSetter, PrivateFieldRead, Nullable, ThenWith,
+    }
+
+    public enum TypeForm
+    {
+        Record, Class, Struct, RecordStruct, Generic, LibraryDerived, CallerDerived,
+    }
+
+    private static readonly IReadOnlyDictionary<MemberKind, bool> Refused = new Dictionary<MemberKind, bool>
+    {
+        [MemberKind.InitProperty] = true,
+        [MemberKind.Field] = true,
+        [MemberKind.Required] = false,
+        [MemberKind.SetByCaller] = false,
+        [MemberKind.LibraryInitializer] = false,
+        [MemberKind.ConstructorSets] = false,
+        [MemberKind.ConstructorSetsOnOnePath] = true,
+        [MemberKind.SetsRequiredMembersUnset] = true,
+        [MemberKind.PrivateSetter] = true,
+        [MemberKind.PrivateFieldRead] = true,
+        [MemberKind.Nullable] = false,
+        [MemberKind.ThenWith] = true,
+    };
+
+    private sealed record Cell(MemberKind Member, TypeForm Form)
+    {
+        public string Name => $"{Form}{Member}";
+        public bool IsGeneric => Form == TypeForm.Generic;
+
+        // Not C#: a generic library cannot make a T, a struct has no derived type, and only a record has `with`.
+        public bool Exists =>
+            !(IsGeneric && Member is MemberKind.LibraryInitializer or MemberKind.ConstructorSets or MemberKind.ConstructorSetsOnOnePath) &&
+            !(Member == MemberKind.ThenWith && Form is TypeForm.Class);
+
+        private string Declared(string name)
+        {
+            var type = IsGeneric ? "T" : "Square";
+            return Member switch
+            {
+                MemberKind.Field => $"public {type} S;",
+                MemberKind.Required => $"public required {type} S {{ get; init; }}",
+                MemberKind.LibraryInitializer => $"public {type} S {{ get; init; }} = new Square(1); public {name}() {{ }}",
+                MemberKind.ConstructorSets => $"public {type} S {{ get; init; }} public {name}() {{ S = new Square(1); }}",
+                MemberKind.ConstructorSetsOnOnePath => $"public {type} S {{ get; init; }} public {name}() {{ if (Flag.Off) {{ S = new Square(1); }} }}",
+                MemberKind.SetsRequiredMembersUnset => $"public required {type} S {{ get; init; }} [System.Diagnostics.CodeAnalysis.SetsRequiredMembers] public {name}() {{ }}",
+                MemberKind.PrivateSetter => $"public {type} S {{ get; private set; }}",
+                MemberKind.PrivateFieldRead => $"private readonly {type} _s; public {type} S => _s;",
+                MemberKind.Nullable => $"public {type}? S {{ get; init; }}",
+                _ => $"public {type} S {{ get; init; }}",
+            };
+        }
+
+        public string Declaration()
+        {
+            var shape = Form switch
+            {
+                TypeForm.Class => "sealed class",
+                TypeForm.Struct => "struct",
+                TypeForm.RecordStruct => "record struct",
+                TypeForm.CallerDerived => "record",
+                _ => "sealed record",
+            };
+            if (Form != TypeForm.LibraryDerived)
+            {
+                return $"[Verifiable] public {shape} {Name}{(IsGeneric ? "<T>" : "")} {{ {Declared(Name)} }}";
+            }
+
+            // C# makes the derived constructor repeat the attribute.
+            var repeated = Member == MemberKind.SetsRequiredMembersUnset
+                ? $"{{ [System.Diagnostics.CodeAnalysis.SetsRequiredMembers] public {Name}() {{ }} }}"
+                : ";";
+            return $"[Verifiable] public record {Name}Base {{ {Declared(Name + "Base")} }}\n" +
+                $"[Verifiable] public sealed record {Name} : {Name}Base{repeated}";
+        }
+
+        public string Make()
+        {
+            var made = Name + (IsGeneric ? "<Square>" : "");
+            if (Form == TypeForm.CallerDerived)
+            {
+                made = "My" + Name;
+            }
+
+            var creation = Member switch
+            {
+                MemberKind.Required or MemberKind.SetByCaller => $"new {made} {{ S = new Square(1) }}",
+                MemberKind.ThenWith => $"new {made}() with {{ S = new Square(1) }}",
+                _ => $"new {made}()",
+            };
+            return $"public static object {Name}() => {creation};";
+        }
+    }
+
+    private static IEnumerable<Cell> Cells() =>
+        from member in Enum.GetValues<MemberKind>()
+        from form in Enum.GetValues<TypeForm>()
+        let cell = new Cell(member, form)
+        where cell.Exists
+        select cell;
+
+    private const string Shared = "[Verifiable] public sealed record Square(int Side);\npublic static class Flag { public static readonly bool Off; }\n";
+
+    private static (byte[] Image, MetadataReference Reference) Library(string source, bool checkedBuild = true)
+    {
+        var compiled = AnalyzerTestHarness.LibraryCompilation(
+            "#nullable enable\nusing Verifiable.Contracts;\n" + source, "Lib", buildProperties: null,
+            checkedBuild ? AnalyzerTestHarness.CreateLibraryGenerators() : AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null), extraReferences: null);
+        using var emitted = new MemoryStream();
+        var result = compiled.Emit(emitted);
+        Assert.True(result.Success, string.Join('\n', result.Diagnostics));
+        return (emitted.ToArray(), MetadataReference.CreateFromImage(emitted.ToArray()));
+    }
+
+    private static CSharpCompilation Consumer(string source, MetadataReference library)
+    {
+        var compilation = CSharpCompilation.Create(
+            "App",
+            [CSharpSyntaxTree.ParseText("#nullable enable\nusing Verifiable.Contracts;\n" + source, path: "App.cs")],
+            AnalyzerTestHarness.CollectDefaultReferences([library]),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        return compilation;
+    }
+
+    /// <summary>The names of the members of the consumer that this rule's <c>VER008</c> is reported in; other rules of a struct aside.</summary>
+    private static async Task<List<string>> RefusedIn(CSharpCompilation compilation, bool optIn)
+    {
+        var properties = new Dictionary<string, string>(AnalyzerTestHarness.CheckedBuild, StringComparer.Ordinal);
+        if (optIn)
+        {
+            properties["build_property.VerifiableEnforceInboundBoundary"] = "true";
+        }
+
+        var diagnostics = await compilation.WithAnalyzers(
+            [new InboundBoundaryAnalyzer()],
+            new AnalyzerOptions(additionalFiles: [], AnalyzerTestHarness.GeneratorOptions(properties))).GetAllDiagnosticsAsync().ConfigureAwait(false);
+        var text = await compilation.SyntaxTrees.First().GetTextAsync().ConfigureAwait(false);
+        return diagnostics.Where(d => d.Id == "VER008" &&
+                (Message(d).Contains("with `new` that leaves", StringComparison.Ordinal) || Message(d).Contains("does not record", StringComparison.Ordinal)))
+            .Select(d => text.Lines[d.Location.GetLineSpan().StartLinePosition.Line].ToString().Split("object ")[1].Split('(')[0])
+            .Order(StringComparer.Ordinal).ToList();
+    }
+
+    private static string Message(Diagnostic diagnostic) => diagnostic.GetMessage(CultureInfo.InvariantCulture);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EachMemberKindInEachTypeForm(bool proved)
+    {
+        Assert.Equal(Enum.GetValues<MemberKind>().Order(), Refused.Keys.Order());
+        var cells = Cells().ToList();
+        var (image, library) = Library(Shared + string.Join('\n', cells.Select(c => c.Declaration())));
+        var source = new StringBuilder();
+        foreach (var cell in cells.Where(c => c.Form == TypeForm.CallerDerived))
+        {
+            source.Append(proved ? "[Verifiable] " : "").Append("public record My").Append(cell.Name).Append(" : ").Append(cell.Name)
+                .Append(cell.Member == MemberKind.SetsRequiredMembersUnset ? $" {{ [System.Diagnostics.CodeAnalysis.SetsRequiredMembers] public My{cell.Name}() {{ }} }}\n" : ";\n");
+        }
+
+        source.Append(proved ? "[Verifiable] " : "").Append("public static class Probe\n{\n")
+            .AppendJoin('\n', cells.Select(c => c.Make())).Append("\n}");
+        var consumer = Consumer(source.ToString(), library);
+
+        var refused = await RefusedIn(consumer, optIn: !proved);
+
+        // In unproved code a consumer's own type that is not proved is walked where it crosses, so it needs no rule here.
+        var expected = cells.Where(c => Refused[c.Member] && (proved || c.Form != TypeForm.CallerDerived)).Select(c => c.Name).ToList();
+        Assert.Equal(expected.Order(StringComparer.Ordinal).ToList(), refused, StringComparer.Ordinal);
+        Witness(consumer, image, cells);
+    }
+
+    private static void Witness(CSharpCompilation consumer, byte[] library, List<Cell> cells)
+    {
+        using var app = new MemoryStream();
+        Assert.True(consumer.Emit(app).Success);
+        app.Position = 0;
+        var context = new AssemblyLoadContext("unset-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        context.Resolving += (load, name) => name.Name switch
+        {
+            "Lib" => load.LoadFromStream(new MemoryStream(library)),
+            _ => typeof(Spec).Assembly,
+        };
+        var probe = context.LoadFromStream(app).GetType("Probe", throwOnError: true)!;
+        foreach (var cell in cells.Where(c => c.Member != MemberKind.ThenWith))
+        {
+            var made = probe.GetMethod(cell.Name)!.Invoke(obj: null, parameters: null)!;
+            var value = made.GetType().GetProperty("S") is { } property ? property.GetValue(made) : made.GetType().GetField("S")!.GetValue(made);
+            Assert.True(value is null == (Refused[cell.Member] || cell.Member == MemberKind.Nullable), cell.Name);
+        }
+
+        GC.KeepAlive(context);
+    }
+
+    [Theory]
+    [InlineData("[Verifiable] public sealed record Part(int Side);", "new H()", true)]
+    [InlineData("[TypeAlias<int>(\"Positive.\")] public readonly partial record struct Part { public static bool IsValid(int value) => value > 0; }", "new H()", true)]
+    [InlineData("[Verifiable] public readonly record struct Part(int Side) { [Invariant(\"Positive.\")] public bool Positive => Side > 0; }", "new H()", true)]
+    [InlineData("public enum Part { One = 1 }", "new H()", false)]
+    public async Task TheMemberTypeDecides(string part, string creation, bool refused)
+    {
+        var (_, library) = Library(part + "\n[Verifiable] public sealed record H { public Part S { get; init; } }");
+        var consumer = Consumer($"[Verifiable] public static class Probe {{\n public static object Make() => {creation}; }}", library);
+
+        Assert.Equal(refused, (await RefusedIn(consumer, optIn: false)).Count > 0);
+    }
+
+    [Fact]
+    public async Task ALibraryWithNoRecordIsRefusedAsUnknown()
+    {
+        var (_, library) = Library("public struct H { public int X; }", checkedBuild: false);
+        var consumer = Consumer("[Verifiable] public static class Probe {\n public static object Make() => new H(); }", library);
+
+        Assert.Equal(["Make"], await RefusedIn(consumer, optIn: false));
+    }
+
+    [Fact]
+    public async Task AConsumersConstructorMaySetWhatTheBaseLeaves()
+    {
+        var (_, library) = Library("[Verifiable] public sealed record Square(int Side);\n[Verifiable] public record H { public Square S { get; init; } }");
+        var consumer = Consumer(
+            """
+            [Verifiable] public record Sets : H { public Sets() { S = new Square(1); } }
+            [Verifiable] public record Leaves : H { public Leaves() { } }
+            [Verifiable] public static class Probe {
+             public static object A() => new Sets();
+             public static object B() => new Leaves(); }
+            """,
+            library);
+
+        Assert.Equal(["B"], await RefusedIn(consumer, optIn: false));
+    }
+}

@@ -55,10 +55,13 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             AliasDefaults.Register(startCtx);
             // Nor to the writes that get past an alias's rule: every one is refused, proved code or not.
             AliasValueWrites.Register(startCtx);
-            if (!startCtx.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(
+            var enforced = startCtx.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(
                     "build_property.VerifiableEnforceInboundBoundary",
-                    out var enforceVal) ||
-                !SmtBuildOptions.IsTrue(enforceVal))
+                    out var enforceVal) &&
+                SmtBuildOptions.IsTrue(enforceVal);
+            // A library's type that leaves members unset is refused in checked code too (#366).
+            LibraryUnsetMembers.Register(startCtx, enforced);
+            if (!enforced)
             {
                 return;
             }

@@ -81,7 +81,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             [Route.InlineArray] = (Refused("VER008"), Refused("VER008"), Refused("VER008")),
             [Route.LibraryMadeElement] = (Entry, Entry, Entry),
             [Route.UnsetMember] = (Entry, Refused("VER008"), Refused("VER008")),
-            [Route.UnsetMemberInLibrary] = (Open, Open, Open),
+            [Route.UnsetMemberInLibrary] = (Refused("VER008"), Refused("VER008"), Refused("VER008")),
             [Route.StaticInitializerOrder] = (Open, Open, Open),
             [Route.OutDefault] = (Entry, Entry, Entry),
             [Route.OrDefaultResult] = (Entry, Entry, Entry),
@@ -114,10 +114,6 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             [(Route.StaticInitializerOrder, Kind.Class)] = "S6",
             [(Route.StaticInitializerOrder, Kind.Struct)] = "S6",
             [(Route.StaticInitializerOrder, Kind.Alias)] = "S6",
-            // A library's record that leaves a member unset: VER008 is silent and the entry check does not walk it (#364).
-            [(Route.UnsetMemberInLibrary, Kind.Class)] = "S6",
-            [(Route.UnsetMemberInLibrary, Kind.Struct)] = "S6",
-            [(Route.UnsetMemberInLibrary, Kind.Alias)] = "S6",
         };
 
     /// <summary>The route that makes values with an operation of each kind that can make or change one.</summary>

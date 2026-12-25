@@ -95,8 +95,10 @@ internal static class CheckedCodeRules
     /// 22: #366 (every <see langword="default"/> of an alias struct in checked code and every write of an alias's
     /// <c>Value</c> is <c>VER008</c>; format 21 and earlier builds recorded code that made a default in a holding struct, a
     /// member left unset or an <c>...OrDefault</c> result, or wrote <c>Value</c>, as checked).
+    /// 24: #366 (each constructor records the members it may leave unset, and a creation of a library's type with no such
+    /// record is refused; format 22 and earlier builds recorded none). 23 is taken by another change.
     /// </summary>
-    internal const string CheckedBuildFormat = "22";
+    internal const string CheckedBuildFormat = "24";
 
     /// <summary>
     /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which
