@@ -82,7 +82,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             [Route.LibraryMadeElement] = (Entry, Entry, Entry),
             [Route.UnsetMember] = (Entry, Refused("VER008"), Refused("VER008")),
             [Route.UnsetMemberInLibrary] = (Open, Open, Open),
-            [Route.StaticInitializerOrder] = (Open, Open, Open),
+            [Route.StaticInitializerOrder] = (Refused("VER101"), Refused("VER101"), Refused("VER101")),
             [Route.OutDefault] = (Entry, Entry, Entry),
             [Route.OrDefaultResult] = (Entry, Entry, Entry),
             [Route.UninitializedObject] = (Entry, Entry, Entry),
@@ -110,10 +110,6 @@ public class ConstructionRouteTests(ITestOutputHelper output)
     private static readonly IReadOnlyDictionary<(Route Route, Kind Kind), string> OpenCells =
         new Dictionary<(Route, Kind), string>
         {
-            // A static initializer that reads a later static sees its default (#364).
-            [(Route.StaticInitializerOrder, Kind.Class)] = "S6",
-            [(Route.StaticInitializerOrder, Kind.Struct)] = "S6",
-            [(Route.StaticInitializerOrder, Kind.Alias)] = "S6",
             // A library's record that leaves a member unset: VER008 is silent and the entry check does not walk it (#364).
             [(Route.UnsetMemberInLibrary, Kind.Class)] = "S6",
             [(Route.UnsetMemberInLibrary, Kind.Struct)] = "S6",
