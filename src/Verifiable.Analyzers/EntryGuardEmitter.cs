@@ -144,7 +144,7 @@ internal static class EntryGuardEmitter
     /// Why <paramref name="type"/> cannot hold a nested class of guards, or null when it can: it and every type it is
     /// nested in must be a partial class, struct or record, every declaration of it marked <see langword="partial"/>.
     /// </summary>
-    internal static string? HolderProblem(INamedTypeSymbol type)
+    internal static string? HolderProblem(INamedTypeSymbol type, bool requirePartial = true)
     {
         for (INamedTypeSymbol? cur = type; cur is not null; cur = cur.ContainingType)
         {
@@ -164,7 +164,7 @@ internal static class EntryGuardEmitter
             }
 
             if (cur.DeclaringSyntaxReferences.IsDefaultOrEmpty ||
-                cur.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is not TypeDeclarationSyntax declaration || !declaration.Modifiers.Any(SyntaxKind.PartialKeyword)))
+                requirePartial && cur.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is not TypeDeclarationSyntax declaration || !declaration.Modifiers.Any(SyntaxKind.PartialKeyword)))
             {
                 return $"`{cur.Name}` is not declared `partial`, so the generator cannot add the `{ClassName}` class to it";
             }

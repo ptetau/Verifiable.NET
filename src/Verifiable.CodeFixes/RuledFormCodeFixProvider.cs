@@ -1,0 +1,50 @@
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Composition;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CodeActions;
+using Microsoft.CodeAnalysis.CodeFixes;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Verifiable.CodeFixes;
+
+/// <summary>
+/// Writes the form of a type with a rule (#366, VER010): an explicit constructor that ends with
+/// <c>VerifiableEntry.Built(this)</c>. It reads the whole solution, and is offered only where the rewrite keeps what the
+/// code does (<see cref="RuledFormRewrite"/>).
+/// </summary>
+[ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(RuledFormCodeFixProvider)), Shared]
+public sealed class RuledFormCodeFixProvider : CodeFixProvider
+{
+    /// <inheritdoc />
+    public override ImmutableArray<string> FixableDiagnosticIds { get; } = ["VER010"];
+
+    /// <summary>None: each fix edits the whole solution, so two computed apart may not merge.</summary>
+    public override FixAllProvider? GetFixAllProvider() => null;
+
+    /// <inheritdoc />
+    public override async Task RegisterCodeFixesAsync(CodeFixContext context)
+    {
+        var root = await context.Document.GetSyntaxRootAsync(context.CancellationToken).ConfigureAwait(false);
+        var model = await context.Document.GetSemanticModelAsync(context.CancellationToken).ConfigureAwait(false);
+        if (root?.FindNode(context.Span).FirstAncestorOrSelf<TypeDeclarationSyntax>() is not { } declaration ||
+            model?.GetDeclaredSymbol(declaration, context.CancellationToken) is not INamedTypeSymbol type)
+        {
+            return;
+        }
+
+        var changed = await RuledFormRewrite.RunAsync(context.Document.Project, type, context.CancellationToken).ConfigureAwait(false);
+        if (changed is null)
+        {
+            return;
+        }
+
+        context.RegisterCodeFix(
+            CodeAction.Create(
+                title: "Check the rule in an explicit constructor",
+                createChangedSolution: _ => Task.FromResult(changed),
+                equivalenceKey: nameof(RuledFormCodeFixProvider)),
+            context.Diagnostics);
+    }
+}

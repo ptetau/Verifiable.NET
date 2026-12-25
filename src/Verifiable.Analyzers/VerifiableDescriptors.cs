@@ -98,6 +98,14 @@ internal static class VerifiableDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor RuleNotCheckedWhenBuilt = new(
+        id: "VER010",
+        title: "A type's rule is not checked when unproved code builds the value",
+        messageFormat: "{0}",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Info,
+        isEnabledByDefault: true);
+
     public static readonly DiagnosticDescriptor InvalidContractExpression = new(
         id: "VER101",
         title: "Invalid or unsupported contract specification",

@@ -178,6 +178,28 @@ public sealed class ExplainAndFixTests
     }
 
     [Fact]
+    public void Fix_WritesTheCheckedFormOfARuledRecord()
+    {
+        var file = Temp("Account.cs", """
+            using Verifiable.Contracts;
+
+            [Verifiable]
+            public readonly record struct Account(int Id, decimal Balance)
+            {
+                [Invariant("Not negative.")] public bool Ok() => Balance >= 0m;
+            }
+            """);
+        var (code, root) = Json("fix", "--file", file, "--rule", "VER010", "--apply");
+
+        Assert.Equal(0, code);
+        var fix = Assert.Single(root.GetProperty("fixes").EnumerateArray());
+        Assert.Equal("RuledFormCodeFixProvider", fix.GetProperty("provider").GetString());
+        var text = File.ReadAllText(file);
+        Assert.Contains("public Account(int id, decimal balance)", text, StringComparison.Ordinal);
+        Assert.Contains("VerifiableEntry.Built(this);", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Fix_ReturnsTheCodeFixAsAnExactTextEdit()
     {
         var file = Temp("Orders.cs", """

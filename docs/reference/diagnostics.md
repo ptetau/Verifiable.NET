@@ -6,7 +6,7 @@ Every Verifiable diagnostic, with what it means and the usual fix.
 
 - [How to read a message](#how-to-read-a-message)
 - [Summary table](#summary-table)
-- [Gatekeeper: `VER001`–`VER009`](#gatekeeper-ver001ver009)
+- [Gatekeeper: `VER001`–`VER010`](#gatekeeper-ver001ver010)
 - [Proofs: `VER101`–`VER110`](#proofs-ver101ver110)
 - [Migrations: `VER112`–`VER114`](#migrations-ver112ver114)
 - [Generators: `VER201`–`VER212`](#generators-ver201ver212)
@@ -90,6 +90,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER007`](#ver007) | error | `UNCONSUMED OBLIGATION` and others | A `[MustConsume]` token dropped or used twice. |
 | [`VER008`](#ver008) | error (mostly opt-in) | `UNCHECKED BOUNDARY CALL` | The shell bypassed a port or gate, or code wrote an alias's `Value`, or verified code made a `default` alias value. |
 | [`VER009`](#ver009) | error | The facts a proof assumes where a member starts are not checked at run time | With `VerifiableRuntimeBoundaryChecks`, a proved member does not start with its generated entry guard, the guard cannot reach every part, or code runs before it; in any build, a guard call or file is not the generated one, a guard is called anywhere but first, or a file defines or undefines `VERIFIABLE_RUNTIME_CHECKS`. |
+| [`VER010`](#ver010) | info | A type's rule is not checked when unproved code builds the value | A `[Verifiable]` type with an `[Invariant]` rule has no constructor that checks it. |
 | [`VER101`](#ver101) | error | `UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD` | Code or a contract the prover cannot model. |
 | [`VER102`](#ver102) | error | `PROOF FAILED` | Z3 found a counterexample. |
 | [`VER103`](#ver103) | error | `SOLVER COULD NOT DECIDE` | Z3 ran out of budget. |
@@ -129,7 +130,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 
 In `[VerifiableCandidate]` code, `VER001`–`VER006` are warnings. See [Adopting step by step](../guides/scope-and-adoption.md#adopting-step-by-step-verifiablecandidate).
 
-## Gatekeeper: `VER001`–`VER009`
+## Gatekeeper: `VER001`–`VER010`
 
 These rules keep verified code deterministic and visible to the prover. They do not need Z3.
 
@@ -295,6 +296,44 @@ In every build it is reported when:
 The prover takes a member's leading guard call for a check that changes nothing, so all of these must hold for that to be true.
 
 **Fix:** make the type `partial` and add the call the message gives as the member's first statement. Without the property the calls are removed by the compiler and the guards compile to nothing. See [Run-time boundary checks](../guides/inbound-ports.md#runtime-boundary-checks).
+
+### VER010
+
+**A type's rule is not checked when unproved code builds the value. Information.**
+
+Reported on a `[Verifiable]` class, struct or record with an `[Invariant]` rule that is a positional record, has a primary constructor, declares no constructor, or has a constructor that does not end with the [construction check](../guides/domain-types.md). Proved code is held to the rule; a value that unproved code builds is not checked. Nothing fails to build. `[TypeAlias<T>]` types, which check their own constructor, and abstract types are not reported.
+
+```csharp
+[Verifiable]
+public readonly partial record struct Account
+{
+    [JsonConstructor]
+    public Account(AccountId id, decimal balance)
+    {
+        Id = id;
+        Balance = balance;
+        VerifiableEntry.Built(this);
+    }
+
+    public AccountId Id { get; }
+    public decimal Balance { get; }
+}
+```
+
+**Fix:** the quick fix (and `verifiable-query fix --rule VER010`) writes this from a positional record: camelCase parameters, get-only properties, `[JsonConstructor]` on a struct where System.Text.Json is referenced, and `partial`. Parameter defaults, attributes, comments and XML docs move with their members. To a constructor the type declares it only adds the check. The fix reads every project of the solution that references the type.
+
+It is **not offered** where the result might not do what the code did:
+
+- the type has a base class, or (a class) a type derives from it;
+- a property that would become get-only is set, in an initializer or an assignment;
+- the record's `Deconstruct` is used (verified code cannot declare one: `out` is `VER001`);
+- the type, being a positional record, is used in a `with`, or its constructor is called with named arguments (neither is rewritten yet);
+- a rule reads a member that has `init` or `set`, a field that is not `readonly`, or is in unproved code;
+- the record declares a member named like a parameter, an initializer reads a parameter, an interface asks for a setter, a `[MapTo]` writes to the struct, a struct property is `[JsonIgnore]`;
+- a constructor has a `return`, or one that chains with `this(...)` does more or is called by proved code;
+- `VERIFIABLE_RUNTIME_CHECKS` is defined and a parameter is not a plain value: the new constructor would need an entry guard.
+
+It cannot see code outside the solution, or reflection over constructor parameter names.
 
 ## Proofs: `VER101`–`VER110`
 

@@ -72,6 +72,10 @@ internal static class RuleCatalog
             "With VerifiableRuntimeBoundaryChecks, the build promises that the facts a proof assumes where a proved member starts (non-null references, declared enum members, non-default [NonDefault] arrays, valid aliased values and [Invariant] rules, of every part) are checked there at run time, by the member's generated entry guard. A member without its guard, or with a call that is not the generated guard, would run on facts nobody checked.",
             "Make the type partial and start the member with the call the message gives (`VerifiableEntry.Member(this, a, b);`); give an expression-bodied member a block body. The guard is generated, and its calls are removed from builds without the property.",
             Bad: null, Good: null),
+        ["VER010"] = new(
+            "A rule that only proved code is held to does not hold for a value unproved code builds: `new`, JSON or an initializer make it without running the rule. An explicit constructor that ends with VerifiableEntry.Built(this) runs it every time. Information only: nothing fails to build.",
+            "Make the type partial, give it a constructor that ends with `VerifiableEntry.Built(this);`, and make the members the rule reads get-only. `verifiable-query fix --rule VER010` writes it where that keeps what the code does.",
+            Bad: null, Good: null),
         ["VER101"] = new(
             "A contract the prover cannot translate would be silently ignored, so it is reported instead.",
             "Rewrite the contract with supported pure expressions, move a misplaced Spec.Requires to the top of the method, or split it into helpers.",
