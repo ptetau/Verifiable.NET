@@ -93,36 +93,9 @@ internal static class CageEntryContract
     internal static bool AllowsNull(IParameterSymbol parameter) =>
         parameter.GetAttributes().Any(a => a.AttributeClass is { Name: "AllowNullAttribute", ContainingNamespace: { Name: "CodeAnalysis", ContainingNamespace.Name: "Diagnostics" } });
 
-    /// <summary>
-    /// The declared values of <paramref name="type"/> when it is a closed enum: a <c>[Verifiable]</c> enum (by name, #250: a
-    /// match only gives up values), or any enum with <paramref name="closedEnums"/>, that is not <c>[Flags]</c> and has members.
-    /// Null for any other type.
-    /// </summary>
-    internal static IReadOnlyList<BigInteger>? ClosedEnumValues(ITypeSymbol type, bool closedEnums)
-    {
-        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Enum } named ||
-            named.GetAttributes().Any(a => string.Equals(a.AttributeClass?.ToDisplayString(), "System.FlagsAttribute", StringComparison.Ordinal)) ||
-            (!closedEnums && !VerifiableSymbolHelpers.HasAttribute(named, VerifiableSymbolHelpers.VerifiableAttr)))
-        {
-            return null;
-        }
-
-        var seen = new HashSet<BigInteger>();
-        var values = new List<BigInteger>();
-        foreach (var field in named.GetMembers().OfType<IFieldSymbol>())
-        {
-            if (field.IsConst && field.HasConstantValue && field.ConstantValue is not null)
-            {
-                var value = CfgSsaLowerer.ConvertToBigInteger(field.ConstantValue);
-                if (seen.Add(value))
-                {
-                    values.Add(value);
-                }
-            }
-        }
-
-        return values.Count == 0 ? null : values;
-    }
+    /// <inheritdoc cref="StorageAnalysis.ClosedEnumValues"/>
+    internal static IReadOnlyList<BigInteger>? ClosedEnumValues(ITypeSymbol type, bool closedEnums) =>
+        StorageAnalysis.ClosedEnumValues(type, closedEnums);
 
     /// <summary>
     /// Whether <paramref name="method"/> states a precondition (<c>Spec.Requires</c> or <c>Spec.RequiresWhen</c> in its leading
@@ -270,111 +243,15 @@ internal static class CageEntryContract
         return walker.Collected;
     }
 
-    /// <summary>
-    /// Whether the <see langword="default"/> value of <paramref name="type"/> may break a fact the prover assumes of a value of the type:
-    /// a type alias or a struct with <c>[Invariant]</c> members (its rule is not known to admit the default), a closed enum
-    /// with no member 0, an <c>ImmutableArray</c> when every one is non-default, and a struct, tuple or record struct with a part
-    /// that is one of these, or that is a reference its type says is not null. A reference type's default is null, which
-    /// <see cref="CageEntryFact.NonNull"/> covers where it is passed. <c>Result&lt;T, TError&gt;</c>'s default is a failure whose
-    /// payload is not read.
-    /// </summary>
+    /// <inheritdoc cref="StorageAnalysis.IsNonDefaultable"/>
     internal static bool IsNonDefaultable(ITypeSymbol type, CageEntrySettings settings) =>
-        IsNonDefaultableCore(type, settings, [with(SymbolEqualityComparer.IncludeNullability)], 0);
+        StorageAnalysis.IsNonDefaultable(type, settings);
 
-    private static bool IsNonDefaultableCore(ITypeSymbol type, CageEntrySettings settings, Dictionary<ITypeSymbol, int> visited, int depth)
-    {
-        if (!IsFollowed(type, visited, depth))
-        {
-            return false;
-        }
+    /// <inheritdoc cref="StorageAnalysis.IsNonNull"/>
+    internal static bool IsNonNull(ITypeSymbol type, ITypeSymbol declared) => StorageAnalysis.IsNonNull(type, declared);
 
-        if (type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
-        {
-            return false;
-        }
-
-        if (ClosedEnumValues(type, settings.ClosedEnums) is { } values)
-        {
-            return !values.Contains(BigInteger.Zero);
-        }
-
-        if (VerifiableSymbolHelpers.IsImmutableArrayType(type))
-        {
-            return settings.NonDefaultArrays;
-        }
-
-        if (SmtTypeSystem.TryGetConstrainedUnderlying(type, out _) || SmtTypeSystem.GetInvariantMembers(type).Count > 0)
-        {
-            return true;
-        }
-
-        if (type is INamedTypeSymbol { IsTupleType: true } tuple)
-        {
-            return tuple.TupleElements.Any(e => IsNonNull(e.Type, e.CorrespondingTupleField?.OriginalDefinition.Type ?? e.Type) || IsNonDefaultableCore(e.Type, settings, visited, depth + 1));
-        }
-
-        if (type.TypeKind == TypeKind.Enum || Bcl.BclTrust.IsFrameworkType(type) || IsResult(type))
-        {
-            return false;
-        }
-
-        return InstanceFields(type).Any(field => IsUnsafeDefaultField(field, settings, visited, depth));
-    }
-
-    /// <summary>
-    /// Whether the parts of <paramref name="type"/>, met <paramref name="depth"/> parts down, are to be followed: a struct
-    /// within the depth cap, not yet followed from as near the top. A type met again nearer the top is followed again, since
-    /// the depth cap cut its parts short the first time (#364).
-    /// </summary>
-    private static bool IsFollowed(ITypeSymbol type, Dictionary<ITypeSymbol, int> visited, int depth)
-    {
-        if (!type.IsValueType || type is ITypeParameterSymbol || depth > MaxDepth)
-        {
-            return false;
-        }
-
-        if (visited.TryGetValue(type, out var at) && at <= depth)
-        {
-            return false;
-        }
-
-        visited[type] = depth;
-        return true;
-    }
-
-    /// <summary>Whether the <see langword="default"/> value of <paramref name="field"/> may break a fact: see <see cref="IsNonDefaultable"/>.</summary>
-    private static bool IsUnsafeDefaultField(IFieldSymbol field, CageEntrySettings settings, Dictionary<ITypeSymbol, int> visited, int depth) =>
-        IsNonNull(field.Type, field.OriginalDefinition.Type) ||
-        (!settings.NonDefaultArrays && IsNonDefaultField(field)) ||
-        IsNonDefaultableCore(field.Type, settings, visited, depth + 1);
-
-    /// <summary>Whether a value of <paramref name="type"/> (declared as <paramref name="declared"/>) is assumed not null: <see cref="CageEntryFact.NonNull"/>.</summary>
-    internal static bool IsNonNull(ITypeSymbol type, ITypeSymbol declared)
-    {
-        if (type.NullableAnnotation != NullableAnnotation.NotAnnotated)
-        {
-            return false;
-        }
-
-        if (type is ITypeParameterSymbol typeParameter)
-        {
-            return !typeParameter.HasValueTypeConstraint && !typeParameter.HasUnmanagedTypeConstraint;
-        }
-
-        if (!type.IsReferenceType)
-        {
-            return false;
-        }
-
-        // A string is assumed not null only as the value of a type parameter whose type argument is not nullable (#268).
-        return type.SpecialType != SpecialType.System_String || declared is ITypeParameterSymbol;
-    }
-
-    /// <summary>
-    /// How many parts down from a value the entry facts are checked. The prover assumes none deeper (#402): the one
-    /// limit of both, so they cannot drift apart.
-    /// </summary>
-    internal const int MaxDepth = 8;
+    /// <inheritdoc cref="StorageAnalysis.MaxDepth"/>
+    internal const int MaxDepth = StorageAnalysis.MaxDepth;
 
     /// <summary>
     /// How deep, no further than <paramref name="budget"/> parts down, a reader of a value of <paramref name="type"/>
@@ -412,28 +289,8 @@ internal static class CageEntryContract
 
     private static readonly ConditionalWeakTable<ITypeSymbol, StrongBox<int>> Reaches = new();
 
-    /// <summary>The stored instance fields of <paramref name="type"/> and its base types (auto-properties' backing fields too).</summary>
-    private static IEnumerable<IFieldSymbol> InstanceFields(ITypeSymbol type)
-    {
-        for (var cur = type; cur is not null && cur.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType); cur = cur.BaseType)
-        {
-            foreach (var field in cur.GetMembers().OfType<IFieldSymbol>())
-            {
-                if (!field.IsStatic && !field.IsConst)
-                {
-                    yield return field;
-                }
-            }
-        }
-    }
-
-    /// <summary>Whether a field (or the property it backs) is marked <c>[NonDefault]</c>.</summary>
-    private static bool IsNonDefaultField(IFieldSymbol field) =>
-        VerifiableSymbolHelpers.IsNonDefaultMember(field.AssociatedSymbol ?? field, field.ContainingType, globalNonDefault: false);
-
-    internal static bool IsResult(ITypeSymbol type) =>
-        type is INamedTypeSymbol named &&
-        string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal);
+    /// <inheritdoc cref="StorageAnalysis.IsResult"/>
+    internal static bool IsResult(ITypeSymbol type) => StorageAnalysis.IsResult(type);
 
     /// <summary>
     /// What a value of <paramref name="type"/> is assumed to keep, one level deep: the facts of the type itself
@@ -517,7 +374,7 @@ internal static class CageEntryContract
             parts.Add(new ValuePart(ValuePartKind.AliasValue, underlying, underlying, ".Value"));
         }
 
-        foreach (var field in InstanceFields(type))
+        foreach (var field in StorageAnalysis.InstanceFields(type))
         {
             if (IsConstrainedTemplateField(field))
             {
@@ -526,7 +383,7 @@ internal static class CageEntryContract
 
             parts.Add(new ValuePart(
                 ValuePartKind.Field, field.Type, field.OriginalDefinition.Type, "." + FieldName(field),
-                NonDefaultMember: !settings.NonDefaultArrays && IsNonDefaultField(field), Member: field));
+                NonDefaultMember: !settings.NonDefaultArrays && StorageAnalysis.IsNonDefaultField(field), Member: field));
         }
     }
 

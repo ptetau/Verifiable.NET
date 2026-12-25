@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Verifiable.Analyzers;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -209,6 +210,14 @@ partial class ContractMetadataGenerator
     {
         // What the compiler wrote has the language's meaning (a stored property, a record's equality), which the
         // caller's model of the type relies on; whether it runs only checked code is the Checked entry's to say.
+        // What the constructor may leave unset (#366): a caller cannot see it.
+        if (method is { MethodKind: MethodKind.Constructor } && context.Assembly is ISourceAssemblySymbol source &&
+            ConstructionSets.LeftBy(method, source.Compilation, own: true, default) is { } unset)
+        {
+            var listed = ";" + string.Join(";", unset.OrderBy(static i => i, System.StringComparer.Ordinal));
+            builder.Add(new ExportedEntry(id, ConstructionSets.Kind, listed, Description: null, 0, CheckedTree));
+        }
+
         var trivial = CheckedCodeRules.IsTrivialCompilerWritten(method);
         if (trivial || method.IsImplicitlyDeclared)
         {

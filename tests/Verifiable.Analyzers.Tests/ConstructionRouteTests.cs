@@ -81,7 +81,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             [Route.InlineArray] = (Refused("VER008"), Refused("VER008"), Refused("VER008")),
             [Route.LibraryMadeElement] = (Entry, Entry, Entry),
             [Route.UnsetMember] = (Entry, Refused("VER008"), Refused("VER008")),
-            [Route.UnsetMemberInLibrary] = (Open, Open, Open),
+            [Route.UnsetMemberInLibrary] = (Refused("VER008"), Refused("VER008"), Refused("VER008")),
             [Route.StaticInitializerOrder] = (Refused("VER101"), Refused("VER101"), Refused("VER101")),
             [Route.OutDefault] = (Entry, Entry, Entry),
             [Route.OrDefaultResult] = (Entry, Entry, Entry),
@@ -108,13 +108,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
 
     /// <summary>The cells nothing stops, and the slice of #366 that closes each. It may only shrink.</summary>
     private static readonly IReadOnlyDictionary<(Route Route, Kind Kind), string> OpenCells =
-        new Dictionary<(Route, Kind), string>
-        {
-            // A library's record that leaves a member unset: VER008 is silent and the entry check does not walk it (#364).
-            [(Route.UnsetMemberInLibrary, Kind.Class)] = "S6",
-            [(Route.UnsetMemberInLibrary, Kind.Struct)] = "S6",
-            [(Route.UnsetMemberInLibrary, Kind.Alias)] = "S6",
-        };
+        new Dictionary<(Route, Kind), string>();
 
     /// <summary>The route that makes values with an operation of each kind that can make or change one.</summary>
     private static readonly IReadOnlyDictionary<OperationKind, Route> MakingOperations = new Dictionary<OperationKind, Route>

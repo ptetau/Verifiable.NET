@@ -211,6 +211,47 @@ public class MemberWriteTests
         Assert.Equal(("VER102", true), (verdict, threw));
     }
 
+    /// <summary>A value that a loop carries round is assumed to keep its facts at the head, so each pass is asked them.</summary>
+    [Theory]
+    [InlineData("W w = new W(ImmutableArray<int>.Empty);", "Read(w)", "w = default;", "Read(w)")]
+    [InlineData("W w = new W(ImmutableArray<int>.Empty);", "0", "w = default;", "Read(w)")]
+    [InlineData("W? w = new W(ImmutableArray<int>.Empty);", "w.HasValue ? Read(w.Value) : 0", "w = default(W);", "0")]
+    [InlineData("O w = new O(new W(ImmutableArray<int>.Empty));", "Read(w.Inner)", "w = default;", "0")]
+    public async Task A_value_that_a_loop_changes_keeps_its_facts(string declare, string inLoop, string change, string after)
+    {
+        var (verdict, threw) = await Observe(Loop($"{declare} var s = 0;", inLoop, change, after));
+
+        Assert.Equal(("VER102", true), (verdict, threw));
+        Assert.Equal(("", false), await Observe(Loop($"{declare} var s = 0;", inLoop, change.Replace("default(W)", "new W(ImmutableArray<int>.Empty)", StringComparison.Ordinal).Replace("default", declare.StartsWith("O ", StringComparison.Ordinal) ? "new O(new W(ImmutableArray<int>.Empty))" : "new W(ImmutableArray<int>.Empty)", StringComparison.Ordinal), after)));
+    }
+
+    private static string Loop(string declare, string inLoop, string change, string after) => $$"""
+        using System.Collections.Immutable;
+        using Verifiable.Contracts;
+        [assembly: Verifiable]
+        namespace P;
+        public readonly record struct W([property: NonDefault] ImmutableArray<int> M);
+        public readonly record struct O(W Inner);
+        public static class R
+        {
+            public static int Read(W w) => w.M.Length;
+            public static int Use()
+            {
+                {{declare}} var i = 0;
+                while (i < 2)
+                {
+                    Spec.LoopInvariant(i >= 0 && i <= 2);
+                    Spec.Decreases(2 - i);
+                    s = {{inLoop}} > 0 ? 1 : 0;
+                    {{change}}
+                    i = i + 1;
+                }
+
+                return {{after}};
+            }
+        }
+        """;
+
     /// <summary>Unproved code with the boundary option on: a construction that takes a default array into a [NonDefault] member.</summary>
     [Theory]
     [InlineData("Read(new W(default))", true)]
@@ -219,6 +260,12 @@ public class MemberWriteTests
     [InlineData("Read(new W(ImmutableArray<int>.Empty))", false)]
     [InlineData("ReadOuter(new O(new W(ImmutableArray.Create(1))))", false)]
     [InlineData("ReadOther(new Other(ImmutableArray<int>.Empty, default))", false)]
+    [InlineData("Read(new W(ImmutableArray<int>.Empty.Add(1)))", false)]
+    [InlineData("Read(new W(System.Collections.Immutable.ImmutableArray.ToImmutableArray(new[] { 1 })))", false)]
+    [InlineData("Read(new W(ImmutableArray.CreateRange(new[] { 1 })))", false)]
+    [InlineData("Read(new W(ImmutableArray<int>.Empty.AddRange(ImmutableArray.Create(2)).RemoveAt(0)))", false)]
+    [InlineData("Read(new W(ImmutableArray.ToImmutableArray((System.Collections.Generic.IEnumerable<int>)default(ImmutableArray<int>))))", true)]
+    [InlineData("Read(new W(ImmutableArray.Create(default(ImmutableArray<int>))[0]))", true)]
     public async Task A_construction_in_unproved_code_is_judged_by_what_becomes_the_member(string call, bool broken)
     {
         var observed = await Observe($$"""

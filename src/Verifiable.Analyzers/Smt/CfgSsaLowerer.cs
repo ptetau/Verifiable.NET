@@ -1719,7 +1719,7 @@ internal sealed partial class CfgSsaLowerer
         // rules is refused: its readers assume them (#320).
         if (_typeWalkDepth >= MaxAssumptionDepth)
         {
-            if (HasValidityRule(value.Type, ownFacts: true))
+            if (HasValidityRule(value.Type))
             {
                 RefuseUncheckedPart($"that a '{value.Type.Name}' inside the value keeps the rules of its type", loc,
                     $"it is nested more than {MaxAssumptionDepth.ToString(CultureInfo.InvariantCulture)} levels deep inside the value (a type that holds a value of itself has no last level), and parts that deep are not checked",
@@ -1845,7 +1845,7 @@ internal sealed partial class CfgSsaLowerer
                         $"Field '{f.Name}' on '{value.Type.Name}' must be an initialized ImmutableArray (not default).");
                 }
 
-                if (HasValidityRule(f.Type, ownFacts: true))
+                if (HasValidityRule(f.Type))
                 {
                     EmitValueInvariantObligations(new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type), gamma, loc);
                 }
@@ -4923,21 +4923,8 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
-    internal static BigInteger ConvertToBigInteger(object value) => value switch
-    {
-        sbyte v => new BigInteger(v),
-        byte v => new BigInteger(v),
-        short v => new BigInteger(v),
-        ushort v => new BigInteger(v),
-        char v => new BigInteger(v),
-        int v => new BigInteger(v),
-        uint v => new BigInteger(v),
-        long v => new BigInteger(v),
-        ulong v => new BigInteger(v),
-        IntPtr v => new BigInteger((long)v),
-        UIntPtr v => new BigInteger((ulong)v),
-        _ => new BigInteger(Convert.ToInt64(value, CultureInfo.InvariantCulture))
-    };
+    /// <inheritdoc cref="StorageAnalysis.ConvertToBigInteger"/>
+    internal static BigInteger ConvertToBigInteger(object value) => StorageAnalysis.ConvertToBigInteger(value);
 
     private bool TryLowerRegexIsMatch(
         IInvocationOperation inv,
