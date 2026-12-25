@@ -233,11 +233,9 @@ internal static class DataCheck
             instance = ctor.Invoke(args);
             foreach (var (prop, value) in assignments) prop.SetValue(instance, value);
         }
-        catch (TargetInvocationException ex) { fail($"{type.Name} (constructor)", "conversion", null, ex.InnerException?.Message, row); return; }
+        catch (TargetInvocationException ex) { ReportThrown(type, ex.InnerException, row, fail); return; }
 
-        foreach (var member in type.GetMembers(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                     .Where(m => m.GetCustomAttributesData().Any(a => a.AttributeType.Name == "InvariantAttribute"))
-                     .OrderBy(m => m.Name, StringComparer.Ordinal))
+        foreach (var member in InvariantMembers(type).OrderBy(m => m.Name, StringComparer.Ordinal))
         {
             var (reason, clause) = RuleInfo(member, "Invariant");
             bool holds;
@@ -253,6 +251,27 @@ internal static class DataCheck
             catch (TargetInvocationException) { holds = false; }
             if (!holds) fail($"{type.Name}.{member.Name}", "invariant", clause, reason, row);
         }
+    }
+
+    private static IEnumerable<MemberInfo> InvariantMembers(Type type) =>
+        type.GetMembers(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .Where(m => m.GetCustomAttributesData().Any(a => a.AttributeType.Name == "InvariantAttribute"));
+
+    /// <summary>
+    /// What a constructor threw: a type's construction check (#366) names the rule or part it refused, which is reported as
+    /// that rule; anything else is a row that cannot be built.
+    /// </summary>
+    private static void ReportThrown(Type type, Exception? thrown, DataRow row, Action<string, string, string?, string?, DataRow> fail)
+    {
+        if (thrown?.Data["Verifiable.Rule"] is not string rule)
+        {
+            fail($"{type.Name} (constructor)", "conversion", null, thrown?.Message, row);
+            return;
+        }
+
+        var member = InvariantMembers(type).FirstOrDefault(m => string.Equals(m.Name, rule, StringComparison.Ordinal));
+        var (reason, clause) = member is null ? (null, null) : RuleInfo(member, "Invariant");
+        fail($"{type.Name}.{rule}", "invariant", clause, reason ?? thrown.Message, row);
     }
 
     private static bool CheckValue(Type type, MethodInfo isValid, string? raw, string ruleName, DataRow row, Action<string, string, string?, string?, DataRow> fail) =>

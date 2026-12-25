@@ -331,9 +331,9 @@ internal static class EntryGuardEmitter
         private readonly StringBuilder _built = new();
 
         /// <summary>
-        /// Writes the construction check (#366): what <see cref="BuiltChecks"/> lists of each stored part, one level down,
-        /// then the type's rules. It is compiled in every build, and throws what a broken alias throws, an
-        /// <see cref="System.ArgumentOutOfRangeException"/>.
+        /// Writes the construction check (#366): each stored part of the type, one level down (not null where its type says
+        /// so, not a <see langword="default"/> that breaks its type, a declared enum member), then the type's rules. It is compiled in
+        /// every build, and throws what a broken alias throws, an <c>ArgumentOutOfRangeException</c>.
         /// </summary>
         public void Built(CageEntrySettings settings)
         {

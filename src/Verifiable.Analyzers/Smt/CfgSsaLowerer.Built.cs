@@ -1,3 +1,4 @@
+using System;
 using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -11,7 +12,7 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// The goals of <see langword="new"/> calling <paramref name="ctor"/>, which built <paramref name="constructed"/>: the run-time check
     /// throws unless the facts of <see cref="BuiltChecks"/> and the type's rules hold. A constructor that chains into a
-    /// check is refused, and so is a part whose type has a rule this compilation cannot read.
+    /// check, or a library's check this compilation cannot read whole, is refused.
     /// </summary>
     private void CheckBuiltRules(IMethodSymbol? ctor, SmtTypedTerm constructed, string gamma, Location location, bool emitObligations)
     {
@@ -34,6 +35,7 @@ internal sealed partial class CfgSsaLowerer
                 "Fix: End only the constructor that 'new' calls with the check.");
         }
 
+        RefuseUnreadCheck(ctor, type);
         var previous = _validityBoundary;
         _validityBoundary = $"'new {type.Name}(...)' throws unless its rules hold";
         try
@@ -107,6 +109,31 @@ internal sealed partial class CfgSsaLowerer
         {
             RefuseUnreadRules(value.Type, name);
             EmitDeclaredRules(value, gamma, location);
+        }
+    }
+
+    /// <summary>
+    /// Refuses where a rule or a part that the check reads cannot be read here: a library's check names them, and a rule
+    /// with no body to read would be passed over.
+    /// </summary>
+    private void RefuseUnreadCheck(IMethodSymbol ctor, INamedTypeSymbol type)
+    {
+        var rules = SmtTypeSystem.GetInvariantMembers(type);
+        var unread = rules.FirstOrDefault(m => !SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, m, out _, out _))?.Name;
+        if (CrossAssemblyContractCache.IsForeign(_compilation, ctor))
+        {
+            var listed = (ConstructionChecks.Recorded(ctor)?.NamedArguments
+                .FirstOrDefault(a => string.Equals(a.Key, "Field", StringComparison.Ordinal)).Value.Value as string ?? "|?").Split('|');
+            var seen = _types.TryGetComposite(type, out var comp) ? comp!.Fields.Select(f => f.Name).ToList() : [];
+            unread ??= listed[0].Split([','], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(p => !seen.Contains(p, StringComparer.Ordinal))
+                ?? listed[listed.Length - 1].Split([','], StringSplitOptions.RemoveEmptyEntries)
+                    .FirstOrDefault(r => !rules.Any(m => string.Equals(m.Name, r, StringComparison.Ordinal)));
+        }
+
+        if (unread is not null)
+        {
+            throw new ContractLoweringException(
+                $"'new {type.Name}(...)' runs a construction check that reads '{type.Name}.{unread}', which this compilation cannot read, so it cannot show the check passes.");
         }
     }
 

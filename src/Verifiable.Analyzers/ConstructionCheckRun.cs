@@ -1,4 +1,4 @@
-namespace Verifiable.Analyzers;
+namespace Verifiable.Shared;
 
 /// <summary>Whether a construction runs a construction check, <c>VerifiableEntry.Built(this)</c> (#366).</summary>
 internal enum ConstructionCheckRun
