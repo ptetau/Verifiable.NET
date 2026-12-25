@@ -11,8 +11,8 @@ namespace Verifiable.CodeFixes;
 
 /// <summary>
 /// Writes the form of a type with a rule (#366, VER010): an explicit constructor that ends with
-/// <c>VerifiableEntry.Built(this)</c>. It reads the whole solution, and is offered only where the rewrite keeps what the
-/// code does (<see cref="RuledFormRewrite"/>).
+/// <c>VerifiableEntry.Built(this)</c>, with each <c>with</c> and named argument on it rewritten across the solution. It is
+/// offered only where the rewrite keeps what the code does (<see cref="RuledFormRewrite"/>).
 /// </summary>
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(RuledFormCodeFixProvider)), Shared]
 public sealed class RuledFormCodeFixProvider : CodeFixProvider

@@ -58,6 +58,7 @@ internal sealed partial class RuledFormRewrite
             return null;
         }
 
+        rewrite.RewriteUses(uses);
         if (rewrite._positional is null)
         {
             if (!rewrite.AppendChecks(uses))

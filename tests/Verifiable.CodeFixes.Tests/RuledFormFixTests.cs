@@ -147,29 +147,62 @@ public class RuledFormFixTests
     }
 
     [Fact]
-    public async Task ATypeAnotherProjectUses_IsRewrittenWhereItIsDeclared_UnlessAUseMustChange()
+    public async Task WithAndNamedArguments_InAnotherProject_AreRewritten_InTheOrderWritten()
     {
-        const string Type = "[Verifiable] public readonly record struct A(int Id, int Low) { [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }";
-        static List<Source> Two(string body) =>
-        [
-            new("Lib", "Types.cs", Usings + Type),
-            new("App", "Probe.cs", Usings + "public static class Probe { public static string Run() { " + body + " } }"),
-        ];
+        var before = new List<Source>
+        {
+            new("Lib", "Types.cs", Usings + "[Verifiable] public readonly record struct A(int Id, int Low, int High) { [Invariant(\"Ordered.\")] public bool Ok() => Low <= High; }"),
+            new("App", "Probe.cs", Usings + """
+                public static class Probe
+                {
+                    static string Log = "";
+                    static int N(string s, int v) { Log += s; return v; }
+                    public static string Run()
+                    {
+                        Log = "";
+                        var a = new A(High: N("h", 9), Id: N("i", 1), Low: 2);
+                        var b = a with { High = N("H", 20), Low = N("L", 3) };
+                        var c = b with { Id = 4, Low = 5 };
+                        var d = c with { };
+                        A e = new(1, Low: 1, High: 1);
+                        return string.Join("|", a, b, c, d, e, Log);
+                    }
+                }
+                """),
+        };
 
-        var after = await AssertFixKeeps(Two("var a = new A(1, 2); return a.ToString();"));
-        Assert.Contains("public A(int id, int low)", after[0].Text, StringComparison.Ordinal);
+        var after = await AssertFixKeeps(before);
+        Assert.Contains("new A(high: N(\"H\", 20), low: N(\"L\", 3), id: a.Id)", Text(after), StringComparison.Ordinal);
+        Assert.Contains("new A(4, 5, b.High)", Text(after), StringComparison.Ordinal);
+        Assert.Contains("var d = c;", Text(after), StringComparison.Ordinal);
+        Assert.Contains("new(1, low: 1, high: 1)", Text(after), StringComparison.Ordinal);
+    }
 
-        Assert.Null((await FixAsync(Two("var a = new A(1, 2); return (a with { Low = 3 }).ToString();"))).Fixed);
-        Assert.Null((await FixAsync(Two("return new A(Low: 1, Id: 2).ToString();"))).Fixed);
-        Assert.Null((await FixAsync(Two("var (x, _) = new A(1, 2); return x.ToString();"))).Fixed);
+    [Fact]
+    public async Task With_OnAClass_AndInsideAnotherWith_IsRewritten()
+    {
+        var after = await AssertFixKeeps(One(
+            """
+            [Verifiable] public sealed record A(int Low, int Tag, A? Next) { [Invariant("Low.")] public bool Ok() => Low >= 0; }
+            """,
+            "var a = new A(1, 7, null); var b = a with { Low = 2, Next = a with { Low = 3 } }; var c = b with { }; o.Add(b); o.Add(c.Equals(b) && !ReferenceEquals(b, c));"));
+
+        Assert.DoesNotContain(" with {", Text(after), StringComparison.Ordinal);
     }
 
     private const string Plain = "[Verifiable] public readonly record struct A(int Low, int High) { [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }";
 
     [Theory]
-    // A `with` or a named argument on the type.
-    [InlineData(Plain, "var a = new A(1, 2); o.Add(a with { Low = 3 });")]
-    [InlineData(Plain, "o.Add(new A(High: 2, Low: 1));")]
+    // `with` on something that is not a local or a parameter, or that a new value changes, or that drops a null check.
+    [InlineData(Plain, "o.Add(new A(1, 2) with { Low = 3 });")]
+    [InlineData(Plain, "var x = new[] { new A(1, 2) }; o.Add(x[0] with { Low = 3 });")]
+    [InlineData(Plain, "var a = new A(1, 2); o.Add(a with { Low = (a = new A(3, 4)).Low });")]
+    [InlineData(Plain, "var a = new A(1, 2); int Change() { a = new A(3, 4); return 1; } o.Add(a with { Low = Change() });")]
+    [InlineData(Plain, "var a = new A(1, 2); o.Add(a with { /* why */ Low = 3 });")]
+    [InlineData("[Verifiable] public sealed record A(int Low) { [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }", "var a = new A(1); o.Add(a with { Low = 2 });")]
+    // A copy carries state, or a run-time type, that a constructor call does not.
+    [InlineData("[Verifiable] public readonly record struct A(int Low) { public int Extra { get; init; } [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }", "var a = new A(1) { Extra = 2 }; o.Add(a with { Low = 3 });")]
+    [InlineData("[Verifiable] public record A(int Low, int High) { [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }", "var a = new A(1, 2); o.Add(a with { Low = 3 });")]
     // A property that would become get-only is set.
     [InlineData("[Verifiable] public record struct A(int Low) { [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }", "var a = new A(1); a.Low = 2; o.Add(a);")]
     [InlineData(Plain, "o.Add(new A(1, 2) { High = 3 });")]

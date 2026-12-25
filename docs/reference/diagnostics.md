@@ -320,14 +320,15 @@ public readonly partial record struct Account
 }
 ```
 
-**Fix:** the quick fix (and `verifiable-query fix --rule VER010`) writes this from a positional record: camelCase parameters, get-only properties, `[JsonConstructor]` on a struct where System.Text.Json is referenced, and `partial`. Parameter defaults, attributes, comments and XML docs move with their members. To a constructor the type declares it only adds the check. The fix reads every project of the solution that references the type.
+**Fix:** the quick fix (and `verifiable-query fix --rule VER010`) writes this from a positional record: camelCase parameters, get-only properties, `[JsonConstructor]` on a struct where System.Text.Json is referenced, and `partial`. Parameter defaults, attributes, comments and XML docs move with their members. To a constructor the type declares it only adds the check. With the fix on a positional record, each `with` on the type becomes a constructor call, and named arguments take the new names, in every project of the solution that references it.
 
 It is **not offered** where the result might not do what the code did:
 
 - the type has a base class, or (a class) a type derives from it;
 - a property that would become get-only is set, in an initializer or an assignment;
 - the record's `Deconstruct` is used (verified code cannot declare one: `out` is `VER001`);
-- the type, being a positional record, is used in a `with`, or its constructor is called with named arguments (neither is rewritten yet);
+- a `with` whose receiver is not a local, a parameter or `this`, that a new value changes, that holds a comment, or, on a class, that sets every member;
+- a `with` on a type with other state, a hand-written copy constructor, or a public unsealed record class;
 - a rule reads a member that has `init` or `set`, a field that is not `readonly`, or is in unproved code;
 - the record declares a member named like a parameter, an initializer reads a parameter, an interface asks for a setter, a `[MapTo]` writes to the struct, a struct property is `[JsonIgnore]`;
 - a constructor has a `return`, or one that chains with `this(...)` does more or is called by proved code;
