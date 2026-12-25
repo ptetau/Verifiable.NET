@@ -178,6 +178,72 @@ public sealed class ExplainAndFixTests
     }
 
     [Fact]
+    public void Fix_WritesTheCheckedFormOfARuledRecord()
+    {
+        var file = Temp("Account.cs", """
+            using Verifiable.Contracts;
+
+            [Verifiable]
+            public readonly record struct Account(int Id, decimal Balance)
+            {
+                [Invariant("Not negative.")] public bool Ok() => Balance >= 0m;
+            }
+            """);
+        var (code, root) = Json("fix", "--file", file, "--rule", "VER010", "--apply");
+
+        Assert.Equal(0, code);
+        var fix = Assert.Single(root.GetProperty("fixes").EnumerateArray());
+        Assert.Equal("RuledFormCodeFixProvider", fix.GetProperty("provider").GetString());
+        var text = File.ReadAllText(file);
+        Assert.Contains("public Account(int id, decimal balance)", text, StringComparison.Ordinal);
+        Assert.Contains("VerifiableEntry.Built(this);", text, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("public", true)]
+    [InlineData("internal", false)]
+    public void Fix_SaysThatOtherProjectsWereNotRead_ForATypeTheyCanSee(string access, bool noted)
+    {
+        var file = Temp("Account.cs", $$"""
+            using Verifiable.Contracts;
+
+            [Verifiable]
+            {{access}} readonly record struct Account(int Id)
+            {
+                [Invariant("Some.")] public bool Ok() => Id >= 0;
+            }
+            """);
+        var (code, root) = Json("fix", "--file", file, "--rule", "VER010");
+
+        Assert.Equal(0, code);
+        var fix = Assert.Single(root.GetProperty("fixes").EnumerateArray());
+        Assert.Equal(noted, fix.TryGetProperty("note", out var note));
+        Assert.True(!noted || note.GetString()!.Contains("Other projects were not read", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Fix_OfAProject_SaysThatOtherProjectsWereNotRead_ForAnInternalType()
+    {
+        // The project file, or one it imports, can let another assembly see internal types.
+        var file = Temp("Account.cs", """
+            using Verifiable.Contracts;
+
+            [Verifiable]
+            internal readonly record struct Account(int Id)
+            {
+                [Invariant("Some.")] public bool Ok() => Id >= 0;
+            }
+            """);
+        var project = Path.Combine(Path.GetDirectoryName(file)!, "Lib.csproj");
+        File.WriteAllText(project, "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><InternalsVisibleTo Include=\"App\" /></ItemGroup></Project>");
+        var (code, root) = Json("fix", "--project", project, "--rule", "VER010");
+
+        Assert.Equal(0, code);
+        var fix = Assert.Single(root.GetProperty("fixes").EnumerateArray());
+        Assert.Contains("Other projects were not read", fix.GetProperty("note").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Fix_ReturnsTheCodeFixAsAnExactTextEdit()
     {
         var file = Temp("Orders.cs", """

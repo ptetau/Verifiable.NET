@@ -22,6 +22,7 @@
     <ProjectReference Include="..\..\src\Verifiable.Contracts\Verifiable.Contracts.csproj" />
     <ProjectReference Include="..\..\src\Verifiable.Analyzers\Verifiable.Analyzers.csproj" />
     <ProjectReference Include="..\..\src\Verifiable.CodeFixes\Verifiable.CodeFixes.csproj" />
+    <ProjectReference Include="..\..\src\Verifiable.Generators\Verifiable.Generators.csproj" />
   </ItemGroup>
 
 </Project>

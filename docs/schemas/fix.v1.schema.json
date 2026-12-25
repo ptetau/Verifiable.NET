@@ -127,6 +127,10 @@
                 }
               }
             }
+          },
+          "note": {
+            "type": "string",
+            "description": "What the fix could not check. Present only where there is something to say."
           }
         }
       }
