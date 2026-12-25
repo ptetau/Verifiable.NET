@@ -16,7 +16,7 @@ namespace Verifiable.Analyzers.Tests;
 /// <summary>
 /// #358. Another source generator can add an assembly-level suppression of <c>VER102</c> (or a pragma) to the build, and
 /// <c>VerifiedBuildGenerator</c>, which cannot see generators' output, would still write a positive <c>CheckedBuild</c>
-/// entry. <c>VER110</c> is reported by the analyzers, which see the whole compilation, as an error that no setting, pragma or suppressor can hide (an <c>[assembly: SuppressMessage]</c> that names <c>VER110</c> itself still can: Roslyn applies it to any diagnostic; that is deliberate and out of scope, docs/trusted-core.md), so the build fails and nothing is exported as checked.
+/// entry. <c>VER110</c> is reported by the analyzers, which see the whole compilation, as an error that no setting, pragma, <c>[SuppressMessage]</c> or suppressor can hide (#330), so the build fails and nothing is exported as checked.
 /// </summary>
 public class SuppressedDiagnosticTests
 {

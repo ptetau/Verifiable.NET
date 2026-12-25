@@ -420,7 +420,7 @@ public partial class ConstrainedTemplateReviewTests
 
     private static Type Load(byte[] library, string? libraryName, string? app)
     {
-        var context = new AssemblyLoadContext("constrained-review-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        var context = TestLoadContexts.Create("constrained-review");
         var loaded = context.LoadFromStream(new MemoryStream(library));
         if (app is null)
         {

@@ -58,7 +58,6 @@ internal static class BclTrust
         InvariantParseGate, InvariantUniversalDateTimeParseGate, InvariantTryParseExactGate, GuidExactGate, InvariantFormatGate, ConstantFormatGate,
     ];
 
-    private const string GeneratedRegexAttribute = "System.Text.RegularExpressions.GeneratedRegexAttribute";
 
     /// <summary>
     /// Whether <paramref name="type"/> is declared in .NET: decided by the identity of its assembly (its name and the key
@@ -565,7 +564,8 @@ internal static class BclTrust
     };
 
     private static bool HasGeneratedRegex(ISymbol symbol) =>
-        symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == GeneratedRegexAttribute);
+        symbol.GetAttributes().Any(a => Verifiable.Shared.CheckedCodeRules.IsGeneratedRegexAttribute(a.AttributeClass)) &&
+        Verifiable.Shared.CheckedCodeRules.HasRegexGeneratorBody(symbol);
 
     /// <summary>
     /// A sequence written out at the call, the shapes the lowerer reads item by item: an array with an initializer (also the

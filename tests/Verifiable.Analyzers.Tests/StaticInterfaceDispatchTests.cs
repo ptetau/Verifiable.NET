@@ -329,7 +329,7 @@ public class StaticInterfaceDispatchTests
         var emitted = library.Emit(pe);
         Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
         pe.Position = 0;
-        var context = new AssemblyLoadContext("static-dispatch-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        var context = TestLoadContexts.Create("static-dispatch");
         context.Resolving += (_, assembly) => string.Equals(assembly.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
         var use = context.LoadFromStream(pe).GetType("P")!.GetMethod("Use")!;
         object? result;

@@ -500,7 +500,7 @@ public partial class RuntimeEntryGuardTests
 
     private static Func<int> Load(byte[] image)
     {
-        var context = new AssemblyLoadContext("entry-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        var context = TestLoadContexts.Create("entry");
         context.Resolving += (ctx, name) => name.Name == typeof(Spec).Assembly.GetName().Name ? typeof(Spec).Assembly : null;
         var assembly = context.LoadFromStream(new MemoryStream(image));
         var method = assembly.GetType("Probe")!.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)!;

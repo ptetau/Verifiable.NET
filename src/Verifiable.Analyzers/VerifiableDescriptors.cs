@@ -13,6 +13,13 @@ internal static class VerifiableDescriptors
     private const string TraceabilityCategory = "Verifiable.Traceability";
     private const string OneAnswerCategory = "Verifiable.OneAnswer";
 
+    /// <summary>
+    /// The tags of <c>VER108</c> and <c>VER110</c> (#330): no setting or pragma (<c>NotConfigurable</c>) and no
+    /// <c>[SuppressMessage]</c> (<c>Compiler</c>) applies. Both are needed: a <c>[SuppressMessage]</c> on a diagnostic that is
+    /// only not configurable hides its text while the compiler still fails, or a rebuild passes on a stale assembly.
+    /// </summary>
+    private static readonly string[] Unhidable = [WellKnownDiagnosticTags.NotConfigurable, WellKnownDiagnosticTags.Compiler];
+
     public static readonly DiagnosticDescriptor HeapAliasingOrMutableState = new(
         id: "VER001",
         title: "Prohibited mutable state or heap aliasing in verifiable scope",
@@ -137,7 +144,7 @@ internal static class VerifiableDescriptors
         category: GatekeeperCategory,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        customTags: WellKnownDiagnosticTags.CompilationEnd);
+        customTags: [WellKnownDiagnosticTags.CompilationEnd, .. Unhidable]);
 
     /// <summary>
     /// <c>VER108</c> as <c>VerifiedBuildGenerator</c> reports it (#250): a file in the source at the path a Verifiable
@@ -150,7 +157,18 @@ internal static class VerifiableDescriptors
         messageFormat: "'{0}' is at the output path of a Verifiable generator, but no generator wrote it: a file written by hand that poses as generated code is not analyzed and may carry [VerifiableContractMetadata] other assemblies would believe (#250); move or rename it",
         category: GatekeeperCategory,
         defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
+        isEnabledByDefault: true,
+        customTags: Unhidable);
+
+    /// <summary><c>VER108</c> for a hand-written file at the path of the Regex generator's output, whose bodies the prover does not read (#330).</summary>
+    public static readonly DiagnosticDescriptor FileAtRegexGeneratorPath = new(
+        id: "VER108",
+        title: "A file poses as the Regex generator's output",
+        messageFormat: "'{0}' is at the output path of the .NET Regex generator, but that generator did not write it: the prover would take a body in it for the generator's and not read it (#330); move or rename it",
+        category: GatekeeperCategory,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        customTags: Unhidable);
 
     /// <summary>
     /// <c>VER108</c> as <c>VerifiedBuildGenerator</c> reports it (#250): an assembly built under the name of the
@@ -163,7 +181,8 @@ internal static class VerifiableDescriptors
         messageFormat: "This assembly is named '{0}', the name of the Verifiable contracts library: the analyzers give the library's Spec, Result, Unit and attributes their meaning by that name, so this assembly's own types would pass for them (#250); rename the assembly",
         category: GatekeeperCategory,
         defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
+        isEnabledByDefault: true,
+        customTags: Unhidable);
 
     /// <summary>
     /// <c>VER108</c> as <c>ContractMetadataAuthorAnalyzer</c> reports it (#339): a <c>[TypeAlias]</c>/<c>[Refined]</c>
@@ -178,7 +197,8 @@ internal static class VerifiableDescriptors
         messageFormat: "{0} (#339)",
         category: GatekeeperCategory,
         defaultSeverity: DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
+        isEnabledByDefault: true,
+        customTags: Unhidable);
 
     /// <summary>
     /// <c>VER108</c> (#348): an entry <c>ContractMetadataGenerator</c> wrote that the whole compilation does not give. That
@@ -194,7 +214,7 @@ internal static class VerifiableDescriptors
         category: GatekeeperCategory,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        customTags: WellKnownDiagnosticTags.CompilationEnd);
+        customTags: [WellKnownDiagnosticTags.CompilationEnd, .. Unhidable]);
 
     /// <summary>
     /// <c>VER108</c> (#354, #355): a file at a Verifiable generator's output path that is not what the generator writes for
@@ -211,7 +231,7 @@ internal static class VerifiableDescriptors
         category: GatekeeperCategory,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        customTags: WellKnownDiagnosticTags.CompilationEnd);
+        customTags: [WellKnownDiagnosticTags.CompilationEnd, .. Unhidable]);
 
     /// <summary>
     /// <c>VER109</c> (#306), reported by <c>VerifiedBuildGenerator</c> in the library's own build whenever it writes a
@@ -229,7 +249,7 @@ internal static class VerifiableDescriptors
     /// <summary>
     /// <c>VER110</c> (#358): a Verifiable diagnostic is suppressed or lowered somewhere in the compilation, also in a file
     /// another source generator added, which <c>VerifiedBuildGenerator</c> cannot see. Reported from the whole compilation
-    /// and tagged <c>NotConfigurable</c>, so no setting, pragma or diagnostic suppressor can hide it (an <c>[assembly: SuppressMessage]</c> naming <c>VER110</c> itself can: Roslyn applies it to any diagnostic, and a generator that does that is out of scope, docs/trusted-core.md); being an error, it
+    /// and tagged <c>NotConfigurable</c> and <c>Compiler</c>, so no setting, pragma, <c>[SuppressMessage]</c> or diagnostic suppressor can hide it (#330); being an error, it
     /// keeps the build from producing an assembly that carries a positive <c>CheckedBuild</c> entry.
     /// </summary>
     public static readonly DiagnosticDescriptor VerifiableDiagnosticSuppressed = new(
@@ -242,7 +262,8 @@ internal static class VerifiableDescriptors
         description: null,
         helpLinkUri: null,
         WellKnownDiagnosticTags.CompilationEnd,
-        WellKnownDiagnosticTags.NotConfigurable);
+        WellKnownDiagnosticTags.NotConfigurable,
+        WellKnownDiagnosticTags.Compiler);
 
     public static readonly DiagnosticDescriptor SmtSolverUnknown = new(
         id: "VER103",

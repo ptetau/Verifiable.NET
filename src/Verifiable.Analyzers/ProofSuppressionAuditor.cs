@@ -8,6 +8,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Verifiable.Core;
+using Verifiable.Shared;
 
 namespace Verifiable.Analyzers;
 
@@ -133,7 +134,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
             var attributes = new ConcurrentBag<AttributeFinding>();
 
             start.RegisterSymbolAction(
-                symbolCtx => CollectSymbol(symbolCtx.Symbol, verifiableTrees, attributes, symbolCtx.CancellationToken),
+                symbolCtx => CollectSymbol(symbolCtx.Symbol, verifiableTrees),
                 SymbolKind.NamedType, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field, SymbolKind.Event);
 
             start.RegisterSyntaxTreeAction(treeCtx => CollectPragmas(treeCtx.Tree, pragmas, treeCtx.CancellationToken));
@@ -141,6 +142,8 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
             var crossingTrees = new ConcurrentDictionary<SyntaxTree, bool>();
             start.RegisterSemanticModelAction(modelCtx =>
             {
+                CollectAttributes(modelCtx.SemanticModel, attributes, modelCtx.CancellationToken);
+
                 if (CrossesIntoProvedCode(modelCtx.SemanticModel, modelCtx.CancellationToken))
                 {
                     crossingTrees.TryAdd(modelCtx.SemanticModel.SyntaxTree, true);
@@ -149,7 +152,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
             start.RegisterCompilationEndAction(endCtx =>
             {
-                ReportSuppression(endCtx, crossingTrees.Keys.ToImmutableHashSet());
+                ReportSuppression(endCtx, crossingTrees.Keys.ToImmutableHashSet(), attributes);
                 if (verifiableTrees.IsEmpty)
                 {
                     return;
@@ -163,7 +166,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
                 var audit = new Audit(
                     endCtx.Compilation, endCtx.Options.AnalyzerConfigOptionsProvider, endCtx.ReportDiagnostic,
-                    new Collected(verifiableTrees.Keys.ToImmutableHashSet(), pragmas.ToList(), attributes.ToList()), severity, endCtx.CancellationToken);
+                    new Collected(verifiableTrees.Keys.ToImmutableHashSet(), pragmas.ToList(), attributes.Where(f => f.Audited).ToList()), severity, endCtx.CancellationToken);
                 audit.Run();
             });
         });
@@ -176,14 +179,17 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
     /// its errors. The diagnostic is <c>NotConfigurable</c>, so it cannot be hidden the same way, and as an error it keeps
     /// the assembly from being built.
     /// </summary>
-    private static void ReportSuppression(CompilationAnalysisContext context, ImmutableHashSet<SyntaxTree> crossingTrees)
+    private static void ReportSuppression(
+        CompilationAnalysisContext context, ImmutableHashSet<SyntaxTree> crossingTrees, IEnumerable<AttributeFinding> attributes)
     {
-        if (context.Compilation.GetTypeByMetadataName("Verifiable.Contracts.VerifiableContractMetadataAttribute") is null)
+        // By the reference, not by looking a type up: a second declaration of the type makes a lookup answer null (#330).
+        if (!context.Compilation.SourceModule.ReferencedAssemblySymbols.Any(CheckedCodeRules.IsContractsAssembly) &&
+            !CheckedCodeRules.IsContractsAssembly(context.Compilation.Assembly))
         {
             return;
         }
 
-        if (FirstWeakening(context.Compilation, context.Options.AnalyzerConfigOptionsProvider, context.CancellationToken, crossingTrees) is { } found)
+        if (FirstWeakening(context.Compilation, context.Options.AnalyzerConfigOptionsProvider, attributes, context.CancellationToken, crossingTrees) is { } found)
         {
             context.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.VerifiableDiagnosticSuppressed, Location.None, found));
         }
@@ -200,8 +206,27 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
     /// <c>[Verifiable]</c> code. The generators' errors guard what the <c>CheckedBuild</c> entry vouches for too: a
     /// <c>[TypeAlias]</c> type they could not complete (<c>VER201</c>, <c>VER202</c>) can be declared anywhere (#305).
     /// </remarks>
-    internal static bool WeakensAnyCheck(Compilation compilation, AnalyzerConfigOptionsProvider options, System.Threading.CancellationToken ct) =>
-        FirstWeakening(compilation, options, ct) is not null;
+    internal static bool WeakensAnyCheck(
+        Compilation compilation, AnalyzerConfigOptionsProvider options, IEnumerable<AttributeFinding> attributes, System.Threading.CancellationToken ct) =>
+        FirstWeakening(compilation, options, attributes, ct) is not null;
+
+    /// <summary>
+    /// Whether <paramref name="model"/>'s file only looks generated, has a bare <c>#pragma warning disable</c> and uses the
+    /// contracts library (#330). Only a generator can ask this of the project's own source: it sees no generator's output,
+    /// such as the Regex generator's, which starts with that pragma.
+    /// </summary>
+    internal static bool HidesContractsCode(SemanticModel model, System.Threading.CancellationToken ct)
+    {
+        var tree = model.SyntaxTree;
+        ConcurrentBag<PragmaFinding> pragmas = [];
+        CollectPragmas(tree, pragmas, ct);
+        return pragmas.Any(p => p.IsBare) && IsGeneratedTree(tree, model.Compilation, ct) &&
+            tree.GetRoot(ct).DescendantNodes().OfType<SimpleNameSyntax>().Any(name =>
+            {
+                var info = model.GetSymbolInfo(name, ct);
+                return CheckedCodeRules.IsContracts(info.Symbol ?? info.CandidateSymbols.FirstOrDefault());
+            });
+    }
 
     /// <summary>Whether a file is generated, by the compiler's own view (<c>.editorconfig</c> <c>generated_code</c>), its name or its header.</summary>
     private static bool IsGeneratedTree(SyntaxTree tree, Compilation compilation, System.Threading.CancellationToken ct)
@@ -253,12 +278,16 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
     /// (and how many more there are), or null when nothing is weakened (#306). For the warning that tells a library's
     /// author why its build is not recorded as checked.
     /// </summary>
-    internal static string? FirstWeakening(Compilation compilation, AnalyzerConfigOptionsProvider options, System.Threading.CancellationToken ct, ImmutableHashSet<SyntaxTree>? crossingTrees = null)
+    internal static string? FirstWeakening(
+        Compilation compilation,
+        AnalyzerConfigOptionsProvider options,
+        IEnumerable<AttributeFinding> attributes,
+        System.Threading.CancellationToken ct,
+        ImmutableHashSet<SyntaxTree>? crossingTrees = null)
     {
         var verifiableTrees = new ConcurrentDictionary<SyntaxTree, bool>();
         var pragmas = new ConcurrentBag<PragmaFinding>();
-        var attributes = new ConcurrentBag<AttributeFinding>();
-        CollectNamespace(compilation.Assembly.GlobalNamespace, verifiableTrees, attributes, ct, everySymbol: true);
+        CollectNamespace(compilation.Assembly.GlobalNamespace, verifiableTrees, ct);
         foreach (var tree in compilation.SyntaxTrees)
         {
             CollectPragmas(tree, pragmas, ct);
@@ -285,38 +314,31 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
     private static void CollectNamespace(
         INamespaceOrTypeSymbol container,
         ConcurrentDictionary<SyntaxTree, bool> verifiableTrees,
-        ConcurrentBag<AttributeFinding> attributes,
-        System.Threading.CancellationToken ct,
-        bool everySymbol = false)
+        System.Threading.CancellationToken ct)
     {
         foreach (var member in container.GetMembers())
         {
             ct.ThrowIfCancellationRequested();
             if (member is INamespaceSymbol ns)
             {
-                CollectNamespace(ns, verifiableTrees, attributes, ct, everySymbol);
+                CollectNamespace(ns, verifiableTrees, ct);
             }
             else if (member is INamedTypeSymbol type)
             {
                 if (type.Locations.Any(l => l.IsInSource))
                 {
-                    CollectSymbol(type, verifiableTrees, attributes, ct, everySymbol);
-                    CollectNamespace(type, verifiableTrees, attributes, ct, everySymbol);
+                    CollectSymbol(type, verifiableTrees);
+                    CollectNamespace(type, verifiableTrees, ct);
                 }
             }
             else if (member is IMethodSymbol or IPropertySymbol or IFieldSymbol or IEventSymbol && !member.IsImplicitlyDeclared)
             {
-                CollectSymbol(member, verifiableTrees, attributes, ct, everySymbol);
+                CollectSymbol(member, verifiableTrees);
             }
         }
     }
 
-    private static void CollectSymbol(
-        ISymbol symbol,
-        ConcurrentDictionary<SyntaxTree, bool> verifiableTrees,
-        ConcurrentBag<AttributeFinding> attributes,
-        System.Threading.CancellationToken ct,
-        bool everySymbol = false)
+    private static void CollectSymbol(ISymbol symbol, ConcurrentDictionary<SyntaxTree, bool> verifiableTrees)
     {
         if (VerifiableSymbolHelpers.IsProved(symbol) &&
             (symbol is INamedTypeSymbol || !VerifiableSymbolHelpers.IsExemptGeneratedCode(symbol)))
@@ -335,17 +357,37 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                 }
             }
         }
+    }
 
-        foreach (var attribute in symbol.GetAttributes())
+    /// <summary>
+    /// The <c>[SuppressMessage]</c> attributes of a file, wherever one can be written (#330): a local function, a lambda, a
+    /// parameter and the like have no member of their own, so the walk is over the syntax, not the symbols. <c>VER107</c>
+    /// counts those of the assembly and of declarations with proved code (<c>Audited</c>); the other checks count all.
+    /// </summary>
+    internal static void CollectAttributes(SemanticModel model, ConcurrentBag<AttributeFinding> attributes, System.Threading.CancellationToken ct)
+    {
+        foreach (var node in model.SyntaxTree.GetRoot(ct).DescendantNodes().OfType<AttributeSyntax>())
         {
-            if (TryGetSuppressedId(attribute, out var checkId) &&
-                attribute.ApplicationSyntaxReference is { } appRef &&
-                (everySymbol || ContainsVerifiableCode(symbol)))
+            if (!TryGetSuppressedId(model, node, ct, out var checkId))
             {
-                attributes.Add(new AttributeFinding(checkId, appRef.GetSyntax(ct).GetLocation(), symbol.ToDisplayString()));
+                continue;
             }
+
+            if (node.Parent is AttributeListSyntax { Parent: CompilationUnitSyntax })
+            {
+                attributes.Add(new AttributeFinding(checkId, node.GetLocation(), "assembly", Audited: true));
+                continue;
+            }
+
+            var member = node.Ancestors().OfType<MemberDeclarationSyntax>().FirstOrDefault();
+            var symbol = member is null ? null : DeclaredBy(model, member, ct);
+            attributes.Add(new AttributeFinding(
+                checkId, node.GetLocation(), symbol?.ToDisplayString() ?? "the top-level statements", symbol is not null && ContainsVerifiableCode(symbol)));
         }
     }
+
+    private static ISymbol? DeclaredBy(SemanticModel model, MemberDeclarationSyntax member, System.Threading.CancellationToken ct) =>
+        model.GetDeclaredSymbol(member is BaseFieldDeclarationSyntax field ? field.Declaration.Variables[0] : (SyntaxNode)member, ct);
 
     private static void CollectPragmas(SyntaxTree tree, ConcurrentBag<PragmaFinding> pragmas, System.Threading.CancellationToken ct)
     {
@@ -382,15 +424,20 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         return symbol is INamedTypeSymbol type && type.GetMembers().Any(ContainsVerifiableCode);
     }
 
-    private static bool TryGetSuppressedId(AttributeData attribute, out string checkId)
+    private static bool TryGetSuppressedId(SemanticModel model, AttributeSyntax attribute, System.Threading.CancellationToken ct, out string checkId)
     {
         checkId = string.Empty;
-        var name = attribute.AttributeClass?.ToDisplayString();
+        var name = (model.GetSymbolInfo(attribute, ct).Symbol as IMethodSymbol)?.ContainingType.ToDisplayString();
         if (name is not ("System.Diagnostics.CodeAnalysis.SuppressMessageAttribute" or
-                         "System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute") ||
-            attribute.ConstructorArguments.Length < 2 ||
-            attribute.ConstructorArguments[1].Value is not string id ||
-            !SuppressMessageTargetsGuarded(id))
+                         "System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute"))
+        {
+            return false;
+        }
+
+        var arguments = attribute.ArgumentList?.Arguments.Where(a => a.NameEquals is null).ToList() ?? [];
+        var argument = arguments.FirstOrDefault(a => string.Equals(a.NameColon?.Name.Identifier.ValueText, "checkId", StringComparison.Ordinal)) ??
+            (arguments.Count > 1 ? arguments[1] : null);
+        if (argument is null || model.GetConstantValue(argument.Expression, ct).Value is not string id || !SuppressMessageTargetsGuarded(id))
         {
             return false;
         }
@@ -452,7 +499,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
         public bool IsBare => Codes.IsEmpty;
     }
 
-    private sealed record AttributeFinding(string CheckId, Location Location, string Target);
+    internal sealed record AttributeFinding(string CheckId, Location Location, string Target, bool Audited);
 
     /// <summary>One VER107 report.</summary>
     private sealed record Finding(
@@ -832,8 +879,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                 return true;
             }
 
-            if (_attributes.Any(a => IdOf(a.CheckId) == SuppressionKernel.AuditId) ||
-                AssemblyAttributes().Any(a => IdOf(a.CheckId) == SuppressionKernel.AuditId))
+            if (_attributes.Any(a => string.Equals(IdOf(a.CheckId), SuppressionKernel.AuditId, StringComparison.Ordinal)))
             {
                 return true;
             }
@@ -881,21 +927,9 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
             }
         }
 
-        private IEnumerable<AttributeFinding> AssemblyAttributes()
-        {
-            var compilation = _compilation;
-            foreach (var attribute in compilation.Assembly.GetAttributes().Concat(compilation.SourceModule.GetAttributes()))
-            {
-                if (TryGetSuppressedId(attribute, out var checkId) && attribute.ApplicationSyntaxReference is { } appRef)
-                {
-                    yield return new AttributeFinding(checkId, appRef.GetSyntax(_cancellationToken).GetLocation(), "assembly");
-                }
-            }
-        }
-
         private void AuditAttributes()
         {
-            foreach (var attribute in _attributes.Concat(AssemblyAttributes()))
+            foreach (var attribute in _attributes)
             {
                 var id = IdOf(attribute.CheckId);
                 var tree = attribute.Location.SourceTree;
