@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Verifiable.Analyzers;
 
 namespace Verifiable.Shared;
 
@@ -32,7 +33,7 @@ internal static class ConstructionChecks
                 : ConstructionCheckRun.Own;
         }
 
-        if (Chains(compilation, constructor, 0, cancellationToken))
+        if (RunsACheckFirst(compilation, constructor, 0, cancellationToken))
         {
             return ConstructionCheckRun.Chained;
         }
@@ -54,44 +55,18 @@ internal static class ConstructionChecks
         constructor.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<ConstructorDeclarationSyntax>()
             .Any(c => c.Body?.Statements.LastOrDefault() is { } last && LeadingContractBlock.IsTrailingConstructionCheck(last));
 
-    /// <summary>Whether a constructor that <paramref name="constructor"/> runs first ends with the check, or chains into one that does.</summary>
-    private static bool Chains(Compilation compilation, IMethodSymbol constructor, int depth, CancellationToken cancellationToken)
-    {
-        if (depth > MaxChain || Next(compilation, constructor, cancellationToken) is not { } next)
-        {
-            return false;
-        }
-
-        next = next.OriginalDefinition;
-        return IsForeign(compilation, next)
-            ? Recorded(next) is not null
-            : EndsWithCheck(next) || Chains(compilation, next, depth + 1, cancellationToken);
-    }
-
-    /// <summary>The constructor <paramref name="constructor"/> runs first: its <c>this(...)</c> or <c>base(...)</c>, or the base type's parameterless one.</summary>
-    private static IMethodSymbol? Next(Compilation compilation, IMethodSymbol constructor, CancellationToken cancellationToken)
-    {
-        foreach (var syntax in constructor.DeclaringSyntaxReferences.Select(r => r.GetSyntax(cancellationToken)))
-        {
-            SyntaxNode? call = syntax switch
-            {
-                ConstructorDeclarationSyntax { Initializer: { } initializer } => initializer,
-                TypeDeclarationSyntax declared => declared.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault(),
-                _ => null,
-            };
-            if (call is not null)
-            {
-                return compilation.GetSemanticModel(call.SyntaxTree).GetSymbolInfo(call, cancellationToken).Symbol as IMethodSymbol;
-            }
-        }
-
-        // A record's copy constructor copies; nothing else names no constructor without running the parameterless one.
-        var type = constructor.ContainingType;
-        var copies = type.IsRecord && constructor.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, type);
-        return copies || type.BaseType is not { SpecialType: SpecialType.None } baseType
-            ? null
-            : baseType.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 0);
-    }
+    /// <summary>
+    /// Whether a constructor that <paramref name="constructor"/> may run first ends with the check, or runs one that does
+    /// (<see cref="ConstructionSets.Chained"/>, which follows what C# binds). A chain too deep to follow counts as one that
+    /// does. Another assembly's constructor does when its build recorded it (<see cref="Kind"/>).
+    /// </summary>
+    private static bool RunsACheckFirst(Compilation compilation, IMethodSymbol constructor, int depth, CancellationToken cancellationToken) =>
+        depth > MaxChain ||
+        ConstructionSets.Chained(constructor, compilation, cancellationToken, out _)
+            .Select(next => next.OriginalDefinition)
+            .Any(next => IsForeign(compilation, next)
+                ? Recorded(next) is not null
+                : EndsWithCheck(next) || RunsACheckFirst(compilation, next, depth + 1, cancellationToken));
 
     /// <summary>
     /// What the check of <paramref name="type"/> reads, as the entry names it: its instance fields that may have a fact

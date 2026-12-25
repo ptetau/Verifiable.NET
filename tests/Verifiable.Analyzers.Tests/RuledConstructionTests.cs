@@ -11,6 +11,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Verifiable.Analyzers.Smt;
 using Verifiable.Contracts;
+using Verifiable.Shared;
 using Xunit;
 
 namespace Verifiable.Analyzers.Tests;
@@ -417,5 +418,66 @@ public class RuledConstructionTests
         var outcome = Assert.IsType<string>(Run(source));
         Assert.StartsWith(rule, outcome, StringComparison.Ordinal);
         Assert.Equal(rule.Length == 0, outcome.Length == 0);
+    }
+
+    /// <summary>A base constructor the derived one does not name may still be bound, with optional or params arguments.</summary>
+    [Theory]
+    [InlineData("int low = 0", "public Derived(int o) { }")]
+    [InlineData("params int[] lows", "public Derived(int o) { }")]
+    [InlineData("int low = 0", "public Derived(int o) : base() { }")]
+    [InlineData("int low = 0", "")]
+    public async Task AChainIntoACheckWithOptionalArguments_IsRefused(string parameters, string constructor)
+    {
+        var source = $$"""
+            using Verifiable.Contracts;
+            [Verifiable] public partial record Base
+            {
+                protected Base({{parameters}}) { VerifiableEntry.Built(this); }
+                public int Low { get; }
+                [Invariant("Low is positive.")] public bool Positive() => Low > 0;
+            }
+            [Verifiable] public sealed partial record Derived : Base
+            {
+                {{constructor}}
+            }
+            """;
+        var creation = constructor.Length == 0 ? "new Derived()" : "new Derived(1)";
+        Assert.IsType<ArgumentOutOfRangeException>(Run(source + Probe($"return {creation};")));
+
+        var (errors, compilation) = await Check(source + $"[Verifiable] public static class Maker {{ public static int Make() {{ var made = {creation}; return 1; }} }}");
+        var made = compilation.GetTypeByMetadataName("Derived")!.InstanceConstructors.Single(c => !c.IsImplicitlyDeclared ? c.Parameters.Length == 1 : c.Parameters.Length == 0);
+        Assert.Equal(ConstructionCheckRun.Chained, ConstructionChecks.Of(compilation, made));
+        Assert.NotEqual("", errors, StringComparer.Ordinal);
+    }
+
+    /// <summary>A rule that is not proved may throw where its goal holds, so a proved <c>new</c> cannot show the check passes.</summary>
+    [Theory]
+    [InlineData("T", "[Unverifiable] [Invariant(\"x\")] public bool Ok() => 10 / D == 10 / D;")]
+    [InlineData("Outer", "[Unverifiable] [Invariant(\"x\")] public bool Ok() => 10 / D == 10 / D;")]
+    public async Task ARuleThatIsNotProved_RefusesTheCreation(string made, string rule)
+    {
+        var source = $$"""
+            using Verifiable.Contracts;
+            [Verifiable] public sealed partial record T
+            {
+                public T(int d) { D = d; VerifiableEntry.Built(this); }
+                public int D { get; }
+                {{rule}}
+            }
+            [Verifiable] public sealed partial record Outer
+            {
+                public Outer(T part) { Part = part; VerifiableEntry.Built(this); }
+                public T Part { get; }
+                [Invariant("x")] public bool Ok() => true;
+            }
+            """;
+        var creation = string.Equals(made, "T", StringComparison.Ordinal) ? "new T(0)" : "new Outer(part)";
+        var parameter = string.Equals(made, "T", StringComparison.Ordinal) ? "" : "T part";
+        var errors = await Errors(source + $"[Verifiable] public static class Maker {{ public static int Make({parameter}) {{ var made = {creation}; return 1; }} }}");
+        Assert.Contains("is not proved or cannot be read", errors, StringComparison.Ordinal);
+        if (string.Equals(made, "T", StringComparison.Ordinal))
+        {
+            Assert.IsType<ArgumentOutOfRangeException>(Run(source + Probe("return new T(0);")));
+        }
     }
 }

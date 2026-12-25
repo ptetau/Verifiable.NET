@@ -12,7 +12,7 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// The goals of <see langword="new"/> calling <paramref name="ctor"/>, which built <paramref name="constructed"/>: the run-time check
     /// throws unless the facts of <see cref="BuiltChecks"/> and the type's rules hold. A constructor that chains into a
-    /// check, or a library's check this compilation cannot read whole, is refused.
+    /// check, or a library's check this compilation cannot read whole, is refused, and so is a rule that is not proved.
     /// </summary>
     private void CheckBuiltRules(IMethodSymbol? ctor, SmtTypedTerm constructed, string gamma, SyntaxNode syntax, bool emitObligations)
     {
@@ -42,6 +42,7 @@ internal sealed partial class CfgSsaLowerer
         try
         {
             CheckBuiltParts(type, constructed, gamma, syntax);
+            RefuseUnprovedRules(constructed.Type, type.Name);
             EmitDeclaredRules(constructed, gamma, location);
         }
         finally
@@ -109,7 +110,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (part.Rules)
         {
-            RefuseUnreadRules(value.Type, name);
+            RefuseUnprovedRules(value.Type, name);
             EmitDeclaredRules(value, gamma, location);
         }
     }
@@ -139,13 +140,35 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
-    /// <summary>A library's rule with no body to read is passed over by the goals, but the run-time check calls it.</summary>
-    private void RefuseUnreadRules(ITypeSymbol type, string name)
+    /// <summary>
+    /// The goals assume a rule returns: one that is not proved may throw where its goal holds, and one with no body to read
+    /// (a library's) is passed over by the goals, while the run-time check calls both.
+    /// </summary>
+    private void RefuseUnprovedRules(ITypeSymbol type, string name)
     {
-        if (SmtTypeSystem.GetInvariantMembers(type).FirstOrDefault(m => !SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, m, out _, out _)) is { } unread)
+        var rule = SmtTypeSystem.TryGetIsValidMethod(type, out var isValid) && isValid is not null && !MayRunUnthrown(isValid)
+            ? isValid
+            : SmtTypeSystem.GetInvariantMembers(type).FirstOrDefault(m => !IsProvedAndRead(m));
+        if (rule is not null)
         {
             throw new ContractLoweringException(
-                $"The construction check of '{name}' runs '{type.Name}.{unread.Name}', which this compilation cannot read, so it cannot show the check passes.");
+                $"The construction check of '{name}' runs '{type.Name}.{rule.Name}', which is not proved or cannot be read here, so it cannot show the check passes.");
         }
     }
+
+    private bool IsProvedAndRead(ISymbol rule) =>
+        MayRunUnthrown(rule) && (rule is not IPropertySymbol { GetMethod: { } getter } || MayRunUnthrown(getter)) &&
+        SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, rule, out _, out _);
+
+    /// <summary>
+    /// Whether a rule's code is checked not to throw. Another assembly's is left to whether its body can be read, which only
+    /// a library's own checked build exports.
+    /// </summary>
+    private bool MayRunUnthrown(ISymbol rule) =>
+        TrustContext.ForBuild(_compilation.Assembly, isRecorded: static (_, _) => false).Classify(rule) switch
+        {
+            TrustClass.ProvedHere or TrustClass.CompilerWritten or TrustClass.ProvedElsewhere or TrustClass.ModelledFramework or TrustClass.Unrecorded => true,
+            TrustClass.Axiom or TrustClass.UnlistedDotNet or TrustClass.NoBody or TrustClass.Unproved => false,
+            var other => throw new InvalidOperationException($"Unhandled {nameof(TrustClass)} '{other}'."),
+        };
 }
