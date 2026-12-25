@@ -205,6 +205,7 @@ internal sealed partial class CfgSsaLowerer
         var constructed = BindSsaValue("new_" + SmtTypeSystem.SymbolPart(targetType.Name),
             new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", args)})", targetType));
         CheckConstrainedStructValidity(objCreate, constructed, gamma, emitObligations);
+        CheckBuiltRules(objCreate.Constructor, constructed, gamma, objCreate.Syntax.GetLocation(), emitObligations);
         if (emitObligations && objCreate.Initializer is null && objCreate.Constructor is { } calledCtor && ctorArgs.All(a => a is not null))
         {
             AssumeConstructorEnsuresAtNew(calledCtor, ctorArgs.Select(a => a!).ToList(), constructed, gamma, objCreate.Syntax.GetLocation());
@@ -334,6 +335,26 @@ internal sealed partial class CfgSsaLowerer
             args.Add(fieldTerm);
         }
         return args;
+    }
+
+    /// <summary>A constructor that ends with its construction check (#366) throws unless the rules hold: that is checked here.</summary>
+    private void CheckBuiltRules(IMethodSymbol? ctor, SmtTypedTerm constructed, string gamma, Location location, bool emitObligations)
+    {
+        if (ctor is null || !ChecksThrowingOperations(emitObligations) || !VerifiableSymbolHelpers.EndsWithConstructionCheck(_compilation, ctor))
+        {
+            return;
+        }
+
+        var previous = _validityBoundary;
+        _validityBoundary = $"'new {ctor.ContainingType.Name}(...)' throws unless its rules hold";
+        try
+        {
+            EmitValueInvariantObligations(constructed, gamma, location);
+        }
+        finally
+        {
+            _validityBoundary = previous;
+        }
     }
 
     /// <summary>The generated constructor of a constrained struct throws unless IsValid holds: that is checked here.</summary>

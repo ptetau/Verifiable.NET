@@ -668,6 +668,35 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
+    /// <summary>Whether <paramref name="method"/> is a generated construction check (#366): <c>VerifiableEntry.Built</c>, which every build keeps.</summary>
+    internal static bool IsConstructionCheck(IMethodSymbol method) =>
+        method.Name == EntryGuardEmitter.BuiltName && IsEntryGuardCode(method) &&
+        !method.GetAttributes().Any(a => a.AttributeClass?.Name == "ConditionalAttribute");
+
+    /// <summary>
+    /// Whether <paramref name="call"/> is a construction check where it counts: the last statement of a constructor of the
+    /// checked type, given <c>this</c>, in a body no <c>return</c> leaves before it.
+    /// </summary>
+    internal static bool IsPlacedConstructionCheck(IInvocationOperation call, SemanticModel? model) =>
+        IsConstructionCheck(call.TargetMethod) &&
+        call.Arguments.Length == 1 && call.Arguments[0].Value is IInstanceReferenceOperation &&
+        call.Syntax is InvocationExpressionSyntax
+        {
+            Parent: ExpressionStatementSyntax { Parent: BlockSyntax { Parent: ConstructorDeclarationSyntax constructor } body } statement,
+        } &&
+        body.Statements.Last() == statement &&
+        !body.DescendantNodes(n => n is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<ReturnStatementSyntax>().Any() &&
+        model?.GetDeclaredSymbol(constructor) is { IsStatic: false } declared &&
+        SymbolEqualityComparer.Default.Equals(declared.ContainingType.OriginalDefinition, call.TargetMethod.ContainingType.ContainingType?.OriginalDefinition);
+
+    /// <summary>Whether the constructor <paramref name="ctor"/>, declared in <paramref name="compilation"/>, ends with its construction check.</summary>
+    internal static bool EndsWithConstructionCheck(Compilation compilation, IMethodSymbol ctor) =>
+        ctor.OriginalDefinition.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<ConstructorDeclarationSyntax>()
+            .Any(c => c.Body?.Statements.LastOrDefault() is ExpressionStatementSyntax { Expression: InvocationExpressionSyntax invocation } &&
+                compilation.ContainsSyntaxTree(c.SyntaxTree) &&
+                compilation.GetSemanticModel(c.SyntaxTree).GetOperation(invocation) is IInvocationOperation call &&
+                IsPlacedConstructionCheck(call, compilation.GetSemanticModel(c.SyntaxTree)));
+
     /// <summary>
     /// Whether <paramref name="invocation"/> is the one call of entry guard code the prover and the obligation walk skip (#323):
     /// the first statement of a member's block body, given nothing but the member's receiver and parameters as they are, so

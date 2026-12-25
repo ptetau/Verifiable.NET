@@ -108,8 +108,20 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
     {
         var call = (Microsoft.CodeAnalysis.Operations.IInvocationOperation)ctx.Operation;
         if (!VerifiableSymbolHelpers.IsEntryGuardCode(call.TargetMethod) || VerifiableSymbolHelpers.IsEntryGuardCode(ctx.ContainingSymbol) ||
-            (call.Syntax is InvocationExpressionSyntax syntax && LeadingContractBlock.IsMemberLeadingEntryGuard(syntax)))
+            (!VerifiableSymbolHelpers.IsConstructionCheck(call.TargetMethod) &&
+             call.Syntax is InvocationExpressionSyntax syntax && LeadingContractBlock.IsMemberLeadingEntryGuard(syntax)) ||
+            VerifiableSymbolHelpers.IsPlacedConstructionCheck(call, ctx.Operation.SemanticModel))
         {
+            return;
+        }
+
+        if (VerifiableSymbolHelpers.IsConstructionCheck(call.TargetMethod))
+        {
+            ctx.ReportDiagnostic(GuardState.Create(
+                call.Syntax.GetLocation(),
+                $"`{call.Syntax}` is a construction check, but not the last statement of a constructor of its own type, given `this`.",
+                "The prover takes the type's rules to be checked on the value a constructor built. A check that runs earlier, elsewhere or on another value, or that a `return` passes by, does not show that.",
+                "Write `VerifiableEntry.Built(this);` as the last statement of the type's constructor, with no `return` before it."));
             return;
         }
 
@@ -214,6 +226,25 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
                 _ => (null, null),
             };
             var leading = body is null ? null : LeadingContractBlock.LeadingEntryGuard(body);
+
+            // The prover leaves a trailing `VerifiableEntry.Built` out of what it follows, so it must be the generated one.
+            if (body?.Statements.LastOrDefault() is { } last && LeadingContractBlock.IsTrailingConstructionCheck(last) &&
+                !(ctx.SemanticModel.GetSymbolInfo(((ExpressionStatementSyntax)last).Expression, ctx.CancellationToken).Symbol is IMethodSymbol built &&
+                  VerifiableSymbolHelpers.IsConstructionCheck(built)))
+            {
+                ctx.ReportDiagnostic(Create(
+                    last.GetLocation(),
+                    $"`{last.ToString().Trim()}` is not the construction check generated for `{member.ContainingType.Name}`.",
+                    "The prover takes a constructor's trailing `VerifiableEntry.Built` call for a check that changes nothing, so it must be the generated one.",
+                    "Give the type an `[Invariant]` member and make it `partial`, then write `VerifiableEntry.Built(this);`."));
+            }
+            // A construction check is not an entry guard, even where it is the whole body: AnalyzeGuardCall places it.
+            if (leading is not null && ctx.SemanticModel.GetSymbolInfo(leading.Expression, ctx.CancellationToken).Symbol is IMethodSymbol first &&
+                VerifiableSymbolHelpers.IsConstructionCheck(first))
+            {
+                leading = null;
+            }
+
             if (leading is not null)
             {
                 CheckGuardCall(ctx, member, (InvocationExpressionSyntax)leading.Expression);

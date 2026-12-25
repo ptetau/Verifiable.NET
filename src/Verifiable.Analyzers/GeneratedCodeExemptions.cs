@@ -83,6 +83,17 @@ internal static class GeneratedCodeExemptions
     ];
 
     /// <summary>
+    /// Generator output the prover skips a call of and does not prove: the entry guards and construction checks
+    /// (<c>EntryGuardGenerator</c>, in the analyzers' assembly). It is not exempt by its name: <c>VER009</c> writes each file
+    /// again and refuses one that differs, so what is trusted is <c>EntryGuardEmitter</c>. Each row has a run-time test of
+    /// what the written code claims (#337).
+    /// </summary>
+    internal static readonly ImmutableArray<(string HintSuffix, string Generator)> Replayed =
+    [
+        (".EntryGuard.g.cs", "EntryGuardGenerator"),
+    ];
+
+    /// <summary>
     /// Generator output that is proved like the project's own code: the <c>[MapTo]</c> projections, the
     /// <c>[EffectiveFrom]</c> dispatchers and the <c>[ValueTable]</c> lookups.
     /// </summary>

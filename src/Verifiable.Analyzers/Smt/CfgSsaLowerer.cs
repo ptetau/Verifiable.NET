@@ -1866,7 +1866,7 @@ internal sealed partial class CfgSsaLowerer
     // A member's leading entry guard call (#323) checks at run time the facts this proof assumes where it starts, and
     // changes nothing: it is skipped. Any other call of guard code is refused: its arguments run only in a build with the
     // run-time checks, so no one model of it holds in every build.
-    private static bool IsLeadingEntryGuardCall(IOperation op)
+    private bool IsLeadingEntryGuardCall(IOperation op)
     {
         var call = op is IExpressionStatementOperation { Operation: IInvocationOperation inner } ? inner : op as IInvocationOperation;
         if (call is null || !VerifiableSymbolHelpers.IsEntryGuardCode(call.TargetMethod))
@@ -1874,7 +1874,11 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        if (VerifiableSymbolHelpers.IsLeadingEntryGuardCall(call))
+        // A construction check (#366) throws unless the rules hold: that is a goal where the constructor is called.
+        if (VerifiableSymbolHelpers.IsConstructionCheck(call.TargetMethod)
+                ? call.Syntax.SyntaxTree is var tree && _compilation.ContainsSyntaxTree(tree) &&
+                  VerifiableSymbolHelpers.IsPlacedConstructionCheck(call, SemanticModelOf(tree))
+                : VerifiableSymbolHelpers.IsLeadingEntryGuardCall(call))
         {
             return true;
         }

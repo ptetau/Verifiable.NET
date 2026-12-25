@@ -133,4 +133,33 @@ public sealed class DataCheckTests
         File.WriteAllText(Path.Combine(dir, "bad.json"), "{not json");
         Assert.Equal(3, Run(dir, "--type", "Booking", "--rows", Path.Combine(dir, "bad.json")).Code);
     }
+
+    /// <summary>A row whose constructor's construction check refuses it (#366) is a broken rule, not a row that cannot be built.</summary>
+    [Fact]
+    public void ARowTheConstructionCheckRefuses_IsReportedAsItsRule()
+    {
+        var dir = Dir();
+        File.WriteAllText(Path.Combine(dir, "Domain.cs"), """
+            using Verifiable.Contracts;
+
+            [Verifiable]
+            public sealed partial record Stay
+            {
+                public Stay(int start, int end) { Start = start; End = end; VerifiableEntry.Built(this); }
+                public int Start { get; }
+                public int End { get; }
+                [Invariant("A stay ends after it starts.", Clause = "C3")]
+                public bool EndsAfterStart => End > Start;
+            }
+            """);
+        File.WriteAllText(Path.Combine(dir, "rows.csv"), "start,end\n1,5\n5,3\n");
+        var (code, root) = Run(dir, "--type", "Stay", "--rows", Path.Combine(dir, "rows.csv"));
+
+        Assert.Equal(1, code);
+        var ends = Rule(root, "Stay.EndsAfterStart");
+        Assert.Equal("invariant", ends.GetProperty("kind").GetString());
+        Assert.Equal("C3", ends.GetProperty("clause").GetString());
+        Assert.Equal("A stay ends after it starts.", ends.GetProperty("reason").GetString());
+        Assert.Equal(1, ends.GetProperty("failures").GetInt32());
+    }
 }
