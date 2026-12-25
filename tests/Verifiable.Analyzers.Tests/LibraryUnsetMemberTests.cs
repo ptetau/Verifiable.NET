@@ -283,11 +283,15 @@ public class LibraryUnsetMemberTests
     [InlineData("private Square _x;", true)]
     [InlineData("private (Square, int) _x;", true)]
     [InlineData("private Wrap _x;", true)]
+    [InlineData("private Held<string> _x;", true)]
+    [InlineData("private Held<int> _x;", false)]
+    [InlineData("private Marked _x;", true)]
     public async Task AMemberOnlyTheLibrarySeesIsJudgedByItsType(string member, bool refused)
     {
         var (_, library) = Library(
             "#pragma warning disable CS0169, CS8618\n" + Shared +
-            "public struct Wrap { public Square S; }\npublic struct Ints { public int A; }\npublic enum One { First = 1 }\n" +
+            "public struct Wrap { public Square S; }\npublic struct Ints { public int A; }\npublic enum One { First = 1 }\npublic struct Held<T> { public T V; }\n" +
+            "public record struct Marked([property: NonDefault] System.Collections.Immutable.ImmutableArray<int> A);\n" +
             $"[Verifiable] public sealed class H {{ {member} }}");
         var consumer = Consumer("[Verifiable] public static class Probe {\n public static object Make() => new H(); }", library);
 
@@ -362,5 +366,16 @@ public class LibraryUnsetMemberTests
             new AnalyzerOptions(additionalFiles: [], AnalyzerTestHarness.GeneratorOptions(AnalyzerTestHarness.CheckedBuild))).GetAllDiagnosticsAsync();
 
         Assert.Contains("only the library can set it", Message(Assert.Single(diagnostics, d => d.Id == "VER008")), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("[Verifiable] public sealed class H { private A<int> _m; }\npublic struct A<T> { private A<A<T>> _f; }")]
+    [InlineData("[Verifiable] public sealed class H { private Grow<int> _m; }\npublic struct Grow<T> { public Grow<Grow<T>> Next => default; }")]
+    public void ATypeThatExpandsForEverIsJudged(string source)
+    {
+        var compiled = AnalyzerTestHarness.LibraryCompilation(
+            "using Verifiable.Contracts;\n" + source, "Lib", buildProperties: null, AnalyzerTestHarness.CreateLibraryGenerators(), extraReferences: null);
+
+        Assert.All(compiled.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error), d => Assert.Equal("CS0523", d.Id));
     }
 }

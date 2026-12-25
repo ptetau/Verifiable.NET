@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -12,7 +13,7 @@ namespace Verifiable.Analyzers;
 
 /// <summary>
 /// The stored members a constructor may leave at a default that breaks their type, each as its documentation ID and, where
-/// that depends on the caller, <c>|</c> and the condition (<see cref="StorageAnalysis.Risk"/>) (#366). Another
+/// that depends on the caller, <c>|</c> and the condition (<c>e</c>: closed enums; <c>a</c>: non-default arrays; <c>p:</c>: a type argument) (#366). Another
 /// assembly cannot see an initializer, a private member or a constructor's body, so the library's build records this set
 /// for each constructor (<see cref="Kind"/>), and a caller takes a constructor with no record as unknown.
 /// </summary>
@@ -134,13 +135,28 @@ internal static class ConstructionSets
         return runsInitializers && StorageAnalysis.HasInitializer(member, cancellationToken) ? [] : Item(member, type, compilation);
     }
 
-    private static IEnumerable<string> Item(ISymbol member, ITypeSymbol type, Compilation compilation) =>
-        StorageAnalysis.Risk(member, type, compilation) switch
+    /// <summary>
+    /// The member as it is recorded: nothing when no caller's settings make its default break a fact, else its ID and, when
+    /// that depends on the caller, the condition. A member typed by a type parameter names it, for the argument to be judged.
+    /// </summary>
+    private static IEnumerable<string> Item(ISymbol member, ITypeSymbol type, Compilation compilation)
+    {
+        if (type is ITypeParameterSymbol { DeclaringType: { } owner } parameter && type.NullableAnnotation != NullableAnnotation.Annotated)
         {
-            null => [],
-            "" => [Id(member)],
-            var condition => [Id(member) + "|" + condition],
-        };
+            return [$"{Id(member)}|p:{owner.OriginalDefinition.GetDocumentationCommentId()}#{parameter.Ordinal.ToString(CultureInfo.InvariantCulture)}"];
+        }
+
+        bool Breaks(bool closedEnums, bool nonDefaultArrays) =>
+            StorageAnalysis.DefaultMayBreakAFact(member, type, new CageEntrySettings(closedEnums, nonDefaultArrays));
+        if (Breaks(closedEnums: false, nonDefaultArrays: false))
+        {
+            return [Id(member)];
+        }
+
+        var condition = (Breaks(closedEnums: true, nonDefaultArrays: false) ? "e" : string.Empty) +
+            (Breaks(closedEnums: false, nonDefaultArrays: true) ? "a" : string.Empty);
+        return condition.Length > 0 ? [Id(member) + "|" + condition] : [];
+    }
 
     /// <summary>
     /// The constructors <paramref name="constructor"/> may run first: its <c>this(...)</c> or <c>base(...)</c>. A base

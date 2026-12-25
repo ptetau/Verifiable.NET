@@ -59,7 +59,7 @@ public sealed class TrustClassifierTests
         ("Verifiable.Analyzers/Bcl/BclTrust.cs", "BclTrust.IsTrusted", 1),
         ("Verifiable.Analyzers/Bcl/BclTrust.cs", "IsFrameworkMember", 1),
         ("Verifiable.Analyzers/Bcl/BclTrust.cs", "IsFrameworkType", 1),
-        ("Verifiable.Analyzers/CageEntryContract.cs", "IsFrameworkType", 3),
+        ("Verifiable.Analyzers/CageEntryContract.cs", "IsFrameworkType", 2),
         ("Verifiable.Analyzers/CageEntryContract.cs", "IsGeneratedConstrainedMember", 1),
         ("Verifiable.Analyzers/CageEntryContract.cs", "IsProved", 3),
         ("Verifiable.Analyzers/CallTrustContext.cs", "BclTrust.IsTrusted", 1),

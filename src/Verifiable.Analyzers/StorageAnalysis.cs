@@ -16,23 +16,6 @@ namespace Verifiable.Analyzers;
 internal static partial class StorageAnalysis
 {
     /// <summary>
-    /// Whether the <see langword="default"/> of <paramref name="symbol"/>, which stores a <paramref name="type"/>, may break
-    /// a fact code assumes of what it reads there.
-    /// </summary>
-    internal static bool DefaultMayBreakAFact(ISymbol symbol, ITypeSymbol type, CageEntrySettings settings)
-    {
-        var declared = symbol switch
-        {
-            IFieldSymbol field => field.OriginalDefinition.Type,
-            IPropertySymbol property => property.OriginalDefinition.Type,
-            _ => type,
-        };
-        return CageEntryContract.IsNonNull(type, declared) ||
-               VerifiableSymbolHelpers.IsNonDefaultMember(symbol, symbol.ContainingType, settings.NonDefaultArrays) ||
-               CageEntryContract.IsNonDefaultable(type, settings);
-    }
-
-    /// <summary>
     /// A member of the class <paramref name="type"/>, or of a base, that <c>new()</c> with <paramref name="set"/> assigned
     /// leaves at a default that may break a fact, or null. For a constructor the compiler wrote, which sets nothing.
     /// </summary>
