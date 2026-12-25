@@ -21,7 +21,13 @@ internal static class LibraryUnsetMembers
     private static void Analyze(OperationAnalysisContext ctx, bool enforced)
     {
         var creation = (IObjectCreationOperation)ctx.Operation;
-        if (creation is not { Type: INamedTypeSymbol type, Constructor: { } constructor } || creation.Parent is IAttributeOperation || !IsOfAnotherAssembly(type, ctx.Compilation) ||
+        // No proof reads what an attribute holds.
+        if (creation.Parent is IAttributeOperation)
+        {
+            return;
+        }
+
+        if (creation is not { Type: INamedTypeSymbol type, Constructor: { } constructor } || !IsOfAnotherAssembly(type, ctx.Compilation) ||
             !IsJudged(ctx.ContainingSymbol, type, enforced) || Reason(ctx, creation, type, constructor) is not { } reason)
         {
             return;
@@ -110,8 +116,12 @@ internal static class LibraryUnsetMembers
             return argument is null || CageEntryContract.IsNonNull(argument, parameter!) || CageEntryContract.IsNonDefaultable(argument, settings);
         }
 
-        return condition.Length == 0 ||
-            settings.ClosedEnums && condition.IndexOf('e') >= 0 ||
+        if (condition.Length == 0)
+        {
+            return true;
+        }
+
+        return settings.ClosedEnums && condition.IndexOf('e') >= 0 ||
             settings.NonDefaultArrays && condition.IndexOf('a') >= 0;
     }
 

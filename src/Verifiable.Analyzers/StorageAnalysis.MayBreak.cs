@@ -58,17 +58,25 @@ internal static partial class StorageAnalysis
             return "a";
         }
 
-        if (HasContract(type, "TypeAliasAttribute") || HasContract(type, "RefinedAttribute") ||
-            type.GetMembers().Any(m => HasContract(m, "InvariantAttribute")))
+        if (HasRule(type))
         {
             return string.Empty;
         }
 
-        if (!type.IsTupleType && (type.SpecialType != SpecialType.None || ConstructionSets.IsTrusted(type, compilation)) || !visited.Add(type))
-        {
-            return null;
-        }
+        return IsOpaque(type, compilation) || !visited.Add(type) ? null : RiskOfParts(type, compilation, visited);
+    }
 
+    /// <summary>An alias, a refined type or a type with an <c>[Invariant]</c>.</summary>
+    private static bool HasRule(INamedTypeSymbol type) =>
+        HasContract(type, "TypeAliasAttribute") || HasContract(type, "RefinedAttribute") ||
+        type.GetMembers().Any(m => HasContract(m, "InvariantAttribute"));
+
+    /// <summary>A primitive or a .NET struct: nothing is assumed of its parts.</summary>
+    private static bool IsOpaque(INamedTypeSymbol type, Compilation compilation) =>
+        !type.IsTupleType && (type.SpecialType != SpecialType.None || ConstructionSets.IsTrusted(type, compilation));
+
+    private static string? RiskOfParts(INamedTypeSymbol type, Compilation compilation, HashSet<ITypeSymbol> visited)
+    {
         var found = string.Empty;
         foreach (var (member, part) in Parts(type, compilation))
         {

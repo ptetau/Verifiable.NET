@@ -58,8 +58,11 @@ public class LibraryUnsetMemberTests
         // Not C#: a generic library cannot make a T, a struct has no derived type, and only a record has `with`.
         public bool Exists =>
             !(IsGeneric && Member is MemberKind.LibraryInitializer or MemberKind.ConstructorSets or MemberKind.ConstructorSetsOnOnePath) &&
-            !(Member == MemberKind.ThenWith && Form is TypeForm.Class) &&
-            !(Member == MemberKind.SetsRequiredThroughThis && Form is TypeForm.LibraryDerived or TypeForm.CallerDerived);
+            !(Member == MemberKind.ThenWith && Form is TypeForm.Class) && !NeedsItsOwnConstructor;
+
+        // A derived form cannot call the library's constructor that takes an argument without declaring one.
+        private bool NeedsItsOwnConstructor =>
+            Member == MemberKind.SetsRequiredThroughThis && Form is TypeForm.LibraryDerived or TypeForm.CallerDerived;
 
         private string Declared(string name)
         {
@@ -345,7 +348,7 @@ public class LibraryUnsetMemberTests
             "public class C { public C() : this(1) { } public C(int x) : this() { } }", "Lib", buildProperties: null,
             AnalyzerTestHarness.CreateLibraryGenerators(), extraReferences: null);
 
-        Assert.Equal(["CS0768"], compiled.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id).Distinct(StringComparer.Ordinal));
+        Assert.Equal(["CS0768"], compiled.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id).Distinct(StringComparer.Ordinal).ToList(), StringComparer.Ordinal);
     }
 
     [Fact]

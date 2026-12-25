@@ -108,11 +108,17 @@ internal static class ConstructionSets
     /// [SetsRequiredMembers] lets the caller leave out what C# would have made it set, in its own type too, when the
     /// constructor it chains to did not have to set it. This compilation's own members are judged where they are declared.
     /// </summary>
-    private static IEnumerable<string> RequiredUnset(IMethodSymbol constructor, Compilation compilation, bool own, CancellationToken cancellationToken) =>
-        Members(constructor.ContainingType)
-            .Where(m => StorageAnalysis.IsRequired(m) && (own || !SymbolEqualityComparer.Default.Equals(m.ContainingAssembly, compilation.Assembly)) &&
-                !StorageAnalysis.HasInitializer(m, cancellationToken) && !ConstructorAssignment.Assigns(constructor, m, compilation, cancellationToken))
+    private static IEnumerable<string> RequiredUnset(IMethodSymbol constructor, Compilation compilation, bool own, CancellationToken cancellationToken)
+    {
+        bool IsLeftOut(ISymbol member) =>
+            StorageAnalysis.IsRequired(member) && !StorageAnalysis.HasInitializer(member, cancellationToken) &&
+            !ConstructorAssignment.Assigns(constructor, member, compilation, cancellationToken);
+        bool IsJudgedHere(ISymbol member) => own || !SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, compilation.Assembly);
+
+        return Members(constructor.ContainingType)
+            .Where(m => IsJudgedHere(m) && IsLeftOut(m))
             .SelectMany(m => Item(m, m is IFieldSymbol field ? field.Type : ((IPropertySymbol)m).Type, compilation));
+    }
 
     private static IEnumerable<string> OwnUnset(IMethodSymbol constructor, ISymbol member, Compilation compilation, CancellationToken cancellationToken)
     {
