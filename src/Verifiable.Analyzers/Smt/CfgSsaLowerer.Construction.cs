@@ -64,7 +64,7 @@ internal sealed partial class CfgSsaLowerer
         {
             if (overrides.TryGetValue(f.AccessorName, out var ov))
             {
-                CheckNonDefaultArrayOverride(withOp, f, ov, gamma, emitObligations);
+                AskMemberFacts(withOp.Type!, f, ov.Term, new DeconstructionSite(withOp.Syntax, gamma, emitObligations, inlineDepth));
                 fieldTerms.Add(ov.Term);
             }
             else
@@ -101,21 +101,28 @@ internal sealed partial class CfgSsaLowerer
         throw new ContractLoweringException($"Unsupported 'with' initializer '{init.Syntax}'.");
     }
 
-    /// <summary>A [NonDefault] ImmutableArray field that 'with' sets must be set to an initialized array.</summary>
-    private void CheckNonDefaultArrayOverride(IWithOperation withOp, SmtFieldInfo f, SmtTypedTerm ov, string gamma, bool emitObligations)
+    /// <summary>Whether a stored member has a fact of its own: a <c>[NonDefault]</c> (or, by the setting, any) <c>ImmutableArray</c>.</summary>
+    private bool HasOwnFact(SmtFieldInfo f, out int seqId)
     {
-        if (emitObligations &&
-            (f.IsNonDefault || _nonDefaultImmutableArrays) &&
-            _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
-            fIsImmArr)
+        seqId = 0;
+        return (f.IsNonDefault || _nonDefaultImmutableArrays) && _types.TryGetSequenceInfo(f.Type, out _, out seqId, out _, out var isImmArr) && isImmArr;
+    }
+
+    /// <summary>
+    /// The one place a write of a stored member asks the member's own fact (#364): a constructor, <c>with</c>, and a later
+    /// assignment of the member. Its readers assume it. A type's rules (and not null) are asked where the value is handed on.
+    /// </summary>
+    private void AskMemberFacts(ITypeSymbol owner, SmtFieldInfo f, string value, DeconstructionSite site)
+    {
+        if (site.EmitObligations && HasOwnFact(f, out var seqId))
         {
             EmitSafetyObligation(
                 "TypeInvariant",
-                $"[NonDefault] field '{withOp.Type!.Name}.{f.Name}'",
-                withOp.Syntax.GetLocation(),
-                gamma,
-                $"(not (seq_is_default_{fSeqId} {ov.Term}))",
-                $"Field '{f.Name}' on '{withOp.Type!.Name}' must be an initialized ImmutableArray (not default).");
+                $"[NonDefault] field '{owner.Name}.{f.Name}'",
+                site.Syntax.GetLocation(),
+                site.Gamma,
+                $"(not (seq_is_default_{seqId} {value}))",
+                $"Field '{f.Name}' on '{owner.Name}' must be an initialized ImmutableArray (not default).");
         }
     }
 
@@ -159,7 +166,7 @@ internal sealed partial class CfgSsaLowerer
         if (!_types.TryGetComposite(targetType, out var comp))
         {
             CheckBuiltRules(objCreate.Constructor, new SmtTypedTerm(_types.GetDefaultTerm(targetType), targetType), gamma,
-                objCreate.Syntax.GetLocation(), emitObligations);
+                objCreate.Syntax, emitObligations);
             return new SmtTypedTerm(_types.GetDefaultTerm(targetType), targetType);
         }
 
@@ -199,7 +206,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (comp!.Fields.Count == 0)
         {
-            CheckBuiltRules(objCreate.Constructor, new SmtTypedTerm(comp.ConstructorName, targetType), gamma, objCreate.Syntax.GetLocation(), emitObligations);
+            CheckBuiltRules(objCreate.Constructor, new SmtTypedTerm(comp.ConstructorName, targetType), gamma, objCreate.Syntax, emitObligations);
             return new SmtTypedTerm(comp.ConstructorName, targetType);
         }
 
@@ -208,7 +215,7 @@ internal sealed partial class CfgSsaLowerer
         var constructed = BindSsaValue("new_" + SmtTypeSystem.SymbolPart(targetType.Name),
             new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", args)})", targetType));
         CheckConstrainedStructValidity(objCreate, constructed, gamma, emitObligations);
-        CheckBuiltRules(objCreate.Constructor, constructed, gamma, objCreate.Syntax.GetLocation(), emitObligations);
+        CheckBuiltRules(objCreate.Constructor, constructed, gamma, objCreate.Syntax, emitObligations);
         if (emitObligations && objCreate.Initializer is null && objCreate.Constructor is { } calledCtor && ctorArgs.All(a => a is not null))
         {
             AssumeConstructorEnsuresAtNew(calledCtor, ctorArgs.Select(a => a!).ToList(), constructed, gamma, objCreate.Syntax.GetLocation());
@@ -322,19 +329,7 @@ internal sealed partial class CfgSsaLowerer
                 : initializedLater.Contains(f.AccessorName)
                     ? _types.GetDefaultTerm(f.Type)
                     : ZeroFieldTerm(targetType, f, $"'{objCreate.Syntax}'");
-            if (emitObligations &&
-                (f.IsNonDefault || _nonDefaultImmutableArrays) &&
-                _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
-                fIsImmArr)
-            {
-                EmitSafetyObligation(
-                    "TypeInvariant",
-                    $"[NonDefault] field '{targetType.Name}.{f.Name}'",
-                    objCreate.Syntax.GetLocation(),
-                    gamma,
-                    $"(not (seq_is_default_{fSeqId} {fieldTerm}))",
-                    $"Field '{f.Name}' on '{targetType.Name}' must be an initialized ImmutableArray (not default).");
-            }
+            AskMemberFacts(targetType, f, fieldTerm, new DeconstructionSite(objCreate.Syntax, gamma, emitObligations, 0));
             args.Add(fieldTerm);
         }
         return args;

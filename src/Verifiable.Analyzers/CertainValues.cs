@@ -196,12 +196,41 @@ internal static class CertainValues
     private static bool IsCheckedConstruction(IOperation op)
     {
         if (op is not IObjectCreationOperation { Constructor: { IsImplicitlyDeclared: false } constructor, Type: { } type } ||
-            !CageEntryContract.IsMadeByCheckedCode(type))
+            !CageEntryContract.IsMadeByCheckedCode(type) || !KeepsMemberFacts((IObjectCreationOperation)op))
         {
             return false;
         }
 
         return !SmtTypeSystem.TryGetConstrainedUnderlying(type, out _) || VerifiableSymbolHelpers.IsGeneratedConstrainedMember(constructor);
+    }
+
+    /// <summary>
+    /// Whether what this unproved code passes into a construction keeps the <c>[NonDefault]</c> members of the value (#364):
+    /// the constructor takes its parameters as they come, so each argument or initializer that becomes such a member, or a
+    /// part that has one, must itself be certain.
+    /// </summary>
+    private static bool KeepsMemberFacts(IObjectCreationOperation creation) =>
+        creation.Arguments.All(a => KeepsMemberFact(creation.Type!, a.Parameter?.Name, a.Value)) &&
+        (creation.Initializer?.Initializers.OfType<ISimpleAssignmentOperation>().All(a =>
+            KeepsMemberFact(creation.Type!, (a.Target as IMemberReferenceOperation)?.Member.Name, a.Value)) ?? true);
+
+    /// <summary>
+    /// Whether <paramref name="value"/>, which becomes the member of <paramref name="owner"/> named <paramref name="name"/> (a
+    /// constructor parameter names it in any case), keeps what is assumed of it. A parameter that no member is named for is
+    /// not judged here: a constructor that
+    /// stores it in a <c>[NonDefault]</c> member lets a default array in (#364 has that case open).
+    /// </summary>
+    private static bool KeepsMemberFact(ITypeSymbol owner, string? name, IOperation value)
+    {
+        if (value.Type is { } type && VerifiableSymbolHelpers.IsImmutableArrayType(type))
+        {
+            return !owner.GetMembers().Any(m => !m.IsStatic && string.Equals(m.Name, name, System.StringComparison.OrdinalIgnoreCase) &&
+                                                VerifiableSymbolHelpers.IsNonDefaultMember(m, owner as INamedTypeSymbol, globalNonDefault: false)) ||
+                   Holds(CageEntryFact.NonDefaultArray, aboutAPart: false, value, 0);
+        }
+
+        return value.Type is not { IsValueType: true } part || !SmtTypeSystem.HasAnyNonDefaultImmutableArray(part, globalNonDefault: false) ||
+               Holds(CageEntryFact.NonDefaultArray, aboutAPart: true, value, 0);
     }
 
     /// <summary>
@@ -400,67 +429,47 @@ internal static class CertainValues
 
     /// <summary>
     /// An <c>ImmutableArray&lt;T&gt;</c> that is not <see langword="default"/>: a collection expression (built by
-    /// <c>ImmutableArray.Create(ReadOnlySpan)</c>), <c>ImmutableArray&lt;T&gt;.Empty</c>, or what .NET returns from
-    /// <c>ImmutableArray.Create</c> of items, an array or a span, <c>ToImmutableArray</c> of a builder or a span, and a
-    /// builder's <c>ToImmutable</c>, <c>MoveToImmutable</c> and <c>DrainToImmutable</c>, each of which makes a new array or
-    /// returns <c>Empty</c>. Not <c>ToImmutableArray</c> of an <c>IEnumerable&lt;T&gt;</c>, which returns a boxed
-    /// <c>ImmutableArray&lt;T&gt;</c> as it is, default too (#359 review), nor an overload that takes an <c>ImmutableArray&lt;T&gt;</c>
-    /// or an <c>IEnumerable&lt;T&gt;</c> (<c>CreateRange</c>).
+    /// <c>ImmutableArray.Create(ReadOnlySpan)</c>), <c>ImmutableArray&lt;T&gt;.Empty</c>, or what a .NET member of
+    /// <c>ImmutableArray</c>, <c>ImmutableArray&lt;T&gt;</c> or its builder returns (<see cref="IsMadeByArrayMember"/>).
     /// </summary>
-    private static bool IsNonDefaultArray(IOperation op)
+    private static bool IsNonDefaultArray(IOperation op) => op switch
     {
-        switch (op)
-        {
-            case ICollectionExpressionOperation:
-                return true;
-            case IFieldReferenceOperation { Field: { IsStatic: true, Name: "Empty" } field }:
-                return VerifiableSymbolHelpers.IsImmutableArrayType(field.ContainingType) && IsFrameworkField(field);
-            case IInvocationOperation { TargetMethod: var method } when Bcl.BclTrust.IsFrameworkMember(method):
-                var definition = (method.ReducedFrom ?? method).OriginalDefinition;
-                return IsArrayFactory(definition) || IsBuilderResult(definition.ContainingType, definition.Name);
-            default:
-                return false;
-        }
-    }
+        ICollectionExpressionOperation => true,
+        IFieldReferenceOperation { Field: { IsStatic: true, Name: "Empty" } field } =>
+            VerifiableSymbolHelpers.IsImmutableArrayType(field.ContainingType) && IsFrameworkField(field),
+        IInvocationOperation invocation => IsMadeByArrayMember(invocation),
+        _ => false,
+    };
 
     /// <summary>
-    /// <c>ImmutableArray.Create</c> with no argument, items, an array or a span, and <c>ToImmutableArray</c> of a builder or a
-    /// span: every parameter is an item, an array, a span, a builder or an index.
+    /// A .NET member of <c>ImmutableArray</c> that is declared to return an array never returns a
+    /// <see langword="default"/> one, unless it hands on what it was given: so each array it is given, the receiver too,
+    /// and each sequence (which may be a boxed default array) must itself be certain. <c>As</c> is not one: it returns a
+    /// default when the cast fails.
     /// </summary>
-    private static bool IsArrayFactory(IMethodSymbol method)
+    private static bool IsMadeByArrayMember(IInvocationOperation invocation)
     {
-        if (method.ContainingType is not { Name: "ImmutableArray", IsGenericType: false } || method.Name is not ("Create" or "ToImmutableArray"))
-        {
-            return false;
-        }
-
-        var item = method.TypeParameters.FirstOrDefault();
-        return item is not null && method.Parameters.All(p => IsSafeFactoryInput(p.Type, item, method.Name == "ToImmutableArray"));
+        var method = (invocation.TargetMethod.ReducedFrom ?? invocation.TargetMethod).OriginalDefinition;
+        var family = method.ContainingType.ContainingType ?? method.ContainingType;
+        return family is { Name: "ImmutableArray" } && method.Name != "As" &&
+               VerifiableSymbolHelpers.IsImmutableArrayType(method.ReturnType) && Bcl.BclTrust.IsFrameworkMember(invocation.TargetMethod) &&
+               (invocation.Instance is not { } receiver || IsCertainInput(receiver.Type!, receiver)) &&
+               invocation.Arguments.All(a => IsCertainInput(a.Parameter!.OriginalDefinition.Type, a.Value));
     }
 
-    private static bool IsSafeFactoryInput(ITypeSymbol type, ITypeParameterSymbol item, bool toImmutable)
+    private static bool IsCertainInput(ITypeSymbol declared, IOperation value)
     {
-        if (type is IArrayTypeSymbol { ElementType: ITypeParameterSymbol element })
+        if (!VerifiableSymbolHelpers.IsImmutableArrayType(declared) &&
+            !(declared.TypeKind == TypeKind.Interface && declared.Name.StartsWith("IEnumerable", System.StringComparison.Ordinal)))
         {
-            return !toImmutable && SymbolEqualityComparer.Default.Equals(element, item);
+            return true;
         }
 
-        if (type is INamedTypeSymbol { Name: "Builder", ContainingType: { } array } && VerifiableSymbolHelpers.IsImmutableArrayType(array))
+        while (value is IConversionOperation { Conversion.IsUserDefined: false } conversion)
         {
-            return SymbolEqualityComparer.Default.Equals(array.TypeArguments[0], item);
+            value = conversion.Operand;
         }
 
-        if (type is INamedTypeSymbol { IsGenericType: true } named && named.TypeArguments.Length == 1 &&
-            SymbolEqualityComparer.Default.Equals(named.TypeArguments[0], item))
-        {
-            return named.OriginalDefinition.ToDisplayString() is "System.ReadOnlySpan<T>" or "System.Span<T>";
-        }
-
-        return !toImmutable && (SymbolEqualityComparer.Default.Equals(type, item) || type.SpecialType == SpecialType.System_Int32);
+        return value is IArrayCreationOperation || Holds(CageEntryFact.NonDefaultArray, aboutAPart: false, value, 0);
     }
-
-    /// <summary>An <c>ImmutableArray&lt;T&gt;.Builder</c>'s <c>ToImmutable</c>, <c>MoveToImmutable</c> and <c>DrainToImmutable</c>.</summary>
-    private static bool IsBuilderResult(INamedTypeSymbol type, string name) =>
-        type.Name == "Builder" && VerifiableSymbolHelpers.IsImmutableArrayType(type.ContainingType) &&
-        name is "ToImmutable" or "MoveToImmutable" or "DrainToImmutable";
 }
