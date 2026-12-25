@@ -41,7 +41,7 @@ internal sealed partial class CfgSsaLowerer
         _validityBoundary = $"'new {type.Name}(...)' throws unless its rules hold";
         try
         {
-            CheckBuiltParts(type, constructed, gamma, syntax);
+            CheckBuiltParts(ctor, type, constructed, gamma, syntax);
             RefuseUnprovedRules(constructed.Type, type.Name);
             EmitDeclaredRules(constructed, gamma, location);
         }
@@ -59,13 +59,16 @@ internal sealed partial class CfgSsaLowerer
 
     private static string Differs(string left, string right) => SmtPrinter.Print(SmtTerm.Terms.Not(SmtTerm.Terms.Eq(Read(left), Read(right))));
 
-    private void CheckBuiltParts(INamedTypeSymbol type, SmtTypedTerm constructed, string gamma, SyntaxNode syntax)
+    private void CheckBuiltParts(IMethodSymbol ctor, INamedTypeSymbol type, SmtTypedTerm constructed, string gamma, SyntaxNode syntax)
     {
         var location = syntax.GetLocation();
-        foreach (var part in BuiltChecks.Parts(type, EntrySettings))
+        var parts = CrossAssemblyContractCache.IsForeign(_compilation, ctor)
+            ? BuiltChecks.Named(type, ListedNames(ctor, 0), EntrySettings)
+            : BuiltChecks.Parts(type, EntrySettings);
+        foreach (var part in parts)
         {
-            var name = CageEntryContract.FieldName(part.Field);
-            if (!_types.TryGetComposite(constructed.Type, out var comp) || comp!.SlotOf(part.Field.AssociatedSymbol ?? part.Field) is not { } slot)
+            var name = part.Member is IFieldSymbol field ? CageEntryContract.FieldName(field) : part.Member.Name;
+            if (!_types.TryGetComposite(constructed.Type, out var comp) || comp!.SlotOf((part.Member as IFieldSymbol)?.AssociatedSymbol ?? part.Member) is not { } slot)
             {
                 throw new ContractLoweringException(
                     $"'new {type.Name}(...)' checks '{type.Name}.{name}', which the prover does not see in the value, so it cannot show the check passes.");
@@ -97,7 +100,7 @@ internal sealed partial class CfgSsaLowerer
 
     private void CheckBuiltPart(BuiltPart part, SmtTypedTerm value, string name, string gamma, Location location)
     {
-        if (part.NotNull && NonNullGoal(value, part.Field.Type, () => MayGiveNull(location)) is { } goal)
+        if (part.NotNull && NonNullGoal(value, part.Declared, () => MayGiveNull(location)) is { } goal)
         {
             EmitSafetyObligation("Precondition", $"non-null '{name}'", location, gamma, goal, "The construction check throws when this is null.");
         }
@@ -125,12 +128,9 @@ internal sealed partial class CfgSsaLowerer
         var unread = rules.FirstOrDefault(m => !SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, m, out _, out _))?.Name;
         if (CrossAssemblyContractCache.IsForeign(_compilation, ctor))
         {
-            var listed = (ConstructionChecks.Recorded(ctor)?.NamedArguments
-                .FirstOrDefault(a => string.Equals(a.Key, "Field", StringComparison.Ordinal)).Value.Value as string ?? "|?").Split('|');
             var seen = _types.TryGetComposite(type, out var comp) ? comp!.Fields.Select(f => f.Name).ToList() : [];
-            unread ??= listed[0].Split([','], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(p => !seen.Contains(p, StringComparer.Ordinal))
-                ?? listed[listed.Length - 1].Split([','], StringSplitOptions.RemoveEmptyEntries)
-                    .FirstOrDefault(r => !rules.Any(m => string.Equals(m.Name, r, StringComparison.Ordinal)));
+            unread ??= ListedNames(ctor, 0).FirstOrDefault(p => !seen.Contains(p, StringComparer.Ordinal))
+                ?? ListedNames(ctor, 1).FirstOrDefault(r => !rules.Any(m => string.Equals(m.Name, r, StringComparison.Ordinal)));
         }
 
         if (unread is not null)
@@ -138,6 +138,14 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException(
                 $"'new {type.Name}(...)' runs a construction check that reads '{type.Name}.{unread}', which this compilation cannot read, so it cannot show the check passes.");
         }
+    }
+
+    /// <summary>The names a library's <c>Builds</c> entry lists: its parts (0) or its rules (1). An entry without them names nothing readable.</summary>
+    private static string[] ListedNames(IMethodSymbol ctor, int list)
+    {
+        var lists = (ConstructionChecks.Recorded(ctor)?.NamedArguments
+            .FirstOrDefault(a => string.Equals(a.Key, "Field", StringComparison.Ordinal)).Value.Value as string ?? "?|?").Split('|');
+        return lists.Length == 2 ? lists[list].Split([','], StringSplitOptions.RemoveEmptyEntries) : ["?"];
     }
 
     /// <summary>

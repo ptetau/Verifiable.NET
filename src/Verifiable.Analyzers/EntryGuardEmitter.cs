@@ -345,7 +345,7 @@ internal static class EntryGuardEmitter
                 .Append("        internal static void ").Append(BuiltName).Append('(').Append(type).Append(" v)\n        {\n");
             foreach (var part in BuiltChecks.Parts(holder, settings))
             {
-                if (FieldRead(holder, part.Field) is { } read)
+                if (FieldRead(holder, (IFieldSymbol)part.Member) is { } read)
                 {
                     BuiltPartCheck(part, read, "p" + number++.ToString(CultureInfo.InvariantCulture));
                 }
@@ -364,7 +364,7 @@ internal static class EntryGuardEmitter
         /// <summary>The checks of one stored part (<see cref="BuiltChecks"/>), read into the local <paramref name="local"/>.</summary>
         private void BuiltPartCheck(BuiltPart part, string read, string local)
         {
-            var name = CageEntryContract.FieldName(part.Field);
+            var name = CageEntryContract.FieldName((IFieldSymbol)part.Member);
             var path = "`" + holder.Name + "." + name + "` ";
             _built.Append("            var ").Append(local).Append(" = ").Append(read).Append(";\n");
             if (part.NotNull)
@@ -377,7 +377,7 @@ internal static class EntryGuardEmitter
                 _built.Append("            if (").Append(local).Append(" is not null)\n            {\n");
             }
 
-            var nullable = !SymbolEqualityComparer.Default.Equals(part.Type, part.Field.Type);
+            var nullable = !SymbolEqualityComparer.Default.Equals(part.Type, part.Declared);
             var value = nullable ? local + ".GetValueOrDefault()" : local;
             ValueChecks(part, value, name, path);
             if (part.Optional)

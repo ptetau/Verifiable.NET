@@ -106,7 +106,7 @@ internal static class CheckedCodeRules
     /// 28: #366 (a constructor that ends with a construction check is not recorded as checked; format 26 and earlier builds
     /// recorded it, so a caller was proved to create a value it throws on). 27 is another change's.
     /// 30: #366 (such a constructor is recorded again, with a <c>Builds</c> entry that a creation must show; format 28
-    /// recorded neither). 29 is another change's.
+    /// recorded neither).
     /// </summary>
     internal const string CheckedBuildFormat = "30";
 

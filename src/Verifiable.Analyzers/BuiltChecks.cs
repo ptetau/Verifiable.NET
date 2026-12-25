@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Verifiable.Analyzers.Smt;
 
@@ -20,23 +21,58 @@ internal static class BuiltChecks
                 continue;
             }
 
-            var type = part.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
-                ? nullable.TypeArguments[0]
-                : part.Type;
-            var own = CageEntryContract.Describe(type, settings).Own;
-            var check = new BuiltPart(
-                field,
-                type,
-                NotNull: !part.AllowsNull && type is not ITypeParameterSymbol && type.TypeKind != TypeKind.Delegate &&
-                    CageEntryContract.IsNonNull(type, part.Declared),
-                DeclaredEnum: own.Contains(CageEntryFact.ClosedEnum),
-                InitializedArray: VerifiableSymbolHelpers.IsImmutableArrayType(type) &&
-                    (part.NonDefaultMember || own.Contains(CageEntryFact.NonDefaultArray)),
-                Rules: SmtTypeSystem.TryGetIsValidMethod(type, out _) || SmtTypeSystem.GetInvariantMembers(type).Count > 0);
-            if (check.NotNull || check.DeclaredEnum || check.InitializedArray || check.Rules)
+            var check = Of(field, part.Type, part.Declared, part.AllowsNull, part.NonDefaultMember, settings);
+            if (check is not null)
             {
                 yield return check;
             }
         }
+    }
+
+    /// <summary>
+    /// The same of the parts a library's check names (<paramref name="names"/>): its private fields are not imported, so
+    /// each is read as the property or field of that name, and one that may be an <c>ImmutableArray</c> asks its own fact.
+    /// </summary>
+    internal static IEnumerable<BuiltPart> Named(INamedTypeSymbol holder, IEnumerable<string> names, CageEntrySettings settings)
+    {
+        foreach (var name in names)
+        {
+            ISymbol? member = null;
+            for (var type = holder; type is not null && member is null; type = type.BaseType)
+            {
+                member = type.GetMembers(name).FirstOrDefault(m => m is IPropertySymbol or IFieldSymbol);
+            }
+
+            var (memberType, declared) = member switch
+            {
+                IPropertySymbol property => (property.Type, property.OriginalDefinition.Type),
+                IFieldSymbol field => (field.Type, field.OriginalDefinition.Type),
+                _ => (null, null),
+            };
+            if (member is not null && Of(member, memberType!, declared!, allowsNull: false, nonDefaultMember: true, settings) is { } check)
+            {
+                yield return check;
+            }
+        }
+    }
+
+    /// <summary>What is read of the stored <paramref name="member"/> of type <paramref name="stored"/>, or null when it has no fact.</summary>
+    private static BuiltPart? Of(ISymbol member, ITypeSymbol stored, ITypeSymbol declared, bool allowsNull, bool nonDefaultMember, CageEntrySettings settings)
+    {
+        var type = stored is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0]
+            : stored;
+        var own = CageEntryContract.Describe(type, settings).Own;
+        var check = new BuiltPart(
+            member,
+            stored,
+            type,
+            NotNull: !allowsNull && type is not ITypeParameterSymbol && type.TypeKind != TypeKind.Delegate &&
+                CageEntryContract.IsNonNull(type, declared),
+            DeclaredEnum: own.Contains(CageEntryFact.ClosedEnum),
+            InitializedArray: VerifiableSymbolHelpers.IsImmutableArrayType(type) &&
+                (nonDefaultMember || own.Contains(CageEntryFact.NonDefaultArray)),
+            Rules: SmtTypeSystem.TryGetIsValidMethod(type, out _) || SmtTypeSystem.GetInvariantMembers(type).Count > 0);
+        return check.NotNull || check.DeclaredEnum || check.InitializedArray || check.Rules ? check : null;
     }
 }

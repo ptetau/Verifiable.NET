@@ -480,4 +480,137 @@ public class RuledConstructionTests
             Assert.IsType<ArgumentOutOfRangeException>(Run(source + Probe("return new T(0);")));
         }
     }
+
+    private const string Sold = """
+        using Verifiable.Contracts;
+        [Verifiable] public sealed partial record Account
+        {
+            public Account(int balance) { Balance = balance; VerifiableEntry.Built(this); }
+            public int Balance { get; }
+            [Invariant("A balance is never negative.")] public bool Funded() => Balance >= 0;
+        }
+        """;
+
+    private static async Task<byte[]> Image(string source)
+    {
+        var (errors, compiled) = await Check(source, assembly: "Lib").ConfigureAwait(false);
+        Assert.Equal("", errors);
+        return Bytes(compiled);
+    }
+
+    private static byte[] Bytes(Compilation compiled)
+    {
+        using var image = new MemoryStream();
+        var emit = compiled.Emit(image);
+        Assert.True(emit.Success, string.Join('\n', emit.Diagnostics));
+        return image.ToArray();
+    }
+
+    private static async Task<string> Consume(byte[] library, string members) =>
+        (await Check("using Verifiable.Contracts; [Verifiable] public static class Maker { " + members + " }",
+            libraries: MetadataReference.CreateFromImage(library)).ConfigureAwait(false)).Errors;
+
+    private const string MakesOne = "public static int Make() { var made = new Account(1); return 1; }";
+
+    /// <summary>A record is believed only from a checked build of this format: from any other library, even a good <c>new</c> is refused.</summary>
+    [Theory]
+    [InlineData("unchecked")]
+    [InlineData("older")]
+    public async Task ARecordThatIsNotBelieved_ProvesNothing(string how)
+    {
+        var (_, compiled) = await Check(Sold, assembly: "Lib");
+        var entry = compiled.SyntaxTrees.Single(t => t.FilePath.EndsWith("VerifiableCheckedBuild.g.cs", StringComparison.Ordinal));
+        compiled = how == "unchecked"
+            ? compiled.RemoveSyntaxTrees(entry)
+            : compiled.ReplaceSyntaxTree(entry, CSharpSyntaxTree.ParseText(
+                entry.GetText().ToString().Replace("\"" + CheckedCodeRules.CheckedBuildFormat + ";", "\"28;", StringComparison.Ordinal),
+                (CSharpParseOptions)entry.Options, entry.FilePath));
+
+        Assert.Contains("VER", await Consume(Bytes(compiled), MakesOne), StringComparison.Ordinal);
+        Assert.Equal("", await Consume(await Image(Sold), MakesOne));
+    }
+
+    /// <summary>A library cannot claim or drop the entry: its own build fails where the metadata is not what the generator writes.</summary>
+    [Theory]
+    [InlineData("claimed")]
+    [InlineData("dropped")]
+    public async Task AForgedEntry_FailsTheLibrarysBuild(string how)
+    {
+        if (how == "claimed")
+        {
+            var claimed = await Errors("[assembly: Verifiable.Contracts.VerifiableContractMetadata(\"M:Account.#ctor(System.Int32)\", \"Builds\", \"true\")]\n" + Sold);
+            Assert.Contains("VER108", claimed, StringComparison.Ordinal);
+            return;
+        }
+
+        var (_, compiled) = await Check(Sold, assembly: "Lib");
+        var metadata = compiled.SyntaxTrees.Single(t => t.FilePath.EndsWith("Verifiable.ContractMetadata.g.cs", StringComparison.Ordinal));
+        var kept = metadata.GetText().ToString().Split('\n').Where(line => !line.Contains("\"Builds\"", StringComparison.Ordinal)).Skip(1);
+        var forged = compiled.ReplaceSyntaxTree(metadata, CSharpSyntaxTree.ParseText(
+            GeneratorOutputMarker.Stamp(string.Join('\n', kept)), (CSharpParseOptions)metadata.Options, metadata.FilePath));
+        var diagnostics = await forged.WithAnalyzers([new ContractMetadataAuthorAnalyzer()]).GetAnalyzerDiagnosticsAsync();
+        Assert.Contains(diagnostics, d => d.Id == "VER108");
+    }
+
+    [Theory]
+    [InlineData("public Account(int balance) : this(balance, 0) { }")]
+    [InlineData("public Account() : this(1, 0) { }")]
+    public async Task ALibraryConstructorThatChainsIntoACheck_IsRefused(string outer)
+    {
+        var library = await Image($$"""
+            using Verifiable.Contracts;
+            [Verifiable] public sealed partial record Account
+            {
+                public Account(int balance, int other) { Balance = balance; VerifiableEntry.Built(this); }
+                {{outer}}
+                public int Balance { get; }
+                [Invariant("A balance is never negative.")] public bool Funded() => Balance >= 0;
+            }
+            """);
+        var creation = outer.Contains("Account()", StringComparison.Ordinal) ? "new Account()" : "new Account(1)";
+        Assert.Contains("VER101", await Consume(library, $"public static int Make() {{ var made = {creation}; return 1; }}"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("[Unverifiable] [Invariant(\"x\")] public bool Ok() => 10 / D == 10 / D;")]
+    [InlineData("[PureAxiom] [Invariant(\"x\")] public bool Ok() => 10 / D == 10 / D;")]
+    [InlineData("[Invariant(\"x\")] private bool Ok() => D > 0;")]
+    public async Task ALibraryRuleThatCannotBeShown_RefusesTheCreation(string rule)
+    {
+        var library = await Image($$"""
+            using Verifiable.Contracts;
+            [Verifiable] public sealed partial record Account
+            {
+                public Account(int d) { D = d; VerifiableEntry.Built(this); }
+                public int D { get; }
+                {{rule}}
+            }
+            """);
+        Assert.Contains("VER101", await Consume(library, "public static int Make() { var made = new Account(0); return 1; }"), StringComparison.Ordinal);
+    }
+
+    /// <summary>The facts of a part hold of a library's type as of this build's: the run-time check in the library reads them all.</summary>
+    [Theory]
+    [InlineData("Inner", "new Inner(-1)")]
+    [InlineData("Inner", "default(Inner)")]
+    [InlineData("Id", "default(Id)")]
+    [InlineData("Color", "(Color)7")]
+    public async Task ALibrarysPart_IsAskedOfTheConsumer(string part, string bad)
+    {
+        var library = await Image($$"""
+            using Verifiable.Contracts;
+            [Verifiable] public enum Color { Red = 1 }
+            [TypeAlias<int>("An id is positive.")]
+            public readonly partial record struct Id { public static bool IsValid(int value) => value > 0; }
+            [Verifiable] public readonly record struct Inner(int N) { [Invariant("Positive.")] public bool Positive => N > 0; }
+            [Verifiable] public sealed partial record Account
+            {
+                public Account({{part}} part) { Part = part; VerifiableEntry.Built(this); }
+                public {{part}} Part { get; }
+                [Invariant("x")] public bool Ok() => true;
+            }
+            """);
+        var errors = await Consume(library, $"public static int Make() {{ var made = new Account({bad}); return 1; }}");
+        Assert.NotEqual("", errors, StringComparer.Ordinal);
+    }
 }
