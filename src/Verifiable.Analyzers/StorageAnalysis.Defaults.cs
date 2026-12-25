@@ -83,7 +83,7 @@ internal static partial class StorageAnalysis
             return false;
         }
 
-        return InstanceFields(type).Any(field => IsUnsafeDefaultField(field, settings, visited, depth)) || HasImportedNonDefaultProperty(type, settings);
+        return InstanceFields(type).Any(field => IsUnsafeDefaultField(field, settings, visited, depth));
     }
 
     /// <summary>The answer where the type itself gives it: a closed enum, an <c>ImmutableArray</c> or a type with a rule.</summary>
@@ -172,14 +172,15 @@ internal static partial class StorageAnalysis
         }
     }
 
-    /// <summary>Another assembly's private fields are not imported, so a struct's properties stand for them.</summary>
-    private static bool HasImportedNonDefaultProperty(ITypeSymbol type, CageEntrySettings settings) =>
-        !type.Locations.Any(l => l.IsInSource) && type.GetMembers().OfType<IPropertySymbol>()
-            .Any(p => !p.IsStatic && IsNonDefaultMember(p, p.ContainingType, settings.NonDefaultArrays));
-
     /// <summary>Whether a field (or the property it backs) is marked <c>[NonDefault]</c>.</summary>
     internal static bool IsNonDefaultField(IFieldSymbol field) =>
-        IsNonDefaultMember(field.AssociatedSymbol ?? field, field.ContainingType, globalNonDefault: false);
+        IsNonDefaultMember(field.AssociatedSymbol ?? BackedProperty(field) ?? field, field.ContainingType, globalNonDefault: false);
+
+    /// <summary>The property of an imported backing field, which carries its attributes but is not associated with it.</summary>
+    private static ISymbol? BackedProperty(IFieldSymbol field) =>
+        field.Name.EndsWith(">k__BackingField", StringComparison.Ordinal)
+            ? field.ContainingType.GetMembers(field.Name.Substring(1, field.Name.IndexOf('>') - 1)).FirstOrDefault()
+            : null;
 
     internal static bool IsResult(ITypeSymbol type) =>
         type is INamedTypeSymbol named &&

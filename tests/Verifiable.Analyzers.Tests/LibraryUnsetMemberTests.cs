@@ -396,4 +396,51 @@ public class LibraryUnsetMemberTests
 
         Assert.Equal(["Make"], await RefusedIn(consumer, optIn: false));
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AComputedNonDefaultPropertyOfAnImportedStructSaysNothingOfItsDefault(bool arraysSetting)
+    {
+        var (_, third) = Library(
+            "public struct C { public int N; [NonDefault] public System.Collections.Immutable.ImmutableArray<int> Items => System.Collections.Immutable.ImmutableArray<int>.Empty; }");
+        var compiled = AnalyzerTestHarness.LibraryCompilation(
+            "#nullable enable\nusing Verifiable.Contracts;\n[Verifiable] public sealed record H { private C M { get; init; } public int N => M.N; }",
+            "Middle", buildProperties: null, AnalyzerTestHarness.CreateLibraryGenerators(), extraReferences: [third]);
+        using var emitted = new MemoryStream();
+        Assert.True(compiled.Emit(emitted).Success);
+        var consumer = CSharpCompilation.Create(
+            "App",
+            [CSharpSyntaxTree.ParseText("public static class Probe {\n public static object Make() => new H();\n public static C Zero() => default(C); }", path: "App.cs")],
+            AnalyzerTestHarness.CollectDefaultReferences([third, MetadataReference.CreateFromImage(emitted.ToArray())]),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        Assert.Empty(await Unverified(consumer, arraysSetting));
+    }
+
+    [Fact]
+    public async Task ADefaultWrittenOverAnImportedNonDefaultPropertyIsRefused()
+    {
+        var (_, third) = Library("public record struct W([property: NonDefault] System.Collections.Immutable.ImmutableArray<int> A);");
+        var consumer = Consumer(
+            "[Verifiable] public static class Reader { public static int Read(W w) => w.A.Length; }\n" +
+            "public static class Probe {\n public static object Make() => Reader.Read(new W(System.Collections.Immutable.ImmutableArray<int>.Empty) with { A = default }); }",
+            third);
+
+        Assert.NotEmpty(await Unverified(consumer, arraysSetting: false));
+    }
+
+    /// <summary>Every <c>VER008</c> of unproved code under the boundary opt-in.</summary>
+    private static async Task<List<string>> Unverified(CSharpCompilation compilation, bool arraysSetting)
+    {
+        var properties = new Dictionary<string, string>(AnalyzerTestHarness.CheckedBuild, StringComparer.Ordinal)
+        {
+            ["build_property.VerifiableEnforceInboundBoundary"] = "true",
+            ["build_property.VerifiableNonDefaultImmutableArrays"] = arraysSetting ? "true" : "false",
+        };
+        var diagnostics = await compilation.WithAnalyzers(
+            [new InboundBoundaryAnalyzer()],
+            new AnalyzerOptions(additionalFiles: [], AnalyzerTestHarness.GeneratorOptions(properties))).GetAllDiagnosticsAsync().ConfigureAwait(false);
+        return diagnostics.Where(d => d.Id == "VER008").Select(Message).ToList();
+    }
 }
