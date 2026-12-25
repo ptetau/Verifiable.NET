@@ -443,7 +443,7 @@ public class RuledConstructionTests
         var (errors, compilation) = await Check(source + $"[Verifiable] public static class Maker {{ public static int Make() {{ var made = {creation}; return 1; }} }}");
         var made = compilation.GetTypeByMetadataName("Derived")!.InstanceConstructors.Single(c => !c.IsImplicitlyDeclared ? c.Parameters.Length == 1 : c.Parameters.Length == 0);
         Assert.Equal(ConstructionCheckRun.Chained, ConstructionChecks.Of(compilation, made));
-        Assert.NotEqual("", errors);
+        Assert.NotEqual("", errors, StringComparer.Ordinal);
     }
 
     /// <summary>A rule that is not proved may throw where its goal holds, so a proved <c>new</c> cannot show the check passes.</summary>
@@ -467,11 +467,11 @@ public class RuledConstructionTests
                 [Invariant("x")] public bool Ok() => true;
             }
             """;
-        var creation = made == "T" ? "new T(0)" : "new Outer(part)";
-        var parameter = made == "T" ? "" : "T part";
+        var creation = string.Equals(made, "T", StringComparison.Ordinal) ? "new T(0)" : "new Outer(part)";
+        var parameter = string.Equals(made, "T", StringComparison.Ordinal) ? "" : "T part";
         var errors = await Errors(source + $"[Verifiable] public static class Maker {{ public static int Make({parameter}) {{ var made = {creation}; return 1; }} }}");
         Assert.Contains("is not proved or cannot be read", errors, StringComparison.Ordinal);
-        if (made == "T")
+        if (string.Equals(made, "T", StringComparison.Ordinal))
         {
             Assert.IsType<ArgumentOutOfRangeException>(Run(source + Probe("return new T(0);")));
         }

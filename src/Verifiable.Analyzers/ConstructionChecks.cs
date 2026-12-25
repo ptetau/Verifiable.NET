@@ -44,6 +44,6 @@ internal static class ConstructionChecks
         depth > MaxChain ||
         ConstructionSets.Chained(constructor, compilation, cancellationToken, out _)
             .Select(next => next.OriginalDefinition)
-            .Where(next => SymbolEqualityComparer.Default.Equals(next.ContainingAssembly, compilation.Assembly))
-            .Any(next => EndsWithCheck(next) || RunsACheckFirst(compilation, next, depth + 1, cancellationToken));
+            .Any(next => SymbolEqualityComparer.Default.Equals(next.ContainingAssembly, compilation.Assembly) &&
+                (EndsWithCheck(next) || RunsACheckFirst(compilation, next, depth + 1, cancellationToken)));
 }

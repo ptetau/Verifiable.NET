@@ -1,3 +1,4 @@
+using System;
 using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -119,7 +120,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void RefuseUnprovedRules(ITypeSymbol type, string name)
     {
-        var rule = SmtTypeSystem.TryGetIsValidMethod(type, out var isValid) && isValid is not null && !VerifiableSymbolHelpers.IsProved(isValid)
+        var rule = SmtTypeSystem.TryGetIsValidMethod(type, out var isValid) && isValid is not null && !MayRunUnthrown(isValid)
             ? isValid
             : SmtTypeSystem.GetInvariantMembers(type).FirstOrDefault(m => !IsProvedAndRead(m));
         if (rule is not null)
@@ -130,7 +131,18 @@ internal sealed partial class CfgSsaLowerer
     }
 
     private bool IsProvedAndRead(ISymbol rule) =>
-        VerifiableSymbolHelpers.IsProved(rule) &&
-        (rule is not IPropertySymbol { GetMethod: { } getter } || VerifiableSymbolHelpers.IsProved(getter)) &&
+        MayRunUnthrown(rule) && (rule is not IPropertySymbol { GetMethod: { } getter } || MayRunUnthrown(getter)) &&
         SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, rule, out _, out _);
+
+    /// <summary>
+    /// Whether a rule's code is checked not to throw. Another assembly's is left to whether its body can be read, which only
+    /// a library's own checked build exports.
+    /// </summary>
+    private bool MayRunUnthrown(ISymbol rule) =>
+        TrustContext.ForBuild(_compilation.Assembly, isRecorded: static (_, _) => false).Classify(rule) switch
+        {
+            TrustClass.ProvedHere or TrustClass.CompilerWritten or TrustClass.ProvedElsewhere or TrustClass.ModelledFramework or TrustClass.Unrecorded => true,
+            TrustClass.Axiom or TrustClass.UnlistedDotNet or TrustClass.NoBody or TrustClass.Unproved => false,
+            var other => throw new InvalidOperationException($"Unhandled {nameof(TrustClass)} '{other}'."),
+        };
 }
