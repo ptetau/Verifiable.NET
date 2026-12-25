@@ -66,21 +66,11 @@ internal static class UnsetStorage
     private static bool IsLeftToTheMaker(ISymbol member) =>
         IsSettableOutside(member) && member.ContainingType.InstanceConstructors.All(c => c.IsImplicitlyDeclared);
 
-    private static (string Summary, string Fix) Explain(string type, StaticOrder.Found found) => found.How switch
-    {
-        StaticOrder.Kind.Read => (
-            $"The initialization of '{type}' can read '{found.What}' before it is set, so it holds `default`, which nothing has checked.",
-            $"Fix: Declare `{found.Unset}` above the code that can read it, in the same part of the type. In a static constructor, assign it in a statement of its own, not in a branch, before the read."),
-        StaticOrder.Kind.CalledBack => (
-            $"The initialization of '{type}' calls code that is not followed while '{found.Unset}' is unset, and '{found.What}', which that code can call back, reads it.",
-            $"Fix: Declare this static after `{found.Unset}`; in a static constructor, assign `{found.Unset}` first."),
-        StaticOrder.Kind.CalledBackWhileSet => (
-            $"The initialization of '{type}' calls code that is not followed, and '{found.What}', which that code can call back, reads '{found.Unset}' while it is being set.",
-            $"Fix: `{found.What}` reads `{found.Unset}` while it is being set; do not read it there."),
-        _ => (
-            $"The initialization of '{type}' runs '{found.What}', whose code cannot be followed, while '{found.Unset}' is unset.",
-            $"Fix: Declare this static after `{found.Unset}`, or call a member that nothing can override, such as a static one or one of a sealed type."),
-    };
+    private static (string Summary, string Fix) Explain(string type, StaticOrder.Found found) => found.Unfollowed
+        ? ($"The initialization of '{type}' runs '{found.What}', whose code cannot be followed, while '{found.Unset}' is unset.",
+            $"Fix: Declare this static after `{found.Unset}`, or call a member that nothing can override, such as a static one or one of a sealed type.")
+        : ($"The initialization of '{type}' can read '{found.What}' before it is set, so it holds `default`, which nothing has checked.",
+            $"Fix: Declare `{found.Unset}` above the code that can read it, in the same part of the type. In a static constructor, assign it in a statement of its own, not in a branch, before the read.");
 
     private static void Refuse(Action<Diagnostic> report, Location location, string name, ITypeSymbol type)
     {

@@ -95,7 +95,7 @@ internal static class CheckedCodeRules
     /// 22: #366 (every <see langword="default"/> of an alias struct in checked code and every write of an alias's
     /// <c>Value</c> is <c>VER008</c>; format 21 and earlier builds recorded code that made a default in a holding struct, a
     /// member left unset or an <c>...OrDefault</c> result, or wrote <c>Value</c>, as checked).
-    /// 23: #366 (a static that its type's own initialization can read before it is set is an error; format 21 and earlier
+    /// 23: #366 (a static that its type's own initialization can read before it is set is an error; format 22 and earlier
     /// builds recorded code that read such a static as checked).
     /// </summary>
     internal const string CheckedBuildFormat = "23";

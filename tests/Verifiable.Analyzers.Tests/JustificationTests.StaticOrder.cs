@@ -12,7 +12,8 @@ namespace Verifiable.Analyzers.Tests;
 
 /// <summary>
 /// #366: a static read before it is set is never believed to hold a valid value. Rows marked "also refused without this
-/// rule" were refused before it, by another rule; they hold this rule's own message.
+/// rule" were refused before it, by another rule; they hold this rule's own message. What a library calls back is left to
+/// older rules, pinned by <see cref="JustificationTests.ACallBackIsRefusedByAnOlderRule"/>.
 /// </summary>
 public partial class JustificationTests
 {
@@ -67,18 +68,16 @@ public partial class JustificationTests
 
     private const string Reads = "public override int GetHashCode() => P.B.Size; public override string ToString() => P.B.Size.ToString(); public bool Equals(K other) => P.B.Size > 0; } ";
 
-    /// <summary>What a compiler-written member of a record calls, two records deep, direct or called back by a library. Also refused without this rule.</summary>
+    /// <summary>What a compiler-written member of a record calls, two records deep. Also refused without this rule.</summary>
     [Theory]
     [InlineData("class", "new H(new J(new K())).ToString()!.Length")]
     [InlineData("class", "new H(new J(new K())).GetHashCode()")]
     [InlineData("class", "new H(new J(new K())).Equals(new H(new J(new K()))) ? 1 : 0")]
     [InlineData("class", "new H(new J(new K())) == new H(new J(new K())) ? 1 : 0")]
-    [InlineData("class", "ImmutableHashSet.Create(new H(new J(new K()))).Count")]
     [InlineData("struct", "new H(new J(new K())).ToString()!.Length")]
     [InlineData("struct", "new H(new J(new K())).GetHashCode()")]
     [InlineData("struct", "new H(new J(new K())).Equals(new H(new J(new K()))) ? 1 : 0")]
     [InlineData("struct", "new H(new J(new K())) == new H(new J(new K())) ? 1 : 0")]
-    [InlineData("struct", "ImmutableHashSet.Create(new H(new J(new K()))).Count")]
     public async Task ACompilerWrittenMemberThatReadsBack_IsRefused_AndItsProgramThrows(string record, string value)
     {
         var sealing = record == "class" ? "sealed " : "readonly ";
@@ -87,13 +86,12 @@ public partial class JustificationTests
         await AssertRefusedAndThrows(Program(Ruled + types + Class("static readonly int A = " + value + "; public static readonly Square B = new(1); " + Shell + "A;")));
     }
 
-    /// <summary>A struct with no member of its own is compared by reflection over its fields, which is not followed. Also refused without this rule.</summary>
-    [Theory]
-    [InlineData("new H(new W(new K())).GetHashCode()")]
-    [InlineData("ImmutableHashSet.Create(new H(new W(new K()))).Count")]
-    public async Task AFieldOfAFieldThatReadsBack_IsRefused_AndItsProgramThrows(string value) =>
-        await AssertRefusedAndThrows(Program(Ruled + "public readonly struct K : IEquatable<K> { " + Reads + "public readonly struct W { public readonly K Key; public W(K k) { Key = k; } } public sealed record H(W Inner); " +
-            Class("static readonly int A = " + value + "; public static readonly Square B = new(1); " + Shell + "A;")));
+    /// <summary>A struct with no member of its own is hashed by reflection over its fields, which no older rule sees.</summary>
+    [Fact]
+    public async Task AFieldOfAStructThatReadsBack_IsRefused_AndItsProgramThrows() =>
+        await AssertRefusedAndThrows(Program(Ruled + "public readonly struct K { public override int GetHashCode() => P.B.Size; } " +
+            "public readonly struct W { public readonly K Key; public W(K k) { Key = k; } } public sealed record H(W Inner); " +
+            Class("static readonly int A = new H(new W(new K())).GetHashCode(); public static readonly Square B = new(1); " + Shell + "A;")));
 
     /// <summary>The initialization that only the gatekeeper's question sees: an unproved type, whose calls are plain.</summary>
     [Fact]
@@ -108,20 +106,43 @@ public partial class JustificationTests
         await AssertRefusedAndThrows(Program(Ruled + "public sealed record H(int N, int M) { public int N => P.B.Size; } " +
             Class("static readonly int A = F(); public static readonly Square B = new(1); static int F() { var (n, m) = new H(1, 2); return n + m; } " + Shell + "A;")));
 
-    /// <summary>A library can call back an override, an interface implementation or a delegate, whatever it was handed.</summary>
+    /// <summary>A library's interface member on a value that is not exact may run this compilation's implementation.</summary>
     [Theory]
+    [InlineData("static int CountOf(IReadOnlyCollection<int> c) => c.Count; static readonly int A = CountOf(new H(1));")]
+    [InlineData("static int CountOf<T>(T c) where T : IReadOnlyCollection<int> => c.Count; static readonly int A = CountOf(new H(1));")]
+    public async Task ALibraryInterfaceMemberOnASourceValue_IsRefused_AndItsProgramThrows(string members) =>
+        await AssertRefusedAndThrows(Program("using System.Collections.Generic; " + Ruled +
+            "public sealed record H(int N) : IReadOnlyCollection<int> { public int Count => P.B.Size; public IEnumerator<int> GetEnumerator() { yield return N; } " +
+            "System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator(); } " +
+            Class(members + " public static readonly Square B = new(1); " + Shell + "A;")));
+
+    private const string OwnEquals = "public sealed record H(int N) { public bool Equals(H o) => P.B.Size > 0; public override int GetHashCode() => 1; } ";
+
+    private const string Compared = "public readonly record struct H(int N) : IComparable<H> { public int CompareTo(H o) => P.B.Size; } ";
+
+    /// <summary>
+    /// What a library calls back while a static is unset, each with the older rule it is left to: relaxing one turns this
+    /// red.
+    /// </summary>
+    [Theory]
+    [InlineData(OwnEquals, "static readonly bool A = ImmutableArray.Create(new H(1)).Contains(new H(1));", "VER101", "declares its own Equals")]
+    [InlineData(OwnEquals, "static bool Has<T>(ImmutableArray<T> a, T x) => a.Contains(x); static readonly bool A = Has(ImmutableArray.Create(new H(1)), new H(1));", "VER101", "type parameter")]
+    [InlineData("public sealed record H(int N) { public override int GetHashCode() => P.B.Size; } ",
+        "static readonly ImmutableDictionary<H, int> A = ImmutableDictionary<H, int>.Empty.Add(new H(1), 1);", "VER101", "declares its own GetHashCode")]
+    [InlineData(Compared, "static int M<T>(T a, T b) where T : IComparable<T> => a.CompareTo(b); static readonly int A = M(new H(1), new H(2));", "VER006", "IComparable.CompareTo")]
+    [InlineData(Compared, "static readonly int A = ImmutableArray.Create(new H(2), new H(1)).Sort().Length;", "VER006", "ImmutableArray.Sort")]
     [InlineData("public sealed class K : System.Collections.Generic.IComparer<int> { public int Compare(int x, int y) => P.B.Size; } ",
-        "static readonly K Cmp = new(); static readonly ImmutableArray<int> A = ImmutableArray.Create(2, 1).Sort(Cmp); public static readonly Square B = new(1);", "Declare this static after `B`")]
-    [InlineData("public readonly struct K : IComparable<K> { public int CompareTo(K other) => P.B.Size; } ",
-        "static readonly int A = ImmutableSortedSet.Create(default(K), default(K)).Count; public static readonly Square B = new(1);", "Declare this static after `B`")]
-    // The reader is the static's own type, while it is being set.
-    [InlineData("public sealed class K { public override int GetHashCode() => P.S.Count; } ",
-        "public static readonly ImmutableHashSet<K> S = ImmutableHashSet.Create(new K());", "while it is being set")]
-    // The reader is in a type that the call never names.
-    [InlineData("public static class Elsewhere { public sealed record Unrelated { public override string ToString() => P.B.Size > 0 ? \"a\" : \"b\"; } } ",
-        "static readonly ImmutableArray<int> A = ImmutableArray.Create(2, 1).Sort(); public static readonly Square B = new(1);", "Declare this static after `B`")]
-    public async Task AStaticThatCodeCalledBackReads_IsRefused(string types, string members, string hint) =>
-        Assert.Contains(await Refusals(Program(Ruled + types + Class(members))), d => IsOrder(d) && Is(d, "VER101", hint));
+        "static readonly K Cmp = new(); static readonly ImmutableArray<int> A = ImmutableArray.Create(2, 1).Sort(Cmp);", "VER006", "ImmutableArray.Sort")]
+    [InlineData("public sealed class K { public override int GetHashCode() => P.A.Count; } ",
+        "public static readonly ImmutableHashSet<K> A = ImmutableHashSet.Create(new K());", "VER006", "ImmutableHashSet.Create")]
+    [InlineData("public sealed record H(int N) : System.Collections.Generic.IEnumerable<int> { public System.Collections.Generic.IEnumerator<int> GetEnumerator() { yield return P.B.Size; } System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator(); } ",
+        "static readonly int A = new H(1).Sum();", "VER101", "LINQ source")]
+    [InlineData("public sealed record H(int N) { public override string ToString() => P.B.Size.ToString(); } ",
+        "static readonly string A = $\"x{(object)new H(1)}\";", "VER006", "Object.ToString")]
+    [InlineData("public sealed record H(int N) { public override int GetHashCode() => P.B.Size; } ",
+        "static readonly int A = ImmutableHashSet.Create(new H(1)).Count;", "VER006", "ImmutableHashSet.Create")]
+    public async Task ACallBackIsRefusedByAnOlderRule(string types, string first, string id, string reason) =>
+        Assert.Contains(await Refusals(Program(Ruled + types + Class(first + " public static readonly Square B = new(1);"))), d => Is(d, id, reason));
 
     /// <summary>Ordinary code: tuple assignment in a static constructor, and instances whose members name one another.</summary>
     [Theory]
