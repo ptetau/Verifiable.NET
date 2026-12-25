@@ -14,7 +14,7 @@ internal sealed partial class CfgSsaLowerer
     /// throws unless the facts of <see cref="BuiltChecks"/> and the type's rules hold. A constructor that chains into a
     /// check, or a library's check this compilation cannot read whole, is refused.
     /// </summary>
-    private void CheckBuiltRules(IMethodSymbol? ctor, SmtTypedTerm constructed, string gamma, Location location, bool emitObligations)
+    private void CheckBuiltRules(IMethodSymbol? ctor, SmtTypedTerm constructed, string gamma, SyntaxNode syntax, bool emitObligations)
     {
         if (ctor is null || !ChecksThrowingOperations(emitObligations))
         {
@@ -27,6 +27,7 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
+        var location = syntax.GetLocation();
         var type = constructed.Type as INamedTypeSymbol ?? ctor.ContainingType;
         if (run == ConstructionCheckRun.Chained)
         {
@@ -40,7 +41,7 @@ internal sealed partial class CfgSsaLowerer
         _validityBoundary = $"'new {type.Name}(...)' throws unless its rules hold";
         try
         {
-            CheckBuiltParts(type, constructed, gamma, location);
+            CheckBuiltParts(type, constructed, gamma, syntax);
             EmitDeclaredRules(constructed, gamma, location);
         }
         finally
@@ -57,8 +58,9 @@ internal sealed partial class CfgSsaLowerer
 
     private static string Differs(string left, string right) => SmtPrinter.Print(SmtTerm.Terms.Not(SmtTerm.Terms.Eq(Read(left), Read(right))));
 
-    private void CheckBuiltParts(INamedTypeSymbol type, SmtTypedTerm constructed, string gamma, Location location)
+    private void CheckBuiltParts(INamedTypeSymbol type, SmtTypedTerm constructed, string gamma, SyntaxNode syntax)
     {
+        var location = syntax.GetLocation();
         foreach (var part in BuiltChecks.Parts(type, EntrySettings))
         {
             var name = CageEntryContract.FieldName(part.Field);
@@ -69,6 +71,13 @@ internal sealed partial class CfgSsaLowerer
             }
 
             var value = new SmtTypedTerm(Applied(slot.AccessorName, constructed.Term), slot.Type);
+
+            // A member's own fact, an initialized array, is asked in the one place every write asks it (#364).
+            if (part.InitializedArray)
+            {
+                AskMemberFacts(type, slot, value.Term, new DeconstructionSite(syntax, gamma, EmitObligations: true, InlineDepth: 0));
+            }
+
             var present = gamma;
             if (_types.TryGetNullableInfo(value.Type, out _, out var id, out var inner))
             {
@@ -96,13 +105,6 @@ internal sealed partial class CfgSsaLowerer
         {
             AddValidityObligation("TypeInvariant", $"Closed enum domain for '{enumType!.Name}'", location, gamma,
                 BuildClosedEnumFormula(value.Term, values), $"Values of closed enum '{enumType.Name}' must be one of its declared members.");
-        }
-
-        if (part.InitializedArray && _types.TryGetSequenceInfo(value.Type, out _, out var sequence, out _, out var immutable) && immutable)
-        {
-            AddValidityObligation("TypeInvariant", $"[NonDefault] field '{name}'", location, gamma,
-                SmtPrinter.Print(SmtTerm.Terms.Not(SmtTerm.Terms.Call("seq_is_default_" + sequence.ToString(CultureInfo.InvariantCulture), SmtSort.Bool, Read(value.Term)))),
-                $"Field '{name}' must be an initialized ImmutableArray, not default.");
         }
 
         if (part.Rules)

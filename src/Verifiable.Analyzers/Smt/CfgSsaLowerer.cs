@@ -1719,7 +1719,7 @@ internal sealed partial class CfgSsaLowerer
         // rules is refused: its readers assume them (#320).
         if (_typeWalkDepth >= MaxAssumptionDepth)
         {
-            if (HasValidityRule(value.Type) || SmtTypeSystem.HasAnyNonDefaultImmutableArray(value.Type, _nonDefaultImmutableArrays))
+            if (HasValidityRule(value.Type))
             {
                 RefuseUncheckedPart($"that a '{value.Type.Name}' inside the value keeps the rules of its type", loc,
                     $"it is nested more than {MaxAssumptionDepth.ToString(CultureInfo.InvariantCulture)} levels deep inside the value (a type that holds a value of itself has no last level), and parts that deep are not checked",
@@ -1769,9 +1769,7 @@ internal sealed partial class CfgSsaLowerer
         {
             foreach (var f in comp!.Fields)
             {
-                if ((f.IsNonDefault || _nonDefaultImmutableArrays) &&
-                    _types.TryGetSequenceInfo(f.Type, out _, out var fSeqId, out _, out var fIsImmArr) &&
-                    fIsImmArr)
+                if (HasOwnFact(f, out var fSeqId))
                 {
                     AddValidityObligation(
                         "TypeInvariant",
@@ -1782,8 +1780,7 @@ internal sealed partial class CfgSsaLowerer
                         $"Field '{f.Name}' on '{value.Type.Name}' must be an initialized ImmutableArray (not default).");
                 }
 
-                if (HasValidityRule(f.Type) ||
-                    SmtTypeSystem.HasAnyNonDefaultImmutableArray(f.Type, _nonDefaultImmutableArrays))
+                if (HasValidityRule(f.Type))
                 {
                     EmitValueInvariantObligations(new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type), gamma, loc);
                 }
@@ -2095,7 +2092,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 using var held = HoldOperands(sa.Target, gamma, env, emitObligations, inlineDepth);
                 var saRhs = LowerExpression(sa.Value, gamma, env, emitObligations, inlineDepth);
-                AssignTarget(sa.Target, saRhs, env, gamma: gamma);
+                AssignTarget(sa.Target, saRhs, env, gamma: gamma, emitObligations: emitObligations);
                 return saRhs;
             }
 
@@ -3049,7 +3046,7 @@ internal sealed partial class CfgSsaLowerer
         var combined = TryLowerOperatorOverload(ca.OperatorMethod, new[] { curTarget, rhsVal }, ca, gamma, emitObligations, inlineDepth)
             ?? LowerBuiltInCompound(ca, curTarget, rhsVal, gamma, emitObligations);
         var combinedSsa = BindSsaValue("assign", combined);
-        AssignTarget(ca.Target, combinedSsa, env, gamma: gamma);
+        AssignTarget(ca.Target, combinedSsa, env, gamma: gamma, emitObligations: emitObligations);
         return combinedSsa;
     }
 
@@ -3132,7 +3129,7 @@ internal sealed partial class CfgSsaLowerer
                 : LowerBuiltInIncrement(inc, prev, gamma, emitObligations);
         }
         var nextSsa = BindSsaValue("inc", next);
-        AssignTarget(inc.Target, nextSsa, env, gamma: gamma);
+        AssignTarget(inc.Target, nextSsa, env, gamma: gamma, emitObligations: emitObligations);
         return inc.IsPostfix ? prev : nextSsa;
     }
 
@@ -4426,7 +4423,7 @@ internal sealed partial class CfgSsaLowerer
         return fresh;
     }
 
-    private void AssignTarget(IOperation target, SmtTypedTerm value, BlockEnv env, bool updateCaptureAlias = true, string gamma = "true")
+    private void AssignTarget(IOperation target, SmtTypedTerm value, BlockEnv env, bool updateCaptureAlias = true, string gamma = "true", bool emitObligations = false)
     {
         switch (target)
         {
@@ -4496,7 +4493,9 @@ internal sealed partial class CfgSsaLowerer
                     {
                         if (ReferenceEquals(f, assignedSlot))
                         {
-                            fieldTerms.Add(_translator.ConvertTo(value, f.Type).Term);
+                            var written = _translator.ConvertTo(value, f.Type).Term;
+                            AskMemberFacts(recv.Type, f, written, new DeconstructionSite(target.Syntax, gamma, emitObligations, 0));
+                            fieldTerms.Add(written);
                         }
                         else
                         {
@@ -4651,7 +4650,7 @@ internal sealed partial class CfgSsaLowerer
             parts[i] = ConvertPart(parts[i], partType, partConversion, new ElementConversionSite(syntax, IsChecked: false), gamma, emitObligations, inlineDepth);
         }
         CheckDeconstructedStore(elemTarget, parts[i], (valueOp as ITupleOperation)?.Elements.ElementAtOrDefault(i), gamma, emitObligations);
-        AssignTarget(elemTarget, parts[i], env, gamma: gamma);
+        AssignTarget(elemTarget, parts[i], env, gamma: gamma, emitObligations: emitObligations);
     }
 
     /// <summary>
