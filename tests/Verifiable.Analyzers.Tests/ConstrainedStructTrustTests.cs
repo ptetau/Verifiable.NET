@@ -141,7 +141,7 @@ public class ConstrainedStructTrustTests
             AnalyzerTestHarness.CollectDefaultReferences([MetadataReference.CreateFromImage(third)]),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)));
 
-        var context = new AssemblyLoadContext("constrained-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        var context = TestLoadContexts.Create("constrained");
         var thirdAssembly = context.LoadFromStream(new MemoryStream(third));
         context.Resolving += (_, name) => Resolve(name, "Third", thirdAssembly);
         var p = context.LoadFromStream(new MemoryStream(app)).GetType("L.P")!;
@@ -438,7 +438,7 @@ public class ConstrainedStructTrustTests
 
     private static Type Load(byte[] library, string? libraryName, string? app)
     {
-        var context = new AssemblyLoadContext("constrained-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        var context = TestLoadContexts.Create("constrained");
         var loaded = context.LoadFromStream(new MemoryStream(library));
         if (app is null)
         {

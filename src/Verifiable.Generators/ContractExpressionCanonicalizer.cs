@@ -556,11 +556,12 @@ internal sealed class ContractExpressionCanonicalizer : CSharpSyntaxRewriter
         options = 0;
 
         if (expr is InvocationExpressionSyntax inv &&
-            _model.GetSymbolInfo(inv).Symbol is IMethodSymbol factory)
+            _model.GetSymbolInfo(inv).Symbol is IMethodSymbol factory &&
+            Verifiable.Shared.CheckedCodeRules.HasRegexGeneratorBody(factory))
         {
             foreach (var attr in factory.GetAttributes())
             {
-                if (attr.AttributeClass?.ToDisplayString() == TypeRefHelper.GeneratedRegexAttributeMetadataName &&
+                if (Verifiable.Shared.CheckedCodeRules.IsGeneratedRegexAttribute(attr.AttributeClass) &&
                     attr.ConstructorArguments.Length >= 1 &&
                     attr.ConstructorArguments[0].Value is string pat)
                 {

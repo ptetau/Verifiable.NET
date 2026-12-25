@@ -76,7 +76,7 @@ public class RuntimeBoundaryCheckTests
 
     private static Func<int, int, int> Load(byte[] image)
     {
-        var context = new AssemblyLoadContext("boundary-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        var context = TestLoadContexts.Create("boundary");
         context.Resolving += (ctx, name) => name.Name == typeof(Spec).Assembly.GetName().Name ? typeof(Spec).Assembly : null;
         var assembly = context.LoadFromStream(new MemoryStream(image));
         var method = assembly.GetType("Rates")!.GetMethod("Price", BindingFlags.Public | BindingFlags.Static)!;

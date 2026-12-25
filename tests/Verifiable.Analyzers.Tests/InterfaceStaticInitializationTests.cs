@@ -413,7 +413,7 @@ public class InterfaceStaticInitializationTests
             "App", [CSharpSyntaxTree.ParseText(app, new CSharpParseOptions(LanguageVersion.Preview))],
             AnalyzerTestHarness.CollectDefaultReferences([MetadataReference.CreateFromImage(lib)]),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable)));
-        var context = new AssemblyLoadContext("iface-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        var context = TestLoadContexts.Create("iface");
         var loaded = context.LoadFromStream(new MemoryStream(lib));
         context.Resolving += (_, name) => Resolve(name, loaded);
         try

@@ -109,8 +109,10 @@ internal static class CheckedCodeRules
     /// static held a value nothing had checked).
     /// 30: #366 (such a constructor is recorded again, with a <c>Builds</c> entry that a creation must show; format 29 and earlier builds
     /// recorded neither).
+    /// 31: #330 (format 30 and earlier builds believed a look-alike <c>[GeneratedRegex]</c>, so a member recorded as checked
+    /// may call code nothing proved; and a <c>[SuppressMessage]</c> naming <c>VER110</c> added by a generator hid it).
     /// </summary>
-    internal const string CheckedBuildFormat = "30";
+    internal const string CheckedBuildFormat = "31";
 
     /// <summary>
     /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which
@@ -352,6 +354,58 @@ internal static class CheckedCodeRules
     /// </summary>
     internal static string FrameworkNamespace(ISymbol? symbol) =>
         symbol is not null && IsFramework(symbol) ? symbol.ContainingNamespace?.ToDisplayString() ?? string.Empty : string.Empty;
+
+    internal const string GeneratedRegexAttributeName = "System.Text.RegularExpressions.GeneratedRegexAttribute";
+
+    /// <summary>Whether <paramref name="attribute"/> is .NET's <c>[GeneratedRegex]</c>, not a type of the same name (#330).</summary>
+    internal static bool IsGeneratedRegexAttribute(INamedTypeSymbol? attribute) =>
+        string.Equals(FrameworkName(attribute), GeneratedRegexAttributeName, StringComparison.Ordinal);
+
+    /// <summary>Whether <paramref name="path"/> has the shape of the path Roslyn gives the Regex generator's file.</summary>
+    internal static bool IsRegexGeneratorPath(string? path)
+    {
+        var parts = (path ?? string.Empty).Split('/', '\\');
+        return parts.Length >= 3 &&
+            string.Equals(parts[parts.Length - 3], "System.Text.RegularExpressions.Generator", StringComparison.Ordinal) &&
+            string.Equals(parts[parts.Length - 2], "System.Text.RegularExpressions.Generator.RegexGenerator", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether every body of the parameterless method or property <paramref name="member"/> is the Regex generator's (#330):
+    /// each declaration is <see langword="partial"/>, and one with a body is in that generator's file. Metadata does not say
+    /// who wrote a body, so for a member of another assembly it is what that assembly's checked build recorded.
+    /// </summary>
+    internal static bool HasRegexGeneratorBody(ISymbol member)
+    {
+        if (member.DeclaringSyntaxReferences.IsEmpty)
+        {
+            return member.OriginalDefinition is { ContainingAssembly: { } assembly } definition &&
+                definition.GetDocumentationCommentId() is { Length: > 0 } id &&
+                GeneratedByAssembly.GetValue(assembly, static a => RecordedIds(a, GeneratedKind)).Contains(id);
+        }
+
+        var declarations = (member.ContainingType?.DeclaringSyntaxReferences ?? ImmutableArray<SyntaxReference>.Empty)
+            .SelectMany(r => r.GetSyntax() is TypeDeclarationSyntax type ? type.Members : default)
+            .Where(d => Declares(d, member.Name))
+            .ToList();
+        return declarations.Count > 0 && declarations.TrueForAll(d =>
+            d.Modifiers.Any(SyntaxKind.PartialKeyword) && (!HasBody(d) || IsRegexGeneratorPath(d.SyntaxTree.FilePath)));
+    }
+
+    private static bool Declares(MemberDeclarationSyntax declaration, string name) => declaration switch
+    {
+        MethodDeclarationSyntax method => method.ParameterList.Parameters.Count == 0 && string.Equals(method.Identifier.ValueText, name, StringComparison.Ordinal),
+        PropertyDeclarationSyntax property => string.Equals(property.Identifier.ValueText, name, StringComparison.Ordinal),
+        _ => false,
+    };
+
+    private static bool HasBody(MemberDeclarationSyntax declaration) => declaration switch
+    {
+        MethodDeclarationSyntax method => method.Body is not null || method.ExpressionBody is not null,
+        PropertyDeclarationSyntax property => property.ExpressionBody is not null ||
+            property.AccessorList?.Accessors.Any(a => a.Body is not null || a.ExpressionBody is not null) == true,
+        _ => false,
+    };
 
     /// <summary>The simple name of the <c>Verifiable.Contracts</c> assembly.</summary>
     internal const string ContractsAssemblyName = "Verifiable.Contracts";

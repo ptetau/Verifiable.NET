@@ -48,6 +48,8 @@ public class RuledFormRefusalTests
     [InlineData("[System.Runtime.Serialization.DataContract] " + Sealed, "o.Add(new A(1, 2));")]
     [InlineData(Sealed, "o.Add(typeof(System.Xml.Serialization.XmlSerializer).Name); o.Add(new A(1, 2));")]
     [InlineData(Sealed + " namespace Newtonsoft.Json { public sealed class JsonSerializer { } }", "o.Add(new Newtonsoft.Json.JsonSerializer().GetType().Name); o.Add(new A(1, 2));")]
+    // The .NET Framework's own serializer, stood in for: any name of the family counts.
+    [InlineData(Sealed + " public sealed class NetDataContractSerializer { }", "o.Add(new NetDataContractSerializer().GetType().Name); o.Add(new A(1, 2));")]
     // A warning that was not there breaks a build that treats warnings as errors.
     [InlineData("[Verifiable] public readonly record struct A(string Name, int Low) { [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }", "var a = new A(\"n\", 1); o.Add(a.Name is null ? a with { Low = 3 } : a);")]
     [InlineData(Plain, "var a = new A(1, 2);\n#if NEVER\n(int x, int y) = a;\n#endif\no.Add(a);")]
@@ -103,6 +105,12 @@ public class RuledFormRefusalTests
 
         Assert.Contains("new A<int>(item: 1, count: 2)", text, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task AWarningThatWasThere_AndNowNamesTheNewParameter_DoesNotBlockTheFix() =>
+        await AssertFixKeeps(One(
+            "[Verifiable] public readonly record struct A(string Name, int Low) { [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }",
+            "string? maybe = o.Count == 0 ? \"n\" : null; o.Add(new A(maybe, 1));")).ConfigureAwait(true);
 
     [Fact]
     public async Task CallerArgumentExpression_TakesTheNewName()

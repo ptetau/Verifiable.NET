@@ -151,7 +151,7 @@ public partial class JustificationTests
         var emitted = library.Emit(pe);
         Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
         pe.Position = 0;
-        var context = new AssemblyLoadContext("justification", isCollectible: true);
+        var context = TestLoadContexts.Create("justification");
         context.Resolving += (_, n) => string.Equals(n.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
         var shell = context.LoadFromStream(pe).GetType("N.P", throwOnError: true)!.GetMethod("Shell")!;
         var thrown = Assert.Throws<TargetInvocationException>(() => shell.Invoke(obj: null, parameters: null));

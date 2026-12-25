@@ -85,7 +85,7 @@ public class StaticBeliefTests
 
     private static bool Threw(byte[]? library, byte[] app)
     {
-        var context = new AssemblyLoadContext("static-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        var context = TestLoadContexts.Create("static");
         if (library is not null)
         {
             context.Resolving += (load, name) => string.Equals(name.Name, "Lib", StringComparison.Ordinal) ? load.LoadFromStream(new MemoryStream(library)) : null;
