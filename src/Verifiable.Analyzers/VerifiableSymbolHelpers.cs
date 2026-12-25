@@ -18,10 +18,10 @@ internal enum VerificationScope
 
 internal static class VerifiableSymbolHelpers
 {
-    public const string VerifiableAttr = "Verifiable.Contracts.VerifiableAttribute";
+    public const string VerifiableAttr = StorageAnalysis.VerifiableAttr;
     public const string UnverifiableAttr = "Verifiable.Contracts.UnverifiableAttribute";
     public const string VerifiableCandidateAttr = "Verifiable.Contracts.VerifiableCandidateAttribute";
-    public const string InvariantAttr = "Verifiable.Contracts.InvariantAttribute";
+    public const string InvariantAttr = StorageAnalysis.InvariantAttr;
     public const string MustConsumeAttr = "Verifiable.Contracts.MustConsumeAttribute";
     public const string ConsumesObligationAttr = "Verifiable.Contracts.ConsumesObligationAttribute";
     public const string InboundPortAttr = "Verifiable.Contracts.InboundPortAttribute";
@@ -30,17 +30,12 @@ internal static class VerifiableSymbolHelpers
     public const string PureAxiomAttr = "Verifiable.Contracts.PureAxiomAttribute";
     public const string CheckedArithmeticAttr = "Verifiable.Contracts.CheckedArithmeticAttribute";
     public const string UncheckedArithmeticAttr = "Verifiable.Contracts.UncheckedArithmeticAttribute";
-    public const string NonDefaultAttr = "Verifiable.Contracts.NonDefaultAttribute";
+    public const string NonDefaultAttr = StorageAnalysis.NonDefaultAttr;
     public const string GeneratedCodeAttr = "System.CodeDom.Compiler.GeneratedCodeAttribute";
     public const string SpecTypeName = "Verifiable.Contracts.Spec";
 
-    /// <summary>
-    /// Whether <paramref name="symbol"/> has the attribute. An attribute of namespace <c>Verifiable.Contracts</c> counts only
-    /// when the <c>Verifiable.Contracts</c> assembly declares it (#250): a look-alike declared in source or in another
-    /// assembly is no <c>[Verifiable]</c>, <c>[Unverifiable]</c>, <c>[PureAxiom]</c>, <c>[Ghost]</c> or <c>[Invariant]</c>.
-    /// </summary>
-    public static bool HasAttribute(ISymbol symbol, string metadataFullName) =>
-        symbol.GetAttributes().Any(a => string.Equals(Verifiable.Shared.CheckedCodeRules.BelievedAttributeName(a.AttributeClass), metadataFullName, StringComparison.Ordinal));
+    /// <inheritdoc cref="StorageAnalysis.HasAttribute"/>
+    public static bool HasAttribute(ISymbol symbol, string metadataFullName) => StorageAnalysis.HasAttribute(symbol, metadataFullName);
 
     public static bool IsSpecCall(IMethodSymbol method, string specMethodName) => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(method.ContainingType), SpecTypeName, StringComparison.Ordinal) && string.Equals(method.Name, specMethodName, StringComparison.Ordinal);
 
@@ -58,10 +53,8 @@ internal static class VerifiableSymbolHelpers
         call is InvocationExpressionSyntax inv &&
         LeadingContractBlock.Classify(inv, c => BindsToSpec(model, c), out _) == ContractPlacement.Leading;
 
-    public static bool IsImmutableArrayType(ITypeSymbol? type) =>
-        type is INamedTypeSymbol named &&
-        named.IsGenericType &&
-        string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition), "System.Collections.Immutable.ImmutableArray<T>", StringComparison.Ordinal);
+    /// <inheritdoc cref="StorageAnalysis.IsImmutableArrayType"/>
+    public static bool IsImmutableArrayType(ITypeSymbol? type) => StorageAnalysis.IsImmutableArrayType(type);
 
     public static bool IsNonDefaultParameter(IParameterSymbol param, bool globalNonDefault) =>
         IsImmutableArrayType(param.Type) && (globalNonDefault || HasAttribute(param, NonDefaultAttr));
@@ -70,43 +63,9 @@ internal static class VerifiableSymbolHelpers
         IsImmutableArrayType(method.ReturnType) &&
         (globalNonDefault || method.GetReturnTypeAttributes().Any(a => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), NonDefaultAttr, StringComparison.Ordinal)));
 
-    public static bool IsNonDefaultMember(ISymbol member, INamedTypeSymbol? containingType, bool globalNonDefault)
-    {
-        var type = member switch
-        {
-            IPropertySymbol p => p.Type,
-            IFieldSymbol f => f.Type,
-            _ => null
-        };
-        if (!IsImmutableArrayType(type))
-        {
-            return false;
-        }
-
-        if (globalNonDefault || HasAttribute(member, NonDefaultAttr))
-        {
-            return true;
-        }
-
-        // Positional record parameters place [NonDefault] on the primary constructor parameter
-        // (unless `[property: NonDefault]` was written explicitly).
-        if (containingType is not null)
-        {
-            foreach (var ctor in containingType.InstanceConstructors)
-            {
-                foreach (var p in ctor.Parameters)
-                {
-                    if (string.Equals(p.Name, member.Name, StringComparison.OrdinalIgnoreCase) &&
-                        HasAttribute(p, NonDefaultAttr))
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        return false;
-    }
+    /// <inheritdoc cref="StorageAnalysis.IsNonDefaultMember"/>
+    public static bool IsNonDefaultMember(ISymbol member, INamedTypeSymbol? containingType, bool globalNonDefault) =>
+        StorageAnalysis.IsNonDefaultMember(member, containingType, globalNonDefault);
 
     public static bool IsConstrainedStruct(ITypeSymbol type)
     {

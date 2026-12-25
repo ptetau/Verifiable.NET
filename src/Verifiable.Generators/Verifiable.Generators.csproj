@@ -29,6 +29,11 @@
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclManifest.*.cs" Link="Shared\Bcl\%(Filename)%(Extension)" />
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclTrust.cs" Link="Shared\Bcl\BclTrust.cs" />
     <Compile Include="..\Verifiable.Analyzers\CheckedCodeRules.cs" Link="Shared\CheckedCodeRules.cs" />
+    <Compile Include="..\Verifiable.Analyzers\ConstructionSets.cs" Link="Shared\ConstructionSets.cs" />
+    <Compile Include="..\Verifiable.Analyzers\ConstructorAssignment.cs" Link="Shared\ConstructorAssignment.cs" />
+    <Compile Include="..\Verifiable.Analyzers\StorageAnalysis.Setting.cs" Link="Shared\StorageAnalysis.Setting.cs" />
+    <Compile Include="..\Verifiable.Analyzers\StorageAnalysis.Defaults.cs" Link="Shared\StorageAnalysis.Defaults.cs" />
+    <Compile Include="..\Verifiable.Analyzers\CageEntrySettings.cs" Link="Shared\CageEntrySettings.cs" />
     <Compile Include="..\Verifiable.Analyzers\DotNetIdentity.cs" Link="Shared\DotNetIdentity.cs" />
     <Compile Include="..\Verifiable.Analyzers\TrustClass.cs" Link="Shared\TrustClass.cs" />
     <Compile Include="..\Verifiable.Analyzers\TrustContext.cs" Link="Shared\TrustContext.cs" />

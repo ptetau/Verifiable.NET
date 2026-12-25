@@ -1063,31 +1063,9 @@ internal sealed class SmtTypeSystem
     public static bool TryGetConstrainedUnderlying(ITypeSymbol type, out ITypeSymbol? underlying) =>
         TryGetConstrainedUnderlying(type, out underlying, out _);
 
-    public static bool TryGetConstrainedUnderlying(ITypeSymbol type, out ITypeSymbol? underlying, out string? description)
-    {
-        if (type is INamedTypeSymbol named)
-        {
-            foreach (var attr in named.GetAttributes())
-            {
-                if (attr.AttributeClass is { IsGenericType: true, TypeArguments.Length: 1 } ac)
-                {
-                    var defName = Verifiable.Shared.CheckedCodeRules.ContractsName(ac.ConstructedFrom);
-                    if (defName is "Verifiable.Contracts.TypeAliasAttribute<TUnderlying>" or "Verifiable.Contracts.RefinedAttribute<TUnderlying>")
-                    {
-                        underlying = ac.TypeArguments[0];
-                        description = attr.ConstructorArguments.Length >= 1
-                            ? attr.ConstructorArguments[0].Value as string
-                            : null;
-                        return true;
-                    }
-                }
-            }
-        }
-
-        underlying = null;
-        description = null;
-        return false;
-    }
+    /// <inheritdoc cref="StorageAnalysis.TryGetConstrainedUnderlying"/>
+    public static bool TryGetConstrainedUnderlying(ITypeSymbol type, out ITypeSymbol? underlying, out string? description) =>
+        StorageAnalysis.TryGetConstrainedUnderlying(type, out underlying, out description);
 
     public static bool TryGetIsValidMethod(ITypeSymbol type, out IMethodSymbol? method)
     {
@@ -1117,49 +1095,8 @@ internal sealed class SmtTypeSystem
         return attr is { ConstructorArguments.Length: >= 1 } ? attr.ConstructorArguments[0].Value as string : null;
     }
 
-    public static IReadOnlyList<ISymbol> GetInvariantMembers(ITypeSymbol type)
-    {
-        var list = new List<ISymbol>();
-        if (type is not INamedTypeSymbol named)
-        {
-            return list;
-        }
-
-        var stack = new Stack<INamedTypeSymbol>();
-        for (var cur = named; cur is not null && cur.SpecialType != SpecialType.System_Object && cur.SpecialType != SpecialType.System_ValueType; cur = cur.BaseType)
-        {
-            stack.Push(cur);
-        }
-
-        while (stack.Count > 0)
-        {
-            var cur = stack.Pop();
-            foreach (var m in cur.GetMembers().OfType<IMethodSymbol>())
-            {
-                if (!m.IsStatic &&
-                    m.MethodKind == MethodKind.Ordinary &&
-                    m.Parameters.Length == 0 &&
-                    m.ReturnType.SpecialType == SpecialType.System_Boolean &&
-                    VerifiableSymbolHelpers.HasAttribute(m, VerifiableSymbolHelpers.InvariantAttr))
-                {
-                    list.Add(m);
-                }
-            }
-
-            foreach (var p in cur.GetMembers().OfType<IPropertySymbol>())
-            {
-                if (!p.IsStatic &&
-                    !p.IsIndexer &&
-                    p.Type.SpecialType == SpecialType.System_Boolean &&
-                    VerifiableSymbolHelpers.HasAttribute(p, VerifiableSymbolHelpers.InvariantAttr))
-                {
-                    list.Add(p);
-                }
-            }
-        }
-
-        return list;
-    }
+    /// <inheritdoc cref="StorageAnalysis.GetInvariantMembers"/>
+    public static IReadOnlyList<ISymbol> GetInvariantMembers(ITypeSymbol type) => StorageAnalysis.GetInvariantMembers(type);
 
     public static bool HasAnyInvariants(ITypeSymbol type, HashSet<ITypeSymbol>? visited = null)
     {
