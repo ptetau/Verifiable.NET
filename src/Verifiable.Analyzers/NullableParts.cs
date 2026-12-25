@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Verifiable.Analyzers.Smt;
@@ -21,10 +22,36 @@ internal static class NullableParts
         {
             IArrayTypeSymbol array => [array.ElementType],
             INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(e => e.Type),
-            INamedTypeSymbol named => named.TypeArguments.Where((_, i) => Stores(named, i)),
+            INamedTypeSymbol named => named.TypeArguments.Where((_, i) => Stores(named, i)).Concat(AroundArguments(named)),
             _ => Enumerable.Empty<ITypeSymbol>(),
         };
         return depth < MaxDepth && parts.Any(p => CageEntryContract.IsNonNull(p, p) || Claims(p, depth + 1));
+    }
+
+    /// <summary>The type arguments of the types <paramref name="type"/> is nested in (#364).</summary>
+    private static IEnumerable<ITypeSymbol> AroundArguments(INamedTypeSymbol type) =>
+        type.ContainingType is { } outer ? CfgSsaLowerer.AllTypeArguments(outer) : Enumerable.Empty<ITypeSymbol>();
+
+    /// <summary>
+    /// <paramref name="seen"/>, a type a call fills into a signature written with nullable annotations on, with each
+    /// reference that C# knows nothing about (given where they are off) taken as the signature takes it: not null (#364).
+    /// </summary>
+    internal static ITypeSymbol Stated(ITypeSymbol seen, Compilation compilation, int depth = 0)
+    {
+        ITypeSymbol Part(ITypeSymbol part) => Stated(part, compilation, depth + 1);
+        var stated = seen switch
+        {
+            _ when depth >= MaxDepth => seen,
+            IArrayTypeSymbol array => compilation.CreateArrayTypeSymbol(Part(array.ElementType), array.Rank, Part(array.ElementType).NullableAnnotation),
+            INamedTypeSymbol { IsTupleType: true } tuple =>
+                compilation.CreateTupleTypeSymbol([.. tuple.TupleElements.Select(e => Part(e.Type))],
+                    elementNullableAnnotations: [.. tuple.TupleElements.Select(e => Part(e.Type).NullableAnnotation)]),
+            INamedTypeSymbol { TypeArguments.Length: > 0 } named => named.ConstructedFrom.Construct(
+                [.. named.TypeArguments.Select(Part)], [.. named.TypeArguments.Select(a => Part(a).NullableAnnotation)]),
+            _ => seen,
+        };
+        return stated.WithNullableAnnotation(
+            !seen.IsValueType && seen.NullableAnnotation == NullableAnnotation.None ? NullableAnnotation.NotAnnotated : seen.NullableAnnotation);
     }
 
     /// <summary>

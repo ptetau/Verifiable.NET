@@ -298,7 +298,7 @@ internal static class OneAnswerCheck
         if (type is not INamedTypeSymbol named) return false;
         // A name match makes this advisory check stricter, never looser, so it need not be .NET's (#250).
         if (named.OriginalDefinition.ContainingNamespace?.ToDisplayString() is "System.Collections.Immutable" or "System.Collections.Generic") return true;
-        if (named.TypeArguments.Any(a => HoldsCollection(a, seen))) return true;
+        if (CfgSsaLowerer.AllTypeArguments(named).Any(a => HoldsCollection(a, seen))) return true;
         return named.TypeKind is TypeKind.Class or TypeKind.Struct &&
                named.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic).Any(f => HoldsCollection(f.Type, seen));
     }

@@ -308,7 +308,7 @@ internal sealed class SmtTypeSystem
                     var nested = resolvedOuter.GetTypeMembers(named.Name, named.Arity).FirstOrDefault();
                     return nested is null ? type : nested.Construct(arguments);
                 }
-                return named.OriginalDefinition.Construct(arguments);
+                return named.ConstructedFrom.Construct(arguments);
             case INamedTypeSymbol { ContainingType: { } container } nestedType when MentionsTypeParameter(container):
                 var resolvedContainer = (INamedTypeSymbol)ResolveCore(container, depth + 1);
                 return resolvedContainer.GetTypeMembers(nestedType.Name, nestedType.Arity).FirstOrDefault() ?? type;

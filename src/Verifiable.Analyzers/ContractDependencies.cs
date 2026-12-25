@@ -224,7 +224,7 @@ internal static class ContractDependencies
                     break;
                 case INamedTypeSymbol named:
                     Enqueue(named, depth);
-                    foreach (var t in named.TypeArguments)
+                    foreach (var t in Smt.CfgSsaLowerer.AllTypeArguments(named))
                     {
                         EnqueueType(t, depth);
                     }

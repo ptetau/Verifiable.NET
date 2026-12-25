@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 using Verifiable.Analyzers.Smt;
@@ -96,9 +97,9 @@ internal static class CertainValues
         IInstanceReferenceOperation => true,
         IObjectCreationOperation creation => ArgumentsHold(creation.Arguments, depth),
         ITupleOperation tuple => target is INamedTypeSymbol { IsTupleType: true } expected && expected.TupleElements.Length == tuple.Elements.Length &&
-                                 tuple.Elements.Zip(expected.TupleElements, (e, t) => PartsHold(e, t.Type, depth + 1)).All(held => held),
+                                 tuple.Elements.Zip(expected.TupleElements, (e, t) => ElementHolds(e, t.Type, depth + 1)).All(held => held),
         ICollectionExpressionOperation collection => target is INamedTypeSymbol { TypeArguments.Length: 1 } items &&
-                                                     collection.Elements.All(e => e is not ISpreadOperation && PartsHold(e, items.TypeArguments[0], depth + 1)),
+                                                     collection.Elements.All(e => e is not ISpreadOperation && ElementHolds(e, items.TypeArguments[0], depth + 1)),
         // .NET gives back what it is given.
         IInvocationOperation invocation => IsCheckedResult(invocation.TargetMethod, exactly: !invocation.IsVirtual) ||
                                            IsModelled(invocation) && ArgumentsHold(invocation.Arguments, depth),
@@ -107,6 +108,42 @@ internal static class CertainValues
             IsCheckedResult(getter, exactly: false) && (property.Instance is not { } receiver || PartsHold(receiver, receiver.Type!, depth + 1)),
         _ => false,
     };
+
+    private static bool ElementHolds(IOperation element, ITypeSymbol expected, int depth) =>
+        (!CageEntryContract.IsNonNull(expected, expected) || IsStatedNotNull(element)) && PartsHold(element, expected, depth);
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is certainly not null, or C# knows it is not: not after <c>!</c>, and not from where
+    /// nullable annotations are off, which say nothing (#364).
+    /// </summary>
+    internal static bool IsStatedNotNull(IOperation value)
+    {
+        var op = Strip(value);
+        if (IsNotNull(op, 0))
+        {
+            return true;
+        }
+
+        if (SoleValue(op) is { } initial)
+        {
+            return IsStatedNotNull(initial);
+        }
+
+        var syntax = op.Syntax;
+        while (syntax is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } or ParenthesizedExpressionSyntax)
+        {
+            syntax = syntax is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)syntax).Expression;
+        }
+
+        // Where nothing was analysed (nullable off), what the value's type was declared as still counts.
+        var known = op.SemanticModel?.GetTypeInfo(syntax).Nullability;
+        return known?.Annotation switch
+        {
+            Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated => known.Value.FlowState == NullableFlowState.NotNull,
+            Microsoft.CodeAnalysis.NullableAnnotation.None => op.Type?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated,
+            _ => false,
+        };
+    }
 
     private static bool IsModelled(IInvocationOperation invocation) =>
         invocation.SemanticModel is { } model &&
