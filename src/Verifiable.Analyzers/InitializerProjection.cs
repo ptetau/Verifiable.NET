@@ -333,7 +333,7 @@ internal static class InitializerProjection
             if (arg.NameColon is not null || !arg.RefKindKeyword.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.None) ||
                 arg.Expression is not IdentifierNameSyntax ||
                 model.GetSymbolInfo(arg.Expression).Symbol is not IParameterSymbol p ||
-                !SymbolEqualityComparer.Default.Equals(p.ContainingSymbol, ctor) ||
+                !SymbolEqualityComparer.Default.Equals(p.ContainingSymbol, ctor.OriginalDefinition) ||
                 p.Name != baseCtor.Parameters[i].Name || !passed.Add(p.Name))
             {
                 return false;
