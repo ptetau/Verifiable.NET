@@ -22,7 +22,7 @@ namespace Verifiable.Analyzers.Tests;
 /// <c>new</c> calls that constructor. <c>Built</c> is generated code the prover skips, so these tests hold it to what it
 /// claims: each stored part one level down, then each rule.
 /// </summary>
-public class RuledConstructionTests
+public partial class RuledConstructionTests
 {
     private const string Account = """
         using Verifiable.Contracts;

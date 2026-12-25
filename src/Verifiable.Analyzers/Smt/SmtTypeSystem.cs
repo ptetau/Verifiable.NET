@@ -300,7 +300,7 @@ internal sealed class SmtTypeSystem
                     }
                 }
                 return type;
-            case INamedTypeSymbol { IsGenericType: true } named when MentionsTypeParameter(named):
+            case INamedTypeSymbol { Arity: > 0 } named when MentionsTypeParameter(named):
                 var arguments = named.TypeArguments.Select(a => ResolveCore(a, depth + 1)).ToArray();
                 if (named.ContainingType is { } outer && MentionsTypeParameter(outer))
                 {
