@@ -356,13 +356,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             var parameters = SymbolEqualityComparer.Default.Equals(target.OriginalDefinition, called.OriginalDefinition) ? called.Parameters : target.Parameters;
             for (var i = 0; i < parameters.Length; i++)
             {
-                var argument = i < arguments.Length ? arguments[i] : null;
-                facts.AddRange(CageEntryContract.ParameterFacts(parameters[i], settings)
-                    .Where(fact => argument is null || !CertainValues.Meets(fact, argument)));
-                if (argument is not null && parameters[i].RefKind != RefKind.Out && !CertainValues.PartsCertain(argument, parameters[i].Type))
-                {
-                    facts.Add(PartFact(parameters[i].Name, parameters[i].Type));
-                }
+                AddParameterFacts(facts, parameters[i], i < arguments.Length ? arguments[i] : null, settings);
             }
 
             if (!target.IsStatic && target.MethodKind != MethodKind.Constructor && target.ContainingType is { } receiverType)
@@ -377,9 +371,44 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             return facts;
         }
 
+        /// <summary>The facts assumed of <paramref name="parameter"/> that <paramref name="argument"/> (null: not known) may break.</summary>
+        private void AddParameterFacts(List<EntryFact> facts, IParameterSymbol parameter, IOperation? argument, CageEntrySettings settings)
+        {
+            try
+            {
+                facts.AddRange(CageEntryContract.ParameterFacts(parameter, settings)
+                    .Where(fact => argument is null || !CertainValues.Meets(fact, argument)));
+                var taken = NullableParts.Taken(parameter, compilation);
+                if (Unknown(parameter, taken, argument))
+                {
+                    facts.Add(new EntryFact(CageEntryFact.NonNull, $"`{parameter.Name}` is not null{NullableHint}", AboutAPart: false));
+                }
+
+                if (argument is not null && parameter.RefKind != RefKind.Out && !CertainValues.PartsCertain(argument, taken))
+                {
+                    facts.Add(PartFact(parameter.Name, taken));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A bug here must not turn into an analyzer crash (AD0001, a warning) with nothing said of the call: it is refused.
+                facts.Add(new EntryFact(CageEntryFact.NonNull, $"`{parameter.Name}` can be checked (internal error {ex.GetType().Name}; please report it)", AboutAPart: false));
+            }
+        }
+
+        private const string NullableHint = " (C# may not know: where nullable is off or after `!`, enable it or check the value with `??`)";
+
+        /// <summary>Whether a value C# knows nothing about goes where the member takes a type parameter's value as not null.</summary>
+        private static bool Unknown(IParameterSymbol parameter, ITypeSymbol taken, IOperation? argument)
+        {
+            var declared = parameter.OriginalDefinition.Type;
+            var onlyStated = CageEntryContract.IsNonNull(taken, declared) && !CageEntryContract.IsNonNull(parameter.Type, declared);
+            return onlyStated && parameter.RefKind != RefKind.Out && (argument is null || !CertainValues.IsStatedNotNull(argument));
+        }
+
         private static EntryFact PartFact(string name, ITypeSymbol expected) => new(
             CageEntryFact.NonNull,
-            $"the parts of `{name}` are not null where `{Shown(expected)}` says so",
+            $"the parts of `{name}` are not null where `{Shown(expected)}` says so{NullableHint}",
             AboutAPart: true);
 
         private static string Shown(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
