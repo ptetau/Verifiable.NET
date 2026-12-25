@@ -112,17 +112,28 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// A static is set here, by its initializer or its type's static constructor (#364): the build that declares it asks
-    /// what a proof elsewhere believes of it, since a consumer of this library is proved as if it holds.
+    /// what a proof elsewhere believes of it, since a consumer of this library is proved as if it holds. A
+    /// <c>static readonly</c> field is not asked: it is not believed across assemblies, which <c>StaticBeliefTests</c>
+    /// pins, so asking it would only refuse code that runs.
     /// </summary>
     private void AskStaticFacts(IOperation written, SmtTypedTerm value, DeconstructionSite site)
     {
         if (site.EmitObligations && written is IMemberReferenceOperation { Instance: null, Member.IsStatic: true } target &&
-            StorageAnalysis.StoredType(target.Member) is { } type)
+            target.Member is not IFieldSymbol { IsReadOnly: true } && StorageAnalysis.StoredType(target.Member) is { } type)
         {
             var stored = _translator.ConvertTo(value, type);
             var nonDefault = VerifiableSymbolHelpers.IsNonDefaultMember(target.Member, target.Member.ContainingType, globalNonDefault: false);
-            AskMemberFacts(target.Member.ContainingType, new SmtFieldInfo(target.Member.Name, type, "", nonDefault), stored.Term, site);
-            EmitValueInvariantObligations(stored, site.Gamma, site.Syntax.GetLocation());
+            var previous = _validityNote;
+            _validityNote = $"proofs elsewhere believe the static '{target.Member.Name}': use a `static readonly` field, or make the value here";
+            try
+            {
+                AskMemberFacts(target.Member.ContainingType, new SmtFieldInfo(target.Member.Name, type, "", nonDefault), stored.Term, site);
+                EmitValueInvariantObligations(stored, site.Gamma, site.Syntax.GetLocation());
+            }
+            finally
+            {
+                _validityNote = previous;
+            }
         }
     }
 
