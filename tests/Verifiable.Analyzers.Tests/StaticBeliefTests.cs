@@ -250,8 +250,18 @@ public class StaticBeliefTests
         ("Element", "", "var all = ImmutableArray.Create(S.Z); return L.Read(all[0]);"),
     ];
 
+    /// <summary>
+    /// The facts a reader of a field's type assumes. Non-null is left out (the library's build refuses a null), and so is a
+    /// bare array, which no type says is initialized: its row is an array of values that have the member.
+    /// </summary>
+    private static readonly (string Name, string T, string Good, string Bad, string Param, string Use)[] FieldFacts =
+    [
+        .. Facts.Where(f => f.Name is not ("NonNull" or "NonDefaultArray")),
+        ("Elements", "ImmutableArray<W>", "ImmutableArray<W>.Empty", "ImmutableArray.Create(default(W))", "", "w.Length > 0 ? w[0].M.Length : 0"),
+    ];
+
     public static IEnumerable<object[]> FieldReads() =>
-        from r in Reads from f in Facts where !string.Equals(f.Name, "NonNull", StringComparison.Ordinal) select new object[] { r.Name, f.Name };
+        from r in Reads from f in FieldFacts select new object[] { r.Name, f.Name };
 
     /// <summary>
     /// A library's <c>static readonly</c> field is not asked where it is set, so no consumer may believe it (non-null
@@ -262,10 +272,10 @@ public class StaticBeliefTests
     public async Task A_readonly_field_of_a_library_is_not_believed(string read, string fact)
     {
         var r = Reads.Single(x => string.Equals(x.Name, read, StringComparison.Ordinal));
-        var f = Facts.Single(x => string.Equals(x.Name, fact, StringComparison.Ordinal));
+        var f = FieldFacts.Single(x => string.Equals(x.Name, fact, StringComparison.Ordinal));
         string Fill(string text) => text.Replace("{T}", f.T, StringComparison.Ordinal).Replace("{P}", f.Param, StringComparison.Ordinal)
             .Replace("{BODY}", f.Use, StringComparison.Ordinal)
-            .Replace("{USE}", f.Use.Replace("w.", "S.Z.", StringComparison.Ordinal).Replace("w ==", "S.Z ==", StringComparison.Ordinal), StringComparison.Ordinal);
+            .Replace("{USE}", f.Use.Replace("w.", "S.Z.", StringComparison.Ordinal).Replace("w ==", "S.Z ==", StringComparison.Ordinal).Replace("w[", "S.Z[", StringComparison.Ordinal), StringComparison.Ordinal);
         var holder = Fill(Forms.Single(x => string.Equals(x.Name, "ReadonlyField", StringComparison.Ordinal)).Holder).Replace("{V}", f.Bad, StringComparison.Ordinal);
 
         var (_, library) = await Build(
@@ -273,6 +283,26 @@ public class StaticBeliefTests
             "Lib", library: null);
         var (verdict, app) = await Build(
             $"{Head}namespace P;\npublic static class A {{ public static int Use() {{ {Fill(r.Body)} }} }}\n", "App", library);
+
+        Assert.Contains("VER102", verdict, StringComparison.Ordinal);
+        Assert.True(Threw(library, app));
+    }
+
+    /// <summary>Other ways into a library's <c>static readonly</c> field, none of them believed either.</summary>
+    [Theory]
+    [InlineData("public static readonly ImmutableArray<W> Z = ImmutableArray.Create(default(W));", "", "L.Read(S.Z[0])")]
+    [InlineData("public static readonly Nest Z = new(default);", "", "S.Z.Inner.M.Length")]
+    [InlineData("public static readonly Box<W> Z = new(default);", "", "L.Read(S.Z.Item)")]
+    [InlineData("public static readonly W Z = default;", "using static P.S;\n", "L.Read(Z)")]
+    public async Task A_readonly_field_of_a_library_is_not_believed_through(string member, string usings, string read)
+    {
+        var (_, library) = await Build(
+            $"{Head}namespace P;\n{Types}public readonly record struct Nest(W Inner);\npublic readonly record struct Box<T>(T Item);\n" +
+            $"public static class S {{ {member} }}\npublic static class L {{ public static int Read(W w) => w.M.Length; }}\n",
+            "Lib", library: null);
+        var (verdict, app) = await Build(
+            $"{Head.Replace("[assembly", usings + "[assembly", StringComparison.Ordinal)}namespace P;\npublic static class A {{ public static int Use() => {read}; }}\n",
+            "App", library);
 
         Assert.Contains("VER102", verdict, StringComparison.Ordinal);
         Assert.True(Threw(library, app));
@@ -299,17 +329,19 @@ public class StaticBeliefTests
     }
 
     /// <summary>A get-only property is believed, so what it is set to is asked, and the message says what works.</summary>
-    [Fact]
-    public async Task A_property_set_from_another_static_is_refused_with_a_hint()
+    [Theory]
+    [InlineData("public static readonly Status Active = new(1); public static ImmutableArray<Status> All { get; } = [Active];")]
+    [InlineData("public static W Z { get; } = default;")]
+    public async Task A_refused_property_says_what_works_in_its_first_line(string members)
     {
-        const string members = "public static readonly Status Active = new(1); public static ImmutableArray<Status> All { get; } = [Active];";
         var compilation = AnalyzerTestHarness.LibraryCompilation(
-            $"{Head}namespace P;\n{Status}public static class S {{ {members} }}\n", "Lib", buildProperties: null,
+            $"{Head}namespace P;\n{Status}public readonly record struct W([property: NonDefault] ImmutableArray<int> M);\npublic static class S {{ {members} }}\n", "Lib", buildProperties: null,
             AnalyzerTestHarness.CreateLibraryGenerators(), extraReferences: null);
 
         var diagnostics = await compilation.WithAnalyzers([new VerifiableSmtAnalyzer()]).GetAllDiagnosticsAsync();
 
         var refusal = Assert.Single(diagnostics, d => d.Id == "VER102");
-        Assert.Contains("use a `static readonly` field", refusal.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        // The first line is what a build prints.
+        Assert.Contains("use a `static readonly` field", refusal.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Split('\n')[0], StringComparison.Ordinal);
     }
 }

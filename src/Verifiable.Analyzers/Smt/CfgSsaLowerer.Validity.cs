@@ -372,7 +372,10 @@ internal sealed partial class CfgSsaLowerer
         }
         else if (_validityNote is not null)
         {
-            description = $"{description} ({_validityNote})";
+            // The build's one-line message shows the reason where there is one, so the note goes on both.
+            var note = $" ({_validityNote})";
+            description += note;
+            reason = reason is null ? null : reason + note;
         }
 
         AddObligation(kind, description, location, gamma, goalTerm, reason,
