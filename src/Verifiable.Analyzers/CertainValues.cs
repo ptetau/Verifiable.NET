@@ -149,12 +149,40 @@ internal static class CertainValues
     private static bool IsCheckedConstruction(IOperation op)
     {
         if (op is not IObjectCreationOperation { Constructor: { IsImplicitlyDeclared: false } constructor, Type: { } type } ||
-            !CageEntryContract.IsMadeByCheckedCode(type))
+            !CageEntryContract.IsMadeByCheckedCode(type) || !KeepsMemberFacts((IObjectCreationOperation)op))
         {
             return false;
         }
 
         return !SmtTypeSystem.TryGetConstrainedUnderlying(type, out _) || VerifiableSymbolHelpers.IsGeneratedConstrainedMember(constructor);
+    }
+
+    /// <summary>
+    /// Whether what this unproved code passes into a construction keeps the <c>[NonDefault]</c> members of the value (#364):
+    /// the constructor takes its parameters as they come, so each argument or initializer that becomes such a member, or a
+    /// part that has one, must itself be certain.
+    /// </summary>
+    private static bool KeepsMemberFacts(IObjectCreationOperation creation) =>
+        creation.Arguments.All(a => KeepsMemberFact(creation.Type!, a.Parameter?.Name, a.Value)) &&
+        (creation.Initializer?.Initializers.OfType<ISimpleAssignmentOperation>().All(a =>
+            KeepsMemberFact(creation.Type!, (a.Target as IMemberReferenceOperation)?.Member.Name, a.Value)) ?? true);
+
+    /// <summary>
+    /// Whether <paramref name="value"/>, which becomes the member of <paramref name="owner"/> named <paramref name="name"/> (a
+    /// constructor parameter names it in any case), keeps what is assumed of it. A parameter that no member is named for is
+    /// left to the constructor's own proof.
+    /// </summary>
+    private static bool KeepsMemberFact(ITypeSymbol owner, string? name, IOperation value)
+    {
+        if (value.Type is { } type && VerifiableSymbolHelpers.IsImmutableArrayType(type))
+        {
+            return !owner.GetMembers().Any(m => !m.IsStatic && string.Equals(m.Name, name, System.StringComparison.OrdinalIgnoreCase) &&
+                                                VerifiableSymbolHelpers.IsNonDefaultMember(m, owner as INamedTypeSymbol, globalNonDefault: false)) ||
+                   Holds(CageEntryFact.NonDefaultArray, aboutAPart: false, value, 0);
+        }
+
+        return value.Type is not { IsValueType: true } part || !SmtTypeSystem.HasAnyNonDefaultImmutableArray(part, globalNonDefault: false) ||
+               Holds(CageEntryFact.NonDefaultArray, aboutAPart: true, value, 0);
     }
 
     /// <summary>

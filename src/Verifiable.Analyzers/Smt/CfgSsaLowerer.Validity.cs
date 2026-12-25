@@ -70,7 +70,7 @@ internal sealed partial class CfgSsaLowerer
     /// fields of a record, struct or tuple, generic or not), so that every rule assumed of a value is also checked where
     /// the value is handed on (#145).
     /// </summary>
-    private bool HasValidityRule(ITypeSymbol type, HashSet<ITypeSymbol>? visited = null)
+    private bool HasValidityRule(ITypeSymbol type, HashSet<ITypeSymbol>? visited = null, bool ownFacts = false)
     {
         visited ??= new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
         if (!visited.Add(type)) return false;
@@ -84,26 +84,26 @@ internal sealed partial class CfgSsaLowerer
 
         if (_types.TryGetNullableInfo(type, out _, out _, out var inner))
         {
-            return HasValidityRule(inner!, visited);
+            return HasValidityRule(inner!, visited, ownFacts);
         }
 
         if (_types.TryGetSequenceInfo(type, out _, out _, out var elem, out _))
         {
-            return HasValidityRule(elem!, visited);
+            return HasValidityRule(elem!, visited, ownFacts);
         }
 
         if (_types.TryGetDictionaryInfo(type, out _, out _, out _, out var valType))
         {
-            return HasValidityRule(valType!, visited);
+            return HasValidityRule(valType!, visited, ownFacts);
         }
 
         if (type is INamedTypeSymbol named &&
             string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal))
         {
-            return HasValidityRule(named.TypeArguments[0], visited);
+            return HasValidityRule(named.TypeArguments[0], visited, ownFacts);
         }
 
-        return _types.TryGetComposite(type, out var comp) && comp!.Fields.Any(f => HasValidityRule(f.Type, visited));
+        return _types.TryGetComposite(type, out var comp) && comp!.Fields.Any(f => (ownFacts && HasOwnFact(f, out _)) || HasValidityRule(f.Type, visited, ownFacts));
     }
 
     /// <summary>
@@ -115,7 +115,7 @@ internal sealed partial class CfgSsaLowerer
         if (_types.TryGetNullableInfo(value.Type, out _, out var optId, out var inner) &&
             !IsClosedEnum(inner!, out _, out _))
         {
-            if (HasValidityRule(inner!))
+            if (HasValidityRule(inner!, ownFacts: true))
             {
                 EmitValueInvariantObligations(
                     new SmtTypedTerm($"(opt-val-{optId} {value.Term})", inner!),
@@ -127,7 +127,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (_types.TryGetSequenceInfo(value.Type, out _, out var seqId, out var elemType, out _))
         {
-            if (HasValidityRule(elemType!))
+            if (HasValidityRule(elemType!, ownFacts: true))
             {
                 EmitSequenceElementValidity(value, seqId, elemType!, gamma, loc);
             }
@@ -136,7 +136,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (_types.TryGetDictionaryInfo(value.Type, out _, out var dictId, out var keyType, out var valType))
         {
-            if (HasValidityRule(valType!))
+            if (HasValidityRule(valType!, ownFacts: true))
             {
                 EmitDictionaryValueValidity(value, dictId, keyType!, valType!, gamma, loc);
             }
@@ -147,7 +147,7 @@ internal sealed partial class CfgSsaLowerer
             string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal) &&
             _types.TryGetComposite(named, out var resComp))
         {
-            if (HasValidityRule(named.TypeArguments[0]))
+            if (HasValidityRule(named.TypeArguments[0], ownFacts: true))
             {
                 var isSuccess = $"({resComp!.Fields.First(f => f.Name == "IsSuccess").AccessorName} {value.Term})";
                 var valField = resComp.Fields.First(f => f.Name == "Value");
@@ -384,7 +384,7 @@ internal sealed partial class CfgSsaLowerer
             if (p.RefKind == RefKind.Out) continue;
             // A bare closed enum parameter is checked by the caller of this method.
             if (IsClosedEnum(p.Type, out _, out _)) continue;
-            if (!HasValidityRule(args[i].Type)) continue;
+            if (!HasValidityRule(args[i].Type, ownFacts: true)) continue;
 
             var prev = _validityBoundary;
             _validityBoundary = $"argument '{p.Name}' of '{method.ContainingType?.Name}.{method.Name}'";
@@ -413,7 +413,7 @@ internal sealed partial class CfgSsaLowerer
         }
 
         CheckReceiverParts(method, receiver, gamma, loc);
-        if (!HasValidityRule(receiver.Type))
+        if (!HasValidityRule(receiver.Type, ownFacts: true))
         {
             return;
         }

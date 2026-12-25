@@ -97,8 +97,10 @@ internal static class CheckedCodeRules
     /// member left unset or an <c>...OrDefault</c> result, or wrote <c>Value</c>, as checked).
     /// 23: #366 (a static that its type's own initialization can read before it is set is an error; format 22 and earlier
     /// builds recorded code that read such a static as checked).
+    /// 27: #364 (a write of a <c>[NonDefault]</c> member by <c>with</c> or a later assignment, and a value with such a member
+    /// handed to proved code, is checked; format 23 and earlier builds recorded code that handed one on with a default array).
     /// </summary>
-    internal const string CheckedBuildFormat = "23";
+    internal const string CheckedBuildFormat = "27";
 
     /// <summary>
     /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which
