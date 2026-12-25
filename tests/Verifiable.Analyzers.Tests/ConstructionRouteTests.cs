@@ -110,7 +110,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
     /// The class and struct cells of a type whose constructor ends with <c>VerifiableEntry.Built(this)</c> (#366, S3), where
     /// they differ from <see cref="Table"/>.
     /// </summary>
-    private static readonly IReadOnlyDictionary<(Route Route, Kind Kind), string> BuiltForm =
+    private static readonly Dictionary<(Route Route, Kind Kind), string> BuiltForm =
         new Dictionary<(Route, Kind), string>
         {
             [(Route.JsonIncludeMember, Kind.Class)] = Throws,

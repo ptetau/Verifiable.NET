@@ -235,9 +235,7 @@ internal static class DataCheck
         }
         catch (TargetInvocationException ex) { ReportThrown(type, ex.InnerException, row, fail); return; }
 
-        foreach (var member in type.GetMembers(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                     .Where(m => m.GetCustomAttributesData().Any(a => a.AttributeType.Name == "InvariantAttribute"))
-                     .OrderBy(m => m.Name, StringComparer.Ordinal))
+        foreach (var member in InvariantMembers(type).OrderBy(m => m.Name, StringComparer.Ordinal))
         {
             var (reason, clause) = RuleInfo(member, "Invariant");
             bool holds;
@@ -255,6 +253,10 @@ internal static class DataCheck
         }
     }
 
+    private static IEnumerable<MemberInfo> InvariantMembers(Type type) =>
+        type.GetMembers(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            .Where(m => m.GetCustomAttributesData().Any(a => a.AttributeType.Name == "InvariantAttribute"));
+
     /// <summary>
     /// What a constructor threw: a type's construction check (#366) names the rule or part it refused, which is reported as
     /// that rule; anything else is a row that cannot be built.
@@ -267,7 +269,7 @@ internal static class DataCheck
             return;
         }
 
-        var member = type.GetMember(rule, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).FirstOrDefault();
+        var member = InvariantMembers(type).FirstOrDefault(m => string.Equals(m.Name, rule, StringComparison.Ordinal));
         var (reason, clause) = member is null ? (null, null) : RuleInfo(member, "Invariant");
         fail($"{type.Name}.{rule}", "invariant", clause, reason ?? thrown.Message, row);
     }

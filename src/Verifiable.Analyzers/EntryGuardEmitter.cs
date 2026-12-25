@@ -174,13 +174,10 @@ internal static class EntryGuardEmitter
     {
         var files = new List<GuardFile>();
         var byType = MembersCallingGuards(compilation, cancellationToken);
-        foreach (var type in RuledTypes(compilation, cancellationToken))
-        {
-            if (!byType.Exists(e => SymbolEqualityComparer.Default.Equals(e.Type, type)))
-            {
-                byType.Add((type, []));
-            }
-        }
+        var uncalled = RuledTypes(compilation, cancellationToken)
+            .Where(type => !byType.Exists(e => SymbolEqualityComparer.Default.Equals(e.Type, type)))
+            .ToList();
+        byType.AddRange(uncalled.Select(type => (type, new List<IMethodSymbol>())));
 
         foreach (var (type, members) in byType)
         {
@@ -197,9 +194,8 @@ internal static class EntryGuardEmitter
     private static IEnumerable<INamedTypeSymbol> RuledTypes(Compilation compilation, CancellationToken cancellationToken)
     {
         var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var tree in compilation.SyntaxTrees)
+        foreach (var (tree, model) in compilation.SyntaxTrees.Select(t => (t, compilation.GetSemanticModel(t))))
         {
-            var model = compilation.GetSemanticModel(tree);
             foreach (var declaration in tree.GetRoot(cancellationToken).DescendantNodes().OfType<TypeDeclarationSyntax>())
             {
                 if (model.GetDeclaredSymbol(declaration, cancellationToken) is INamedTypeSymbol { IsStatic: false } type &&
@@ -235,7 +231,7 @@ internal static class EntryGuardEmitter
 
         // A member whose guard would have the signature of the check keeps its guard: the type has no check then.
         if (SmtTypeSystem.GetInvariantMembers(type).Count > 0 &&
-            !plans.Exists(p => p.Name == BuiltName && GuardParameterTypes(p).SequenceEqual([type], SymbolEqualityComparer.Default)))
+            !plans.Exists(p => string.Equals(p.Name, BuiltName, StringComparison.Ordinal) && GuardParameterTypes(p).SequenceEqual([type], SymbolEqualityComparer.Default)))
         {
             writer.Built(SettingsOfType(type, settingsOf));
         }
@@ -298,7 +294,7 @@ internal static class EntryGuardEmitter
 
         /// <summary>
         /// Writes the construction check (#366): each stored part of the type, one level down (not null where its type says
-        /// so, not a <c>default</c> that breaks its type, a declared enum member), then the type's rules. It is compiled in
+        /// so, not a <see langword="default"/> that breaks its type, a declared enum member), then the type's rules. It is compiled in
         /// every build, and throws what a broken alias throws, an <c>ArgumentOutOfRangeException</c>.
         /// </summary>
         public void Built(CageEntrySettings settings)
@@ -338,10 +334,11 @@ internal static class EntryGuardEmitter
             var path = "`" + holder.Name + "." + name + "` ";
             var type = part.Type;
             var lines = new StringBuilder();
+
             // Every non-nullable reference, a string too, which the proof does not assume (#268). A type parameter says nothing.
-            if (!part.AllowsNull && type.IsReferenceType && type is not ITypeParameterSymbol && type.NullableAnnotation == NullableAnnotation.NotAnnotated)
+            if (!part.AllowsNull && type is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.NotAnnotated } and not ITypeParameterSymbol)
             {
-                lines.Append("            if (").Append(local).Append(" is null) { throw ").Append(Broken(name, path + CageEntryContract.StatementTail(CageEntryFact.NonNull, type), "null")).Append("; }\n");
+                Check(lines, local + " is null", name, path + CageEntryContract.StatementTail(CageEntryFact.NonNull, type));
             }
 
             var value = local;
@@ -354,17 +351,7 @@ internal static class EntryGuardEmitter
             }
 
             var own = CageEntryContract.Describe(type, settings).Own;
-            if (own.Contains(CageEntryFact.ClosedEnum))
-            {
-                lines.Append("            if (").Append(guard).Append("!global::System.Enum.IsDefined<").Append(type.ToDisplayString(TypeFormat)).Append(">(").Append(value)
-                    .Append(")) { throw ").Append(Broken(name, path + CageEntryContract.StatementTail(CageEntryFact.ClosedEnum, type), "null")).Append("; }\n");
-            }
-
-            if (VerifiableSymbolHelpers.IsImmutableArrayType(type) && (part.NonDefaultMember || own.Contains(CageEntryFact.NonDefaultArray)))
-            {
-                lines.Append("            if (").Append(guard).Append(value).Append(".IsDefault) { throw ")
-                    .Append(Broken(name, path + CageEntryContract.StatementTail(CageEntryFact.NonDefaultArray, type, fromMember: true), "null")).Append("; }\n");
-            }
+            ValueChecks(lines, type, own, part.NonDefaultMember, (guard, value, name, path));
 
             if (lines.Length > 0)
             {
@@ -373,25 +360,46 @@ internal static class EntryGuardEmitter
 
             // A value its own constructor made is checked there: only a `default` one has not been.
             var rules = own.Where(f => f is CageEntryFact.TypeRule or CageEntryFact.Invariant).ToList();
-            if (type.IsValueType && IsNameable(type) && rules.Count > 0)
+            if (guard.Length == 0 && type.IsValueType && IsNameable(type) && rules.Count > 0)
             {
-                var local2 = local + "d";
-                _built.Append("            var ").Append(local2).Append(" = ").Append(read).Append(";\n")
-                    .Append("            if (global::System.Collections.Generic.EqualityComparer<").Append(part.Type.ToDisplayString(TypeFormat))
-                    .Append(">.Default.Equals(").Append(local2).Append(", default!))\n            {\n");
-                if (guard.Length == 0)
-                {
-                    foreach (var fact in rules)
-                    {
-                        var condition = fact == CageEntryFact.TypeRule
-                            ? IsValidCall(type, local2)
-                            : string.Join(" && ", SmtTypeSystem.GetInvariantMembers(type).Select(m => InvariantCall(type, m, local2)));
-                        BuiltRule(condition, name, path + CageEntryContract.StatementTail(fact, type));
-                    }
-                }
-
-                _built.Append("            }\n");
+                BuiltDefaultRules(type, rules, read, local + "d", name, path);
             }
+        }
+
+        /// <summary>The checks of a part's own value: a declared enum member, an initialized array.</summary>
+        private static void ValueChecks(StringBuilder lines, ITypeSymbol type, List<CageEntryFact> own, bool nonDefaultMember,
+            (string Guard, string Value, string Name, string Path) part)
+        {
+            if (own.Contains(CageEntryFact.ClosedEnum))
+            {
+                Check(lines, part.Guard + "!global::System.Enum.IsDefined<" + type.ToDisplayString(TypeFormat) + ">(" + part.Value + ")",
+                    part.Name, part.Path + CageEntryContract.StatementTail(CageEntryFact.ClosedEnum, type));
+            }
+
+            if (VerifiableSymbolHelpers.IsImmutableArrayType(type) && (nonDefaultMember || own.Contains(CageEntryFact.NonDefaultArray)))
+            {
+                Check(lines, part.Guard + part.Value + ".IsDefault", part.Name, part.Path + CageEntryContract.StatementTail(CageEntryFact.NonDefaultArray, type, fromMember: true));
+            }
+        }
+
+        private static void Check(StringBuilder lines, string broken, string rule, string message) =>
+            lines.Append("            if (").Append(broken).Append(") { throw ").Append(Broken(rule, message, "null")).Append("; }\n");
+
+        /// <summary>The rules of a part's type, run on the part when it is <see langword="default"/>, which no constructor of it saw.</summary>
+        private void BuiltDefaultRules(ITypeSymbol type, List<CageEntryFact> rules, string read, string local, string name, string path)
+        {
+            _built.Append("            var ").Append(local).Append(" = ").Append(read).Append(";\n")
+                .Append("            if (global::System.Collections.Generic.EqualityComparer<").Append(type.ToDisplayString(TypeFormat))
+                .Append(">.Default.Equals(").Append(local).Append(", default!))\n            {\n");
+            foreach (var fact in rules)
+            {
+                var condition = fact == CageEntryFact.TypeRule
+                    ? IsValidCall(type, local)
+                    : string.Join(" && ", SmtTypeSystem.GetInvariantMembers(type).Select(m => InvariantCall(type, m, local)));
+                BuiltRule(condition, name, path + CageEntryContract.StatementTail(fact, type));
+            }
+
+            _built.Append("            }\n");
         }
 
         private static string Broken(string rule, string message, string inner) =>

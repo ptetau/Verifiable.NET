@@ -87,27 +87,28 @@ public class RuledConstructionSampleTests
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out _);
         var model = updated.GetSemanticModel(tree);
         var root = tree.GetRoot();
-        var targets = root.DescendantNodes().Where(n =>
-            n is RecordDeclarationSyntax r && ruled.ContainsKey(r.Identifier.Text) ||
-            n is WithExpressionSyntax w && model.GetTypeInfo(w).Type is { } type && ruled.ContainsKey(type.Name));
+        var targets = root.DescendantNodes().Where(n => n switch
+        {
+            RecordDeclarationSyntax r => ruled.ContainsKey(r.Identifier.Text),
+            WithExpressionSyntax w => model.GetTypeInfo(w).Type is { } type && ruled.ContainsKey(type.Name),
+            _ => false,
+        });
         return root.ReplaceNodes(targets, (original, node) => node switch
         {
-            RecordDeclarationSyntax record => Declaration(record, ruled[record.Identifier.Text], balance),
+            RecordDeclarationSyntax record => (SyntaxNode)Declaration(record, ruled[record.Identifier.Text], balance),
             WithExpressionSyntax with => Construction(with, model.GetTypeInfo((WithExpressionSyntax)original).Type!.Name, ruled, balance),
             _ => node,
         }).ToFullString();
     }
 
-    private static SyntaxNode Declaration(RecordDeclarationSyntax record, List<(string Type, string Name)> parts, Balance balance)
+    private static MemberDeclarationSyntax Declaration(RecordDeclarationSyntax record, List<(string Type, string Name)> parts, Balance balance)
     {
         var name = record.Identifier.Text;
-        var created = $"new({string.Join(", ", parts.Select(p => p.Name == "Balance" ? "b" : "a." + p.Name))})";
-        var ensures = string.Join(" && ", parts.Select(p => $"r.{p.Name} == {(p.Name == "Balance" ? "b" : "a." + p.Name)}"));
-        var withBalance = !parts.Any(p => p.Name == "Balance") || balance == Balance.Constructor ? ""
-            : balance == Balance.HelperWithNoContract ? $"public static {name} WithBalance({name} a, decimal b) => {created};"
-            : $"public static {name} WithBalance({name} a, decimal b) {{ Spec.Requires(b >= -Limits.Balance && b <= Limits.Balance); Spec.Ensures<{name}>(r => {ensures}); return {created}; }}";
+        var created = $"new({string.Join(", ", parts.Select(p => IsBalance(p.Name) ? "b" : "a." + p.Name))})";
+        var ensures = string.Join(" && ", parts.Select(p => $"r.{p.Name} == {(IsBalance(p.Name) ? "b" : "a." + p.Name)}"));
+        var withBalance = parts.Any(p => IsBalance(p.Name)) ? Helper(name, balance, created, ensures) : "";
         return SyntaxFactory.ParseMemberDeclaration($$"""
-            {{record.AttributeLists.ToFullString()}}{{record.Modifiers.ToString().Replace("record", "")}} partial record struct {{name}}
+            {{record.AttributeLists.ToFullString()}}{{record.Modifiers.ToString().Replace("record", "", StringComparison.Ordinal)}} partial record struct {{name}}
             {
                 public {{name}}({{string.Join(", ", parts.Select(p => p.Type + " " + p.Name))}})
                 {
@@ -121,11 +122,20 @@ public class RuledConstructionSampleTests
             """)!;
     }
 
-    private static SyntaxNode Construction(WithExpressionSyntax with, string name, Dictionary<string, List<(string Type, string Name)>> ruled, Balance balance)
+    private static bool IsBalance(string part) => string.Equals(part, "Balance", StringComparison.Ordinal);
+
+    private static string Helper(string name, Balance balance, string created, string ensures) => balance switch
+    {
+        Balance.HelperWithNoContract => $"public static {name} WithBalance({name} a, decimal b) => {created};",
+        Balance.HelperWithContracts => $"public static {name} WithBalance({name} a, decimal b) {{ Spec.Requires(b >= -Limits.Balance && b <= Limits.Balance); Spec.Ensures<{name}>(r => {ensures}); return {created}; }}",
+        _ => "",
+    };
+
+    private static ExpressionSyntax Construction(WithExpressionSyntax with, string name, Dictionary<string, List<(string Type, string Name)>> ruled, Balance balance)
     {
         var set = with.Initializer.Expressions.OfType<AssignmentExpressionSyntax>().ToDictionary(a => a.Left.ToString(), a => a.Right.ToString(), StringComparer.Ordinal);
         var source = with.Expression.ToString();
-        var call = balance != Balance.Constructor && set.Keys.SequenceEqual(["Balance"])
+        var call = balance != Balance.Constructor && set.Keys.SequenceEqual(["Balance"], StringComparer.Ordinal)
             ? $"{name}.WithBalance({source}, {set["Balance"]})"
             : $"new {name}({string.Join(", ", ruled[name].Select(p => set.TryGetValue(p.Name, out var value) ? value : source + "." + p.Name))})";
         return SyntaxFactory.ParseExpression(call).WithTriviaFrom(with);

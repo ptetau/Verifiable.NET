@@ -129,7 +129,7 @@ public class RuledConstructionTests
             {
                 public Box({{part}} part) { Part = part; VerifiableEntry.Built(this); }
                 public {{part}} Part { get; }
-                [Invariant("Always.")] public bool Ruled => {{(part == "Inner" ? "Part.N > 0" : "true")}};
+                [Invariant("Always.")] public bool Ruled => {{(string.Equals(part, "Inner", StringComparison.Ordinal) ? "Part.N > 0" : "true")}};
             }
             """ + Probe($"return new Box({bad});");
         var properties = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -271,5 +271,5 @@ public class RuledConstructionTests
     /// </summary>
     [Fact]
     public void TheReplayedList_IsTheTestedOne() =>
-        Assert.Equal([".EntryGuard.g.cs"], Verifiable.Shared.GeneratedCodeExemptions.Replayed.Select(r => r.HintSuffix));
+        Assert.Equal([".EntryGuard.g.cs"], Verifiable.Shared.GeneratedCodeExemptions.Replayed.Select(r => r.HintSuffix), StringComparer.Ordinal);
 }
