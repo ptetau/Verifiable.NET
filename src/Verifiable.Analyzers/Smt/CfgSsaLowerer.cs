@@ -3903,9 +3903,7 @@ internal sealed partial class CfgSsaLowerer
         var calleeEnv = new BlockEnv();
         for (var i = 0; i < ctor.Parameters.Length && i < args.Count; i++)
         {
-            calleeEnv.Vars[ctor.Parameters[i]] = args[i];
-            if (ctor.OriginalDefinition.Parameters.Length == ctor.Parameters.Length)
-                calleeEnv.Vars[ctor.OriginalDefinition.Parameters[i]] = args[i];
+            BindParameter(calleeEnv, ctor.Parameters[i], args[i]);
         }
 
         var requires = new List<string>();

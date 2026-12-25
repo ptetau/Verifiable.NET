@@ -256,7 +256,8 @@ internal sealed partial class CfgSsaLowerer
             if (_structure.ConstructionReason(objCreate) is { } unmodeled)
             {
                 // User code (a constructor body, a property initializer): lower it, or refuse (see CfgSsaLowerer.Equality.cs).
-                using var ctorTypeArguments = objCreate.Constructor is { } genericCtor ? _types.PushTypeArguments(genericCtor) : null;
+                // As for a generic method: the type arguments, and the equality they must have where the body compares (#228).
+                using var ctorTypeArguments = objCreate.Constructor is { } genericCtor ? GenericMemberScope(genericCtor) : null;
                 ctorFields = LowerSourceConstructor(objCreate, comp, unmodeled, ctorArgs, gamma, emitObligations, inlineDepth);
                 if (ctorTypeArguments is not null)
                 {

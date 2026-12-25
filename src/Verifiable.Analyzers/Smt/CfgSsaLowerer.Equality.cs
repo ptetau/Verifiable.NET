@@ -637,7 +637,7 @@ internal sealed partial class CfgSsaLowerer
             {
                 throw new ContractLoweringException(refusal);
             }
-            calleeEnv.Vars[parameter] = value;
+            BindParameter(calleeEnv, parameter, value);
             args.Add(value);
         }
 

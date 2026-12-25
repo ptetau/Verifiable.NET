@@ -770,17 +770,23 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    /// <summary>
+    /// Gives a callee's parameter its argument. A contract or body is written against the declaration's parameters, which
+    /// differ from those of a constructed generic method or of a member of a constructed generic type, so both are bound.
+    /// </summary>
+    private static void BindParameter(BlockEnv calleeEnv, IParameterSymbol parameter, SmtTypedTerm argument)
+    {
+        calleeEnv.Vars[parameter] = argument;
+        calleeEnv.Vars[parameter.OriginalDefinition] = argument;
+    }
+
     /// <summary>Binds each argument to its parameter in a new environment for the callee, and checks the arguments of closed enum and [NonDefault] parameters.</summary>
     private BlockEnv BindCalleeParameters(IMethodSymbol method, MethodSpecs specs, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args, string gamma, Location loc)
     {
         var calleeEnv = new BlockEnv { ThisOverride = receiver };
         for (var i = 0; i < method.Parameters.Length && i < args.Count; i++)
         {
-            calleeEnv.Vars[method.Parameters[i]] = args[i];
-            // The callee's contract and body are written against the declaration's parameters, which differ from the
-            // parameters of a constructed generic instantiation.
-            if (method.OriginalDefinition.Parameters.Length == method.Parameters.Length)
-                calleeEnv.Vars[method.OriginalDefinition.Parameters[i]] = args[i];
+            BindParameter(calleeEnv, method.Parameters[i], args[i]);
             if (IsClosedEnum(method.Parameters[i].Type, out var paramEnum, out var paramEnumVals))
             {
                 EmitSafetyObligation("Precondition",
@@ -998,7 +1004,7 @@ internal sealed partial class CfgSsaLowerer
         var calleeEnv = new BlockEnv { ThisOverride = recvTerm };
         for (var i = 0; i < callee.Parameters.Length && i < args.Count; i++)
         {
-            calleeEnv.Vars[callee.Parameters[i]] = args[i];
+            BindParameter(calleeEnv, callee.Parameters[i], args[i]);
         }
 
         foreach (var req in calleeSpecs.Requires)
