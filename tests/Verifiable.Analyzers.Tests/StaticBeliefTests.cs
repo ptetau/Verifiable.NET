@@ -257,7 +257,7 @@ public class StaticBeliefTests
     private static readonly (string Name, string T, string Good, string Bad, string Param, string Use)[] FieldFacts =
     [
         .. Facts.Where(f => f.Name is not ("NonNull" or "NonDefaultArray")),
-        ("Elements", "ImmutableArray<W>", "ImmutableArray<W>.Empty", "ImmutableArray.Create(default(W))", "", "w.Length > 0 ? w[0].M.Length : 0"),
+        ("Elements", "ImmutableArray<W>", "ImmutableArray<W>.Empty", "ImmutableArray.Create(default(W))", "", "w.IsDefaultOrEmpty ? 0 : w[0].M.Length"),
     ];
 
     public static IEnumerable<object[]> FieldReads() =>
@@ -290,7 +290,7 @@ public class StaticBeliefTests
 
     /// <summary>Other ways into a library's <c>static readonly</c> field, none of them believed either.</summary>
     [Theory]
-    [InlineData("public static readonly ImmutableArray<W> Z = ImmutableArray.Create(default(W));", "", "L.Read(S.Z[0])")]
+    [InlineData("public static readonly ImmutableArray<W> Z = ImmutableArray.Create(default(W));", "", "S.Z.IsDefaultOrEmpty ? 0 : L.Read(S.Z[0])")]
     [InlineData("public static readonly Nest Z = new(default);", "", "S.Z.Inner.M.Length")]
     [InlineData("public static readonly Box<W> Z = new(default);", "", "L.Read(S.Z.Item)")]
     [InlineData("public static readonly W Z = default;", "using static P.S;\n", "L.Read(Z)")]
