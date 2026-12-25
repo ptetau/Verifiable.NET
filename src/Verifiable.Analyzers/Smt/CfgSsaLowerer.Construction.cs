@@ -108,6 +108,35 @@ internal sealed partial class CfgSsaLowerer
         return (f.IsNonDefault || _nonDefaultImmutableArrays) && _types.TryGetSequenceInfo(f.Type, out _, out seqId, out _, out var isImmArr) && isImmArr;
     }
 
+    private static string IsNotDefaultArray(int seqId, string value) => $"(not (seq_is_default_{seqId} {value}))";
+
+    /// <summary>
+    /// A static is set here, by its initializer or its type's static constructor (#364): the build that declares it asks
+    /// what a proof elsewhere believes of it, since a consumer of this library is proved as if it holds. A
+    /// <c>static readonly</c> field is not asked: it is not believed across assemblies, which <c>StaticBeliefTests</c>
+    /// pins, so asking it would only refuse code that runs.
+    /// </summary>
+    private void AskStaticFacts(IOperation written, SmtTypedTerm value, DeconstructionSite site)
+    {
+        if (site.EmitObligations && written is IMemberReferenceOperation { Instance: null, Member.IsStatic: true } target &&
+            target.Member is not IFieldSymbol { IsReadOnly: true } && StorageAnalysis.StoredType(target.Member) is { } type)
+        {
+            var stored = _translator.ConvertTo(value, type);
+            var nonDefault = VerifiableSymbolHelpers.IsNonDefaultMember(target.Member, target.Member.ContainingType, globalNonDefault: false);
+            var previous = _validityNote;
+            _validityNote = $"proofs elsewhere believe the static '{target.Member.Name}': use a `static readonly` field, or make the value here";
+            try
+            {
+                AskMemberFacts(target.Member.ContainingType, new SmtFieldInfo(target.Member.Name, type, "", nonDefault), stored.Term, site);
+                EmitValueInvariantObligations(stored, site.Gamma, site.Syntax.GetLocation());
+            }
+            finally
+            {
+                _validityNote = previous;
+            }
+        }
+    }
+
     /// <summary>
     /// The one place a write of a stored member asks the member's own fact (#364): a constructor, <c>with</c>, and a later
     /// assignment of the member. Its readers assume it. A type's rules (and not null) are asked where the value is handed on.
@@ -121,7 +150,7 @@ internal sealed partial class CfgSsaLowerer
                 $"[NonDefault] field '{owner.Name}.{f.Name}'",
                 site.Syntax.GetLocation(),
                 site.Gamma,
-                $"(not (seq_is_default_{seqId} {value}))",
+                IsNotDefaultArray(seqId, value),
                 $"Field '{f.Name}' on '{owner.Name}' must be an initialized ImmutableArray (not default).");
         }
     }

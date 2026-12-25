@@ -901,7 +901,7 @@ internal sealed partial class CfgSsaLowerer
             // and after every pass (#145); a local declared in the body is assigned before it is read, so nothing is
             // assumed of it.
             var carried = sym is IParameterSymbol || preEnv.Vars.ContainsKey(sym);
-            if (carried && HasValidityRule(type)) ruleChecked.Add(sym);
+            if (carried && (HasValidityRule(type) || IsAssumedNonDefaultArray(type))) ruleChecked.Add(sym);
             AssumeCollectionStaysNonNull(header, sym, smtVar, preEnv, headerLoc);
             AssumeLoopHeadValue(smtVar, carried, headerLoc);
             if (preEnv.Vars.TryGetValue(sym, out var preValue) &&
@@ -4423,6 +4423,7 @@ internal sealed partial class CfgSsaLowerer
 
     private void AssignTarget(IOperation target, SmtTypedTerm value, BlockEnv env, bool updateCaptureAlias = true, string gamma = "true", bool emitObligations = false)
     {
+        AskStaticFacts(target, value, new DeconstructionSite(target.Syntax, gamma, emitObligations, 0));
         switch (target)
         {
             case IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } when BuildsThis:
