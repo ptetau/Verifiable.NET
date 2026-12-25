@@ -36,6 +36,12 @@ internal sealed partial class CfgSsaLowerer
         _validityNote = $"'{sym.Name}' is carried round the loop, which assumes it keeps the rules of '{value.Type.Name}', {when}";
         try
         {
+            if (IsAssumedNonDefaultArray(value.Type) && _types.TryGetSequenceInfo(value.Type, out _, out var seqId, out _, out _))
+            {
+                AddValidityObligation("TypeInvariant", $"initialized ImmutableArray '{sym.Name}'", loc, gamma,
+                    IsNotDefaultArray(seqId, value.Term), $"'{sym.Name}' must be an initialized ImmutableArray, not default.");
+            }
+
             EmitValueInvariantObligations(value, gamma, loc);
         }
         finally
@@ -43,6 +49,10 @@ internal sealed partial class CfgSsaLowerer
             _validityNote = prevNote;
         }
     }
+
+    /// <summary>With the setting on, every <c>ImmutableArray</c> that is taken from a type's facts is assumed initialized.</summary>
+    private bool IsAssumedNonDefaultArray(ITypeSymbol type) =>
+        _nonDefaultImmutableArrays && _types.TryGetSequenceInfo(type, out _, out _, out _, out var isImmArr) && isImmArr;
 
     /// <summary>While non-empty, assertions are wrapped as universally quantified over these Int variables.</summary>
     private readonly List<string> _assertionBinders = new();

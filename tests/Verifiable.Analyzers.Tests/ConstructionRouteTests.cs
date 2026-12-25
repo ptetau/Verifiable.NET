@@ -82,7 +82,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             [Route.LibraryMadeElement] = (Entry, Entry, Entry),
             [Route.UnsetMember] = (Entry, Refused("VER008"), Refused("VER008")),
             [Route.UnsetMemberInLibrary] = (Refused("VER008"), Refused("VER008"), Refused("VER008")),
-            [Route.StaticInitializerOrder] = (Refused("VER101"), Refused("VER101"), Refused("VER101")),
+            [Route.StaticInitializerOrder] = (Refused("VER101,VER102"), Refused("VER101,VER102"), Refused("VER101,VER102")),
             [Route.OutDefault] = (Entry, Entry, Entry),
             [Route.OrDefaultResult] = (Entry, Entry, Entry),
             [Route.UninitializedObject] = (Entry, Entry, Entry),
