@@ -97,8 +97,10 @@ internal static class CheckedCodeRules
     /// member left unset or an <c>...OrDefault</c> result, or wrote <c>Value</c>, as checked).
     /// 23: #366 (a static that its type's own initialization can read before it is set is an error; format 22 and earlier
     /// builds recorded code that read such a static as checked).
+    /// 25: #364 (a .NET struct nested in a generic compares its containing type's values with their <c>Equals</c>; format 23
+    /// and earlier builds recorded code that did so through a throwing one as checked). 24 is #444's.
     /// 27: #364 (a write of a <c>[NonDefault]</c> member by <c>with</c> or a later assignment, and a value with such a member
-    /// handed to proved code, is checked; format 23 and earlier builds recorded code that handed one on with a default array).
+    /// handed to proved code, is checked; format 25 and earlier builds recorded code that handed one on with a default array).
     /// </summary>
     internal const string CheckedBuildFormat = "27";
 
