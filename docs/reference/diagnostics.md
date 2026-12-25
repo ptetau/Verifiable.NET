@@ -146,7 +146,7 @@ Reported for, in verified code:
 - unsafe code: `unsafe` members and blocks, pointers, `&x`, function pointers (`delegate*`);
 - a field-like `event` (a hidden mutable delegate field).
 
-**Fix:** use a `readonly record struct`, or a `record` with `init`-only members and `with` for changes. A code fix does this.
+**Fix:** use a `readonly record struct`, or a `record` with `init`-only members and `with` for changes. A code fix does this. A type with an `[Invariant]` rule takes the form of [`VER010`](#ver010) instead.
 
 ### VER002
 
@@ -301,7 +301,7 @@ The prover takes a member's leading guard call for a check that changes nothing,
 
 **A type's rule is not checked when unproved code builds the value. Information.**
 
-Reported on a `[Verifiable]` class, struct or record with an `[Invariant]` rule that is a positional record, has a primary constructor, declares no constructor, or has a constructor that does not end with the [construction check](../guides/domain-types.md). Proved code is held to the rule; a value that unproved code builds is not checked. Nothing fails to build. `[TypeAlias<T>]` types, which check their own constructor, and abstract types are not reported.
+Reported on a `[Verifiable]` class, struct or record with an `[Invariant]` rule that is a positional record, has a primary constructor, declares no constructor, or has a constructor that does not end with the [construction check](../guides/domain-types.md#construction-check). Proved code is held to the rule; a value that unproved code builds is not checked. Nothing fails to build. `[TypeAlias<T>]` types, which check their own constructor, and abstract types are not reported.
 
 ```csharp
 [Verifiable]
