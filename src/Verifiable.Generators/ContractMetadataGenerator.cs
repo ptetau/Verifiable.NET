@@ -389,6 +389,12 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
 
     private static ExtractResult ExtractEntries(SemanticModel model, SyntaxNode node, SyntaxTree? checkedOnlyIn = null)
     {
+        // A regex member's entry is a marker: it holds no arithmetic.
+        if (RegexEntry(model, node) is { } regex)
+        {
+            return regex;
+        }
+
         var result = ExtractEntriesInDefaultMode(model, node, checkedOnlyIn);
         return result.Entries.IsDefaultOrEmpty
             ? result
@@ -434,6 +440,30 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
             HasAttribute(asm, TypeRefHelper.CheckedArithmeticAttributeMetadataName) ||
             !HasAttribute(asm, TypeRefHelper.UncheckedArithmeticAttributeMetadataName);
     }
+
+    /// <summary>
+    /// The <c>Generated</c> entry of a <c>[GeneratedRegex]</c> member whose body is the Regex generator's (#330): a caller in
+    /// another assembly sees no body, and models the member only on this record. Null for any other declaration.
+    /// </summary>
+    private static ExtractResult? RegexEntry(SemanticModel model, SyntaxNode node)
+    {
+        if (node is not (MethodDeclarationSyntax or PropertyDeclarationSyntax) ||
+            model.GetDeclaredSymbol(node) is not { } member ||
+            !HasAttribute(member, TypeRefHelper.GeneratedRegexAttributeMetadataName))
+        {
+            return null;
+        }
+
+        return IsRecordableRegex(member, HasInternalsVisibleTo(model.Compilation.Assembly)) &&
+            member.GetDocumentationCommentId() is { Length: > 0 } id
+                ? new ExtractResult([new ExportedEntry(id, GeneratedKind, "true", Description: null, 0, CheckedTree)], [])
+                : ExtractResult.Empty;
+    }
+
+    private static bool IsRecordableRegex(ISymbol member, bool allowInternal) =>
+        IsAccessibilityExportable(member.DeclaredAccessibility, allowInternal) && ContainersExportable(member, allowInternal) &&
+        member.GetAttributes().Any(a => CheckedCodeRules.IsGeneratedRegexAttribute(a.AttributeClass)) &&
+        CheckedCodeRules.HasRegexGeneratorBody(member);
 
     private static ExtractResult ExtractEntriesInDefaultMode(SemanticModel model, SyntaxNode node, SyntaxTree? checkedOnlyIn)
     {

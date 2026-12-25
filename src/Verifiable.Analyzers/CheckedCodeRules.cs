@@ -372,11 +372,18 @@ internal static class CheckedCodeRules
 
     /// <summary>
     /// Whether every body of the parameterless method or property <paramref name="member"/> is the Regex generator's (#330):
-    /// each declaration is <see langword="partial"/>, and one with a body is in that generator's file. False for a member of
-    /// another assembly, since metadata does not say who wrote a body.
+    /// each declaration is <see langword="partial"/>, and one with a body is in that generator's file. Metadata does not say
+    /// who wrote a body, so for a member of another assembly it is what that assembly's checked build recorded.
     /// </summary>
     internal static bool HasRegexGeneratorBody(ISymbol member)
     {
+        if (member.DeclaringSyntaxReferences.IsEmpty)
+        {
+            return member.OriginalDefinition is { ContainingAssembly: { } assembly } definition &&
+                definition.GetDocumentationCommentId() is { Length: > 0 } id &&
+                GeneratedByAssembly.GetValue(assembly, static a => RecordedIds(a, GeneratedKind)).Contains(id);
+        }
+
         var declarations = (member.ContainingType?.DeclaringSyntaxReferences ?? ImmutableArray<SyntaxReference>.Empty)
             .SelectMany(r => r.GetSyntax() is TypeDeclarationSyntax type ? type.Members : default)
             .Where(d => Declares(d, member.Name))

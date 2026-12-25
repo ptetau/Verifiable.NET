@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -56,16 +57,7 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
         {
             var (compilation, options) = pair;
 
-            // A generator sees only the source, never a generator's output: a file at the path a Verifiable generator's
-            // output has was written by hand to pass as one, with a stamp copied from a real one (#250). The analyzers
-            // see generated files too, so only a generator can tell it apart; it is an error wherever it is.
-            foreach (var tree in compilation.SyntaxTrees.Where(t => CheckedCodeRules.LooksLikeVerifiableGeneratorFile(t.FilePath) || CheckedCodeRules.IsRegexGeneratorPath(t.FilePath)))
-            {
-                spc.ReportDiagnostic(Diagnostic.Create(
-                    CheckedCodeRules.IsRegexGeneratorPath(tree.FilePath) ? VerifiableDescriptors.FileAtRegexGeneratorPath : VerifiableDescriptors.FileAtGeneratorOutputPath,
-                    Location.Create(tree, new Microsoft.CodeAnalysis.Text.TextSpan(0, 0)),
-                    tree.FilePath));
-            }
+            ReportSourceFiles(spc, compilation);
 
             if (CheckedCodeRules.IsContractsAssembly(compilation.Assembly))
             {
@@ -128,7 +120,7 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
         return reason switch
         {
             "diagnostics-weakened" => (
-                ProofSuppressionAuditor.FirstWeakening(compilation, options, ct) ?? "a Verifiable diagnostic is lowered or switched off",
+                ProofSuppressionAuditor.FirstWeakening(compilation, options, Suppressions(compilation, ct), ct) ?? "a Verifiable diagnostic is lowered or switched off",
                 "Remove the setting (VER107 reports it only in files with [Verifiable] code; this check looks at every file, also vendored or generated ones)."),
             "analyzers-skipped" => ("the Verifiable analyzers did not run (RunAnalyzers or RunAnalyzersDuringBuild is false, or _SkipAnalyzers is true)", RemoveFix),
             "proofs-weakened" => ("VerifiableAllowWeakenedProofs, VerifiableAllowMissingZ3 or VerifiableScope is set", RemoveFix),
@@ -233,7 +225,45 @@ public sealed class VerifiedBuildGenerator : IIncrementalGenerator
             return "module-initializer";
         }
 
-        return ProofSuppressionAuditor.WeakensAnyCheck(compilation, options, ct) ? "diagnostics-weakened" : null;
+        return ProofSuppressionAuditor.WeakensAnyCheck(compilation, options, Suppressions(compilation, ct), ct) ? "diagnostics-weakened" : null;
+    }
+
+    /// <summary>
+    /// The errors about files of the project's own source: a generator sees no generator's output, the analyzers see both.
+    /// </summary>
+    private static void ReportSourceFiles(SourceProductionContext spc, Compilation compilation)
+    {
+        // A generator sees only the source, never a generator's output: a file at the path a Verifiable generator's
+        // output has was written by hand to pass as one, with a stamp copied from a real one (#250). The analyzers
+        // see generated files too, so only a generator can tell it apart; it is an error wherever it is.
+        foreach (var tree in compilation.SyntaxTrees.Where(t => CheckedCodeRules.LooksLikeVerifiableGeneratorFile(t.FilePath) || CheckedCodeRules.IsRegexGeneratorPath(t.FilePath)))
+        {
+            spc.ReportDiagnostic(Diagnostic.Create(
+                CheckedCodeRules.IsRegexGeneratorPath(tree.FilePath) ? VerifiableDescriptors.FileAtRegexGeneratorPath : VerifiableDescriptors.FileAtGeneratorOutputPath,
+                Location.Create(tree, new Microsoft.CodeAnalysis.Text.TextSpan(0, 0)),
+                tree.FilePath));
+        }
+
+        if (!CheckedCodeRules.IsContractsAssembly(compilation.Assembly))
+        {
+            foreach (var tree in compilation.SyntaxTrees.Where(t => ProofSuppressionAuditor.HidesContractsCode(compilation.GetSemanticModel(t), spc.CancellationToken)))
+            {
+                spc.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.VerifiableDiagnosticSuppressed, Location.None,
+                    $"`#pragma warning disable` with no IDs in '{tree.FilePath}', a file of this project that looks generated, hides the errors of its code"));
+            }
+        }
+    }
+
+    /// <summary>The <c>[SuppressMessage]</c> attributes of the project's source.</summary>
+    private static System.Collections.Concurrent.ConcurrentBag<ProofSuppressionAuditor.AttributeFinding> Suppressions(Compilation compilation, System.Threading.CancellationToken ct)
+    {
+        System.Collections.Concurrent.ConcurrentBag<ProofSuppressionAuditor.AttributeFinding> found = [];
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            ProofSuppressionAuditor.CollectAttributes(compilation.GetSemanticModel(tree), found, ct);
+        }
+
+        return found;
     }
 
     private static string? Value(AnalyzerConfigOptions options, string property) =>

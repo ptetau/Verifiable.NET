@@ -46,7 +46,7 @@ public class SuppressionMeansTests
 
     private static Build Means(string means, string id)
     {
-        var category = ProofSuppressionAuditor.AllDescriptors.First(d => d.Id == id).Category.ToLowerInvariant();
+        var category = ProofSuppressionAuditor.AllDescriptors.First(d => string.Equals(d.Id, id, StringComparison.Ordinal)).Category.ToLowerInvariant();
         return means switch
         {
             "assembly attribute" => new(Attr(id) + Library),
@@ -154,6 +154,7 @@ public class SuppressionMeansTests
     [InlineData("#pragma warning disable\n", ReportDiagnostic.Default)]
     [InlineData("#pragma warning disable VER108\n", ReportDiagnostic.Default)]
     [InlineData("", ReportDiagnostic.Suppress)]
+    [InlineData("[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(\"V\", \"VER108\")]\n", ReportDiagnostic.Default)]
     public void AForgedGeneratorFile_IsAnErrorThatCannotBeHidden(string pragma, ReportDiagnostic option)
     {
         foreach (var path in new[]
@@ -173,6 +174,112 @@ public class SuppressionMeansTests
             var effective = CompilationWithAnalyzers.GetEffectiveDiagnostics(reported, compilation).ToList();
             Assert.True(effective.Exists(d => string.Equals(d.Id, "VER108", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error && !d.IsSuppressed), path);
         }
+    }
+
+    /// <summary>
+    /// <c>NotConfigurable</c> alone is not enough: a <c>[SuppressMessage]</c> then hides the text of an error that still stops
+    /// the compiler, so the build fails, or a rebuild passes on a stale assembly, and says nothing.
+    /// </summary>
+    [Fact]
+    public void EveryDescriptorOfARuleThatGuardsTheAudit_CanBeNeitherConfiguredNorSuppressed()
+    {
+        var open = typeof(VerifiableDescriptors).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Select(f => (f.Name, Descriptor: (DiagnosticDescriptor)f.GetValue(obj: null)!))
+            .Where(d => d.Descriptor.Id is "VER108" or "VER110" &&
+                (!d.Descriptor.CustomTags.Contains(WellKnownDiagnosticTags.NotConfigurable, StringComparer.Ordinal) ||
+                    !d.Descriptor.CustomTags.Contains(WellKnownDiagnosticTags.Compiler, StringComparer.Ordinal)))
+            .Select(d => d.Name);
+        Assert.Empty(open);
+    }
+
+    private const string Hide = "[System.Diagnostics.CodeAnalysis.SuppressMessage(\"V\", \"VER408\")]";
+
+    /// <summary>One program per place that can hold an attribute, with <c>{A}</c> there.</summary>
+    private static readonly Dictionary<string, (string Kind, string Program)> Places = new(StringComparer.Ordinal)
+    {
+        ["assembly"] = ("CompilationUnit", "[assembly: System.Diagnostics.CodeAnalysis.SuppressMessage(\"V\", \"VER408\")]"),
+        ["class"] = ("ClassDeclaration", "{A} class C { }"),
+        ["struct"] = ("StructDeclaration", "{A} struct C { }"),
+        ["record"] = ("RecordDeclaration", "{A} record C;"),
+        ["interface"] = ("InterfaceDeclaration", "{A} interface C { }"),
+        ["enum"] = ("EnumDeclaration", "{A} enum C { One }"),
+        ["enum member"] = ("EnumMemberDeclaration", "enum C { {A} One }"),
+        ["delegate"] = ("DelegateDeclaration", "{A} delegate void D();"),
+        ["method"] = ("MethodDeclaration", "class C { {A} void M() { } }"),
+        ["operator"] = ("OperatorDeclaration", "class C { {A} public static C operator +(C a) => a; }"),
+        ["conversion"] = ("ConversionOperatorDeclaration", "class C { {A} public static implicit operator int(C a) => 0; }"),
+        ["constructor"] = ("ConstructorDeclaration", "class C { {A} C() { } }"),
+        ["finalizer"] = ("DestructorDeclaration", "class C { {A} ~C() { } }"),
+        ["property"] = ("PropertyDeclaration", "class C { {A} int P => 1; }"),
+        ["indexer"] = ("IndexerDeclaration", "class C { {A} int this[int i] => i; }"),
+        ["event"] = ("EventDeclaration", "class C { {A} event System.Action E { add { } remove { } } }"),
+        ["field event"] = ("EventFieldDeclaration", "class C { {A} event System.Action? E; void M() => E?.Invoke(); }"),
+        ["field"] = ("FieldDeclaration", "class C { {A} public int F; }"),
+        ["accessor"] = ("AccessorDeclaration", "class C { int P { {A} get => 1; } }"),
+        ["parameter"] = ("Parameter", "class C { void M({A} int x) { } }"),
+        ["type parameter"] = ("TypeParameter", "class C<{A} T> { }"),
+        ["local function"] = ("LocalFunctionStatement", "class C { int M() { {A} static int F() => 1; return F(); } }"),
+        ["top-level local function"] = ("LocalFunctionStatement", "{A} static int F() => 1; F();"),
+        ["lambda"] = ("ParenthesizedLambdaExpression", "class C { System.Func<int> M() => {A} () => 1; }"),
+        ["lambda parameter"] = ("Parameter", "class C { System.Func<int, int> M() => ({A} int x) => x; }"),
+        ["return target"] = ("MethodDeclaration", "class C { [return: System.Diagnostics.CodeAnalysis.SuppressMessage(\"V\", \"VER408\")] int M() => 1; }"),
+        ["field target"] = ("PropertyDeclaration", "class C { [field: System.Diagnostics.CodeAnalysis.SuppressMessage(\"V\", \"VER408\")] int P { get; set; } }"),
+    };
+
+    /// <summary>The syntax that has a list for attributes, where C# allows none.</summary>
+    private static readonly string[] NoAttributes =
+    [
+        "Block", "BreakStatement", "CheckedStatement", "ContinueStatement", "DoStatement", "EmptyStatement", "ExpressionStatement",
+        "FileScopedNamespaceDeclaration", "FixedStatement", "ForEachStatement", "ForEachVariableStatement", "ForStatement",
+        "GlobalStatement", "GotoStatement", "IfStatement", "IncompleteMember", "LabeledStatement", "LocalDeclarationStatement",
+        "LockStatement", "NamespaceDeclaration", "ReturnStatement", "SwitchStatement", "ThrowStatement", "TryStatement",
+        "UnsafeStatement", "UsingStatement", "WhileStatement", "YieldStatement", "SimpleLambdaExpression", "ExtensionDeclaration", "FunctionPointerParameter",
+    ];
+
+    [Fact]
+    public void EverySyntaxThatCanHoldAnAttribute_HasAPlace()
+    {
+        var kinds = typeof(Microsoft.CodeAnalysis.CSharp.Syntax.ClassDeclarationSyntax).Assembly.GetExportedTypes()
+            .Where(t => !t.IsAbstract && typeof(CSharpSyntaxNode).IsAssignableFrom(t) && t.GetProperty("AttributeLists") is not null)
+            .Select(t => t.Name.Replace("Syntax", string.Empty, StringComparison.Ordinal));
+        Assert.Empty(kinds.Except(Places.Values.Select(p => p.Kind).Concat(NoAttributes), StringComparer.Ordinal));
+    }
+
+    public static TheoryData<string> PlaceNames => [.. Places.Keys];
+
+    [Theory]
+    [MemberData(nameof(PlaceNames))]
+    public async Task NoPlaceHidesARule(string place)
+    {
+        var (kind, program) = Places[place];
+        var source = program.Replace("{A}", Hide, StringComparison.Ordinal);
+        var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(LanguageVersion.Preview));
+        var root = await tree.GetRootAsync();
+        Assert.Contains(root.DescendantNodesAndSelf(), n => string.Equals(n.GetType().Name, kind + "Syntax", StringComparison.Ordinal));
+
+        var diagnostics = await Analyze(new Build(source));
+        Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("CS", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error && d.Id is not ("CS5001" or "CS8805"));
+        Assert.True(Fails(diagnostics), string.Join('\n', diagnostics));
+    }
+
+    /// <summary>
+    /// A bare pragma in a file that only looks generated is project source, which a generator sees and real generator output it
+    /// does not: it counts when the file uses the contracts library.
+    /// </summary>
+    [Theory]
+    [InlineData("namespace S { static class Todo { static int Value() => Verifiable.Contracts.Spec.Hole<int>(\"C1\"); } }", true)]
+    [InlineData("using Verifiable.Contracts; namespace S { [Unverifiable] static class Todo { } }", true)]
+    [InlineData("namespace Data.Migrations { partial class Initial { protected virtual void Up() { object? x = null; } } }", false)]
+    public void ABarePragmaInALookingGeneratedSourceFile(string code, bool fails)
+    {
+        var compilation = CSharpCompilation.Create(
+            "Generated",
+            [CSharpSyntaxTree.ParseText("// <auto-generated/>\n#pragma warning disable\n" + code, path: "Initial.Designer.cs")],
+            AnalyzerTestHarness.CollectDefaultReferences(extraReferences: null),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        CSharpGeneratorDriver.Create(AnalyzerTestHarness.CreateLibraryGenerators(), optionsProvider: AnalyzerTestHarness.GeneratorOptions())
+            .RunGeneratorsAndUpdateCompilation(compilation, out _, out var reported);
+        Assert.Equal(fails, reported.Any(d => string.Equals(d.Id, "VER110", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error));
     }
 
     private sealed class TreeOptions(IReadOnlyDictionary<string, ReportDiagnostic>? perTree, IReadOnlyDictionary<string, ReportDiagnostic>? global) : SyntaxTreeOptionsProvider

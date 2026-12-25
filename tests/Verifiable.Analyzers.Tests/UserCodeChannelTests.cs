@@ -195,7 +195,7 @@ public partial class UserCodeChannelTests
         var emitted = library.Emit(pe);
         Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
         pe.Position = 0;
-        var context = new AssemblyLoadContext("user-code-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        var context = TestLoadContexts.Create("user-code");
         context.Resolving += (_, name) => string.Equals(name.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
         witness(context.LoadFromStream(pe));
     }

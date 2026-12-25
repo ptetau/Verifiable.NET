@@ -89,6 +89,89 @@ public class ForgedFrameworkAttributeTests
             app, [MetadataReference.CreateFromImage(image.ToArray())], buildProperties: null, extraGenerators: null, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()));
     }
 
+    private const string RegexLibrary = """
+        using System.Text.RegularExpressions;
+        namespace N
+        {
+            public static partial class Q
+            {
+                [GeneratedRegex("^a+$")] public static partial Regex R();
+                [GeneratedRegex("^a+$")] public static partial Regex P { get; }
+            }
+        }
+        """;
+
+    private static async Task<ImmutableArray<Diagnostic>> Consume(string library, bool regexGenerator, IReadOnlyDictionary<string, string>? properties, bool verifiable = true)
+    {
+        List<ISourceGenerator> generators = verifiable ? AnalyzerTestHarness.CreateLibraryGenerators() : [];
+        if (regexGenerator)
+        {
+            generators.AddRange(RegexModelTests.LoadSdkRegexGenerators());
+        }
+
+        var compiled = AnalyzerTestHarness.LibraryCompilation(
+            library, "RegexLibrary", properties, generators, [MetadataReference.CreateFromFile(typeof(System.Text.RegularExpressions.Regex).Assembly.Location)]);
+        using var image = new System.IO.MemoryStream();
+        var emitted = compiled.Emit(image);
+        Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
+        const string app = """
+            using Verifiable.Contracts;
+            namespace App
+            {
+                [Verifiable]
+                public static class Lib
+                {
+                    public static bool Method() { Spec.Ensures<bool>(r => r, "matches"); return N.Q.R().IsMatch("aa"); }
+                    public static bool Property() { Spec.Ensures<bool>(r => r, "matches"); return N.Q.P.IsMatch("aa"); }
+                }
+            }
+            """;
+        return await AnalyzerTestHarness.AnalyzeWithReferencesAsync(
+            app, [MetadataReference.CreateFromImage(image.ToArray())], buildProperties: null, extraGenerators: null, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()).ConfigureAwait(false);
+    }
+
+    [Fact]
+    public async Task ACheckedLibrarysRegexMembers_AreAccepted()
+    {
+        var verified = RegexLibrary.Replace("public static partial class Q", "[Verifiable.Contracts.Verifiable] public static partial class Q", StringComparison.Ordinal);
+        var diagnostics = await Consume(verified, regexGenerator: true, properties: null);
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+
+        // A library class that is not [Verifiable]: the method is modelled; a property of one is not, as within one assembly.
+        var plain = await Consume(RegexLibrary, regexGenerator: true, properties: null);
+        Assert.DoesNotContain(plain, d => d.Severity == DiagnosticSeverity.Error && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).StartsWith("Call `Q.R(", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("unchecked")]
+    [InlineData("older")]
+    [InlineData("forged")]
+    [InlineData("hand-written")]
+    public async Task AnotherLibrarysRegexMembers_AreRefused(string library)
+    {
+        const string bodies = """
+            namespace N
+            {
+                public static partial class Q
+                {
+                    public static partial System.Text.RegularExpressions.Regex R() => throw new System.InvalidOperationException();
+                    public static partial System.Text.RegularExpressions.Regex P => throw new System.InvalidOperationException();
+                }
+            }
+            """;
+        var diagnostics = library switch
+        {
+            "unchecked" => await Consume(RegexLibrary, regexGenerator: true, new Dictionary<string, string>(AnalyzerTestHarness.CheckedBuild, StringComparer.Ordinal) { ["build_property.RunAnalyzers"] = "false" }),
+            "older" => await Consume(RegexLibrary, regexGenerator: true, properties: null, verifiable: false),
+            "forged" => await Consume(RegexLibrary.Replace("using System.Text.RegularExpressions;", "using Regex = System.Text.RegularExpressions.Regex;", StringComparison.Ordinal)
+                .Replace("[GeneratedRegex", "[System.Text.RegularExpressions.GeneratedRegex", StringComparison.Ordinal) + bodies + Forged, regexGenerator: false, properties: null),
+            _ => await Consume(RegexLibrary + bodies, regexGenerator: false, properties: null),
+        };
+        var refused = diagnostics.Where(d => string.Equals(d.Id, "VER006", StringComparison.Ordinal)).Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        Assert.Contains(refused, m => m.StartsWith("Call `Q.R(", StringComparison.Ordinal));
+        Assert.Contains(refused, m => m.StartsWith("Call `property 'Q.P'", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("[GeneratedRegex(\"^a+$\")] public static partial Regex R();", "return R().IsMatch(\"aa\");")]
     [InlineData("[GeneratedRegex(\"^a+$\")] public static partial Regex P { get; }", "return P.IsMatch(\"aa\");")]

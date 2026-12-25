@@ -98,7 +98,7 @@ public class CorpusLibraryTests
 
     private static Type LoadQty(CorpusLibrary library)
     {
-        var context = new AssemblyLoadContext("corpus-library-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        var context = TestLoadContexts.Create("corpus-library");
         return context.LoadFromStream(new MemoryStream(CorpusLibraries.Image(library))).GetType("T.Qty")!;
     }
 

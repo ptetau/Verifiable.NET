@@ -338,7 +338,7 @@ internal static class CorpusRunner
                 return null;
             }
 
-            var context = new AssemblyLoadContext("soundness", isCollectible: true);
+            var context = TestLoadContexts.Create("soundness");
             CorpusLibraries.LoadInto(context, libraryImages);
             ms.Position = 0;
             var assembly = context.LoadFromStream(ms);
