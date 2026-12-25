@@ -179,6 +179,21 @@ public class RuledFormFixTests
     }
 
     [Fact]
+    public async Task ALibraryType_IsStillProved_InAVerifiedConsumer()
+    {
+        var after = await AssertFixKeeps(
+        [
+            new("Lib", "Types.cs", Usings + "[Verifiable] public readonly record struct A(int Low, int High) { [Invariant(\"Ordered.\")] public bool Ok() => Low <= High; }"),
+            new("App", "Probe.cs", Usings + """
+                [Verifiable] public static class Maker { public static int Make() { var a = new A(High: 9, Low: 2); var b = a with { Low = 3 }; return b.Low; } }
+                public static class Probe { public static string Run() => Maker.Make().ToString(); }
+                """),
+        ]);
+
+        Assert.Contains("new A(3, a.High)", Text(after), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task With_OnAClass_AndInsideAnotherWith_IsRewritten()
     {
         var after = await AssertFixKeeps(One(

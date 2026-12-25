@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using System.Runtime.Loader;
 using System.Threading;
 using System.Threading.Tasks;
@@ -41,11 +43,32 @@ internal static class RuledFormHarness
     private static CSharpCompilationOptions Options =>
         new(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
 
+    /// <summary>The properties of a checked build, so a consumer believes what a library records of its checks.</summary>
+    private static readonly AnalyzerConfigOptionsProvider CheckedBuild = new Properties(
+        ((string[])typeof(VerifiedBuildGenerator).GetField("RequiredProperties", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(obj: null)!)
+            .ToDictionary(p => "build_property." + p, _ => "", StringComparer.Ordinal));
+
+    private sealed class Properties(Dictionary<string, string> values) : AnalyzerConfigOptionsProvider
+    {
+        private readonly Values _values = new(values);
+
+        public override AnalyzerConfigOptions GlobalOptions => _values;
+
+        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => _values;
+
+        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => _values;
+
+        private sealed class Values(Dictionary<string, string> values) : AnalyzerConfigOptions
+        {
+            public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value) => values.TryGetValue(key, out value);
+        }
+    }
+
     private static List<SyntaxTree> Generate(CSharpCompilation compilation)
     {
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            [new TypeAliasGenerator().AsSourceGenerator(), new MapToGenerator().AsSourceGenerator(), new EntryGuardGenerator().AsSourceGenerator()],
-            parseOptions: Parse);
+            [new TypeAliasGenerator().AsSourceGenerator(), new MapToGenerator().AsSourceGenerator(), new EntryGuardGenerator().AsSourceGenerator(), new ContractMetadataGenerator().AsSourceGenerator(), new VerifiedBuildGenerator().AsSourceGenerator()],
+            parseOptions: Parse, optionsProvider: CheckedBuild);
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out _);
         return updated.SyntaxTrees.Except(compilation.SyntaxTrees).ToList();
     }
@@ -74,7 +97,7 @@ internal static class RuledFormHarness
         foreach (var (_, compilation, _) in Compile(sources))
         {
             var analyzed = await compilation
-                .WithAnalyzers([new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer(), new EntryGuardAnalyzer()])
+                .WithAnalyzers([new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer(), new EntryGuardAnalyzer()], new AnalyzerOptions([], CheckedBuild))
                 .GetAnalyzerDiagnosticsAsync().ConfigureAwait(false);
             errors.AddRange(compilation.GetDiagnostics().Concat(analyzed)
                 .Where(d => d.Severity == DiagnosticSeverity.Error)
@@ -88,7 +111,7 @@ internal static class RuledFormHarness
     internal static string Run(IReadOnlyList<Source> sources)
     {
         var context = new AssemblyLoadContext("probe", isCollectible: true);
-        var loaded = new Dictionary<string, System.Reflection.Assembly>(StringComparer.Ordinal);
+        var loaded = new Dictionary<string, Assembly>(StringComparer.Ordinal);
         context.Resolving += (_, name) => loaded.TryGetValue(name.Name!, out var found) ? found : null;
         foreach (var (name, compilation, _) in Compile(sources))
         {
