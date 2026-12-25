@@ -165,6 +165,8 @@ internal sealed partial class CfgSsaLowerer
         var targetType = objCreate.Type!;
         if (!_types.TryGetComposite(targetType, out var comp))
         {
+            CheckBuiltRules(objCreate.Constructor, new SmtTypedTerm(_types.GetDefaultTerm(targetType), targetType), gamma,
+                objCreate.Syntax, emitObligations);
             return new SmtTypedTerm(_types.GetDefaultTerm(targetType), targetType);
         }
 
@@ -204,6 +206,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (comp!.Fields.Count == 0)
         {
+            CheckBuiltRules(objCreate.Constructor, new SmtTypedTerm(comp.ConstructorName, targetType), gamma, objCreate.Syntax, emitObligations);
             return new SmtTypedTerm(comp.ConstructorName, targetType);
         }
 
@@ -212,6 +215,7 @@ internal sealed partial class CfgSsaLowerer
         var constructed = BindSsaValue("new_" + SmtTypeSystem.SymbolPart(targetType.Name),
             new SmtTypedTerm($"({comp.ConstructorName} {string.Join(" ", args)})", targetType));
         CheckConstrainedStructValidity(objCreate, constructed, gamma, emitObligations);
+        CheckBuiltRules(objCreate.Constructor, constructed, gamma, objCreate.Syntax, emitObligations);
         if (emitObligations && objCreate.Initializer is null && objCreate.Constructor is { } calledCtor && ctorArgs.All(a => a is not null))
         {
             AssumeConstructorEnsuresAtNew(calledCtor, ctorArgs.Select(a => a!).ToList(), constructed, gamma, objCreate.Syntax.GetLocation());

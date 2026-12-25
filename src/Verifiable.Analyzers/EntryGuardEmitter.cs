@@ -43,6 +43,9 @@ internal static class EntryGuardEmitter
     private static readonly SymbolDisplayFormat TypeFormat = SymbolDisplayFormat.FullyQualifiedFormat
         .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
 
+    /// <summary>The name of the construction check of a type with a rule (#366), in <see cref="ClassName"/>.</summary>
+    internal const string BuiltName = "Built";
+
     /// <summary>One file: the guards of the members of <see cref="Type"/> that call one.</summary>
     internal sealed record GuardFile(INamedTypeSymbol Type, string Hint, string Text, IReadOnlyList<GuardPlan> Guards);
 
@@ -145,6 +148,16 @@ internal static class EntryGuardEmitter
     {
         for (INamedTypeSymbol? cur = type; cur is not null; cur = cur.ContainingType)
         {
+            if (cur.IsFileLocal)
+            {
+                return $"`{cur.Name}` is file-local, so the generator cannot add the `{ClassName}` class to it from another file";
+            }
+
+            if (cur.GetMembers(ClassName).Any(m => m.Locations.Any(l => !VerifiableSymbolHelpers.IsEntryGuardOutput(l.SourceTree))))
+            {
+                return $"`{cur.Name}` has its own member named `{ClassName}`, so the generator cannot add its class of that name";
+            }
+
             if (cur.TypeKind is not (TypeKind.Class or TypeKind.Struct))
             {
                 return $"`{cur.Name}` is not a class, struct or record, so it cannot hold the generated `{ClassName}` class";
@@ -167,19 +180,74 @@ internal static class EntryGuardEmitter
     internal static List<GuardFile> Files(Compilation compilation, Func<SyntaxTree, CageEntrySettings> settingsOf, CancellationToken cancellationToken)
     {
         var files = new List<GuardFile>();
-        foreach (var (type, members) in MembersCallingGuards(compilation, cancellationToken))
+        var byType = MembersCallingGuards(compilation, cancellationToken);
+        var asking = TypesAskingForACheck(compilation, cancellationToken);
+        var uncalled = asking
+            .Where(type => !byType.Exists(e => SymbolEqualityComparer.Default.Equals(e.Type, type)))
+            .ToList();
+        byType.AddRange(uncalled.Select(type => (type, new List<IMethodSymbol>())));
+
+        foreach (var (type, members) in byType)
         {
             if (HolderProblem(type) is null)
             {
-                files.Add(File(compilation, type, members, settingsOf));
+                files.Add(File(compilation, type, members, settingsOf, asking.Contains(type, SymbolEqualityComparer.Default)));
             }
+        }
+
+        return WithDistinctHints(files);
+    }
+
+    /// <summary>Roslyn takes hint names that differ only in case for one, and then writes none of the files.</summary>
+    private static List<GuardFile> WithDistinctHints(List<GuardFile> files)
+    {
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < files.Count; i++)
+        {
+            var stem = files[i].Hint.Substring(0, files[i].Hint.Length - HintSuffix.Length);
+            var hint = files[i].Hint;
+            var number = 1;
+            while (!taken.Add(hint))
+            {
+                number++;
+                hint = stem + "." + number.ToString(CultureInfo.InvariantCulture) + HintSuffix;
+            }
+
+            files[i] = files[i] with { Hint = hint };
         }
 
         return files;
     }
 
+    /// <summary>
+    /// The types with an <c>[Invariant]</c> member whose source calls <c>VerifiableEntry.Built</c>: each gets a construction
+    /// check. A type that does not ask gets no code, and no problem of it is raised.
+    /// </summary>
+    private static List<INamedTypeSymbol> TypesAskingForACheck(Compilation compilation, CancellationToken cancellationToken)
+    {
+        var asking = new List<INamedTypeSymbol>();
+        foreach (var tree in compilation.SyntaxTrees.Where(t => t.GetText(cancellationToken).ToString().IndexOf(ClassName, StringComparison.Ordinal) >= 0))
+        {
+            var model = compilation.GetSemanticModel(tree);
+            var declarations = tree.GetRoot(cancellationToken).DescendantNodes().OfType<InvocationExpressionSyntax>()
+                .Where(c => c.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: BuiltName } && Verifiable.Shared.LeadingContractBlock.IsEntryGuardCallShape(c))
+                .Select(c => c.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault())
+                .OfType<TypeDeclarationSyntax>();
+            foreach (var declaration in declarations)
+            {
+                if (model.GetDeclaredSymbol(declaration, cancellationToken) is INamedTypeSymbol { IsStatic: false } type &&
+                    SmtTypeSystem.GetInvariantMembers(type).Count > 0 && !asking.Contains(type, SymbolEqualityComparer.Default))
+                {
+                    asking.Add(type);
+                }
+            }
+        }
+
+        return asking;
+    }
+
     /// <summary>The guard file of <paramref name="type"/> for <paramref name="members"/>.</summary>
-    internal static GuardFile File(Compilation compilation, INamedTypeSymbol type, IReadOnlyList<IMethodSymbol> members, Func<SyntaxTree, CageEntrySettings> settingsOf)
+    internal static GuardFile File(Compilation compilation, INamedTypeSymbol type, IReadOnlyList<IMethodSymbol> members, Func<SyntaxTree, CageEntrySettings> settingsOf, bool built)
     {
         var writer = new GuardWriter(compilation, type);
         var plans = new List<GuardPlan>();
@@ -200,6 +268,12 @@ internal static class EntryGuardEmitter
             plans.Add(plan);
         }
 
+        // A member whose guard would have the signature of the check keeps its guard: the type has no check then.
+        if (built && !plans.Exists(p => string.Equals(p.Name, BuiltName, StringComparison.Ordinal) && GuardParameterTypes(p).SequenceEqual([type], SymbolEqualityComparer.Default)))
+        {
+            writer.Built(SettingsOfType(type, settingsOf));
+        }
+
         return new GuardFile(type, HintName(type), writer.Text(), plans);
     }
 
@@ -212,6 +286,9 @@ internal static class EntryGuardEmitter
 
     private static CageEntrySettings SettingsOf(IMethodSymbol member, Func<SyntaxTree, CageEntrySettings> settingsOf) =>
         member.Locations.FirstOrDefault(l => l.IsInSource)?.SourceTree is { } tree ? settingsOf(tree) : default;
+
+    private static CageEntrySettings SettingsOfType(INamedTypeSymbol type, Func<SyntaxTree, CageEntrySettings> settingsOf) =>
+        type.Locations.FirstOrDefault(l => l.IsInSource)?.SourceTree is { } tree ? settingsOf(tree) : default;
 
     private static bool SameSignature(GuardPlan a, GuardPlan b) =>
         string.Equals(a.Name, b.Name, StringComparison.Ordinal) &&
@@ -250,6 +327,109 @@ internal static class EntryGuardEmitter
         private readonly Dictionary<CheckerKey, Checker> _checkers = [];
         private readonly List<Checker> _order = [];
         private readonly StringBuilder _guards = new();
+
+        private readonly StringBuilder _built = new();
+
+        /// <summary>
+        /// Writes the construction check (#366): what <see cref="BuiltChecks"/> lists of each stored part, one level down,
+        /// then the type's rules. It is compiled in every build, and throws what a broken alias throws, an
+        /// <see cref="System.ArgumentOutOfRangeException"/>.
+        /// </summary>
+        public void Built(CageEntrySettings settings)
+        {
+            var type = holder.ToDisplayString(TypeFormat);
+            var number = 0;
+            _built.Append("        /// <summary>Checks the value a constructor of this type has just built (#366): its parts, then its rules. A string part is not\n")
+                .Append("        /// checked for null: no proof assumes it (#268).</summary>\n")
+                .Append("        ").Append(Axiom).Append('\n')
+                .Append("        internal static void ").Append(BuiltName).Append('(').Append(type).Append(" v)\n        {\n");
+            foreach (var part in BuiltChecks.Parts(holder, settings))
+            {
+                if (FieldRead(holder, part.Field) is { } read)
+                {
+                    BuiltPartCheck(part, read, "p" + number++.ToString(CultureInfo.InvariantCulture));
+                }
+            }
+
+            foreach (var rule in SmtTypeSystem.GetInvariantMembers(holder))
+            {
+                var reason = SmtTypeSystem.GetInvariantDescription(rule)?.Trim();
+                BuiltRule(InvariantCall(holder, rule, "v"), rule.Name,
+                    "Invariant '" + rule.Name + "' failed on " + holder.Name + (string.IsNullOrEmpty(reason) ? "." : ": " + reason));
+            }
+
+            _built.Append("        }\n\n");
+        }
+
+        /// <summary>The checks of one stored part (<see cref="BuiltChecks"/>), read into the local <paramref name="local"/>.</summary>
+        private void BuiltPartCheck(BuiltPart part, string read, string local)
+        {
+            var name = CageEntryContract.FieldName(part.Field);
+            var path = "`" + holder.Name + "." + name + "` ";
+            _built.Append("            var ").Append(local).Append(" = ").Append(read).Append(";\n");
+            if (part.NotNull)
+            {
+                Check(local + " is null", name, path + CageEntryContract.StatementTail(CageEntryFact.NonNull, part.Type));
+            }
+
+            if (part.Optional)
+            {
+                _built.Append("            if (").Append(local).Append(" is not null)\n            {\n");
+            }
+
+            var nullable = !SymbolEqualityComparer.Default.Equals(part.Type, part.Field.Type);
+            var value = nullable ? local + ".GetValueOrDefault()" : local;
+            ValueChecks(part, value, name, path);
+            if (part.Optional)
+            {
+                _built.Append("            }\n");
+            }
+        }
+
+        private void ValueChecks(BuiltPart part, string value, string name, string path)
+        {
+            var type = part.Type;
+            if (part.DeclaredEnum)
+            {
+                Check("!global::System.Enum.IsDefined<" + type.ToDisplayString(TypeFormat) + ">(" + value + ")",
+                    name, path + CageEntryContract.StatementTail(CageEntryFact.ClosedEnum, type));
+            }
+
+            if (part.InitializedArray)
+            {
+                Check(value + ".IsDefault", name, path + CageEntryContract.StatementTail(CageEntryFact.NonDefaultArray, type, fromMember: true));
+            }
+
+            if (!part.Rules)
+            {
+                return;
+            }
+
+            if (SmtTypeSystem.TryGetIsValidMethod(type, out _))
+            {
+                BuiltRule(IsValidCall(type, value), name, path + CageEntryContract.StatementTail(CageEntryFact.TypeRule, type));
+                return;
+            }
+
+            foreach (var rule in SmtTypeSystem.GetInvariantMembers(type))
+            {
+                BuiltRule(InvariantCall(type, rule, value), name, path + CageEntryContract.StatementTail(CageEntryFact.Invariant, type));
+            }
+        }
+
+        private static string Refused(string rule, string message, string inner) =>
+            "global::Verifiable.Contracts.ConstructionCheck.Refused(" + Literal(rule) + ", " + Literal(message) + ", " + inner + ")";
+
+        private void Check(string broken, string rule, string message) =>
+            _built.Append("            if (").Append(broken).Append(") { throw ").Append(Refused(rule, message, "null")).Append("; }\n");
+
+        /// <summary>A rule, which throws when it is false or cannot be evaluated.</summary>
+        private void BuiltRule(string condition, string rule, string message) =>
+            _built.Append("            {\n                bool ok;\n")
+                .Append("                try { ok = ").Append(condition).Append("; }\n")
+                .Append("                catch (global::System.Exception e) { throw ").Append(Refused(rule, message, "e")).Append("; }\n")
+                .Append("                if (!ok) { throw ").Append(Refused(rule, message, "null")).Append("; }\n")
+                .Append("            }\n");
 
         /// <summary>Plans the guard of <paramref name="member"/>: the checkers of its receiver and parameters.</summary>
         public GuardPlan Plan(IMethodSymbol member, CageEntrySettings settings)
@@ -591,8 +771,17 @@ internal static class EntryGuardEmitter
         public string Text()
         {
             var body = new StringBuilder();
-            body.Append(_guards);
+            body.Append(_guards).Append(_built);
             var checkers = _order.Where(c => c.Emitted).ToList();
+
+            // The construction check is compiled in every build, so what it reads through the helpers is too.
+            var built = _built.ToString();
+            var helpersAlways = built.Contains("Rule(") && built.Contains(", typeof(") || built.Contains("Field<") || built.Contains("IsValid(typeof(");
+            if (helpersAlways)
+            {
+                body.Append(Helpers);
+            }
+
             if (checkers.Count > 0)
             {
                 body.Append("#if ").Append(Symbol).Append('\n');
@@ -601,7 +790,7 @@ internal static class EntryGuardEmitter
                     WriteChecker(body, checker);
                 }
 
-                body.Append(Helpers).Append("#endif\n");
+                body.Append(helpersAlways ? string.Empty : Helpers).Append("#endif\n");
             }
 
             return Wrap(body.ToString());
@@ -813,12 +1002,13 @@ internal static class EntryGuardEmitter
             // Through the property only when its getter is the compiler's (it returns the field): a getter with a body is code
             // the guard does not own, so the field is read directly.
             if (field.AssociatedSymbol is IPropertySymbol { IsIndexer: false, IsVirtual: false, IsOverride: false, IsAbstract: false, GetMethod: { } getter } property &&
+                !IsObsolete(property) &&
                 IsCompilerGetter(getter) && compilation.IsSymbolAccessibleWithin(getter, holder, type))
             {
                 return "v." + Identifier(property.Name);
             }
 
-            if (field.AssociatedSymbol is null && compilation.IsSymbolAccessibleWithin(field, holder, type))
+            if (field.AssociatedSymbol is null && !IsObsolete(field) && compilation.IsSymbolAccessibleWithin(field, holder, type))
             {
                 return "v." + Identifier(field.Name);
             }
@@ -837,7 +1027,7 @@ internal static class EntryGuardEmitter
         private void WriteRule(StringBuilder text, CageEntryFact fact, ITypeSymbol type)
         {
             var tail = Literal(CageEntryContract.StatementTail(fact, type));
-            var condition = fact == CageEntryFact.TypeRule ? IsValidCall(type) : string.Join(" && ", SmtTypeSystem.GetInvariantMembers(type).Select(m => InvariantCall(type, m)));
+            var condition = fact == CageEntryFact.TypeRule ? IsValidCall(type, "v") : string.Join(" && ", SmtTypeSystem.GetInvariantMembers(type).Select(m => InvariantCall(type, m, "v")));
             text.Append("            try { if (!(").Append(condition).Append(")) { w.Fail(p, ").Append(tail).Append("); } }\n")
                 .Append("            catch (global::Verifiable.Contracts.PreconditionViolationException) { throw; }\n")
                 .Append("            catch (global::System.Exception e) { w.Fail(p, ").Append(tail).Append(", e); }\n");
@@ -847,28 +1037,31 @@ internal static class EntryGuardEmitter
         /// The call of the type rule of <paramref name="type"/>: its <c>IsValid</c> that takes the underlying value, directly, or
         /// through reflection by that exact signature (another <c>IsValid</c> may overload it) when the guard may not call it.
         /// </summary>
-        private string IsValidCall(ITypeSymbol type)
+        private string IsValidCall(ITypeSymbol type, string v)
         {
             var display = type.ToDisplayString(TypeFormat);
-            if (SmtTypeSystem.TryGetIsValidMethod(type, out var isValid) && isValid is not null && compilation.IsSymbolAccessibleWithin(isValid, holder))
+            if (SmtTypeSystem.TryGetIsValidMethod(type, out var isValid) && isValid is not null && !IsObsolete(isValid) && compilation.IsSymbolAccessibleWithin(isValid, holder))
             {
-                return display + ".IsValid(v.Value)";
+                return display + ".IsValid(" + v + ".Value)";
             }
 
             SmtTypeSystem.TryGetConstrainedUnderlying(type, out var underlying);
-            var signature = underlying is not null && IsNameable(underlying) ? "typeof(" + underlying.ToDisplayString(TypeFormat) + ")" : "v.Value.GetType()";
-            return "IsValid(typeof(" + display + "), " + signature + ", v.Value)";
+            var signature = underlying is not null && IsNameable(underlying) ? "typeof(" + underlying.ToDisplayString(TypeFormat) + ")" : v + ".Value.GetType()";
+            return "IsValid(typeof(" + display + "), " + signature + ", " + v + ".Value)";
         }
 
-        private string InvariantCall(ITypeSymbol type, ISymbol member)
+        private string InvariantCall(ITypeSymbol type, ISymbol member, string v)
         {
-            if (compilation.IsSymbolAccessibleWithin(member, holder, type))
+            if (!IsObsolete(member) && compilation.IsSymbolAccessibleWithin(member, holder, type))
             {
-                return member is IMethodSymbol ? "v." + Identifier(member.Name) + "()" : "v." + Identifier(member.Name);
+                return v + "." + Identifier(member.Name) + (member is IMethodSymbol ? "()" : string.Empty);
             }
 
-            return "Rule(v, typeof(" + member.ContainingType.ToDisplayString(TypeFormat) + "), " + Literal(member.MetadataName) + ", " + (member is IPropertySymbol ? "true" : "false") + ")";
+            return "Rule(" + v + ", typeof(" + member.ContainingType.ToDisplayString(TypeFormat) + "), " + Literal(member.MetadataName) + ", " + (member is IPropertySymbol ? "true" : "false") + ")";
         }
+
+        private static bool IsObsolete(ISymbol member) =>
+            member.GetAttributes().Any(a => string.Equals(a.AttributeClass?.Name, "ObsoleteAttribute", StringComparison.Ordinal));
 
         /// <summary>A C# string literal of <paramref name="text"/>.</summary>
         private static string Literal(string text) => SymbolDisplay.FormatLiteral(text, quote: true);

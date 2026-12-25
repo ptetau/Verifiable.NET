@@ -188,12 +188,27 @@ internal static class LeadingContractBlock
         statement.Parent is BlockSyntax { Parent: BaseMethodDeclarationSyntax or AccessorDeclarationSyntax } block &&
         LeadingEntryGuard(block) == statement;
 
-    /// <summary>The statements of <paramref name="body"/> after its leading entry guard call, if it has one: all of them otherwise.</summary>
+    /// <summary>
+    /// Whether <paramref name="statement"/> is shaped like the construction check of a constructor (#366): a call of
+    /// <c>VerifiableEntry.Built</c> as its last statement. <c>VER009</c> holds such a call to the generated check.
+    /// </summary>
+    public static bool IsTrailingConstructionCheck(StatementSyntax statement) =>
+        statement is ExpressionStatementSyntax { Expression: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Built" } } invocation } &&
+        IsEntryGuardCallShape(invocation) &&
+        statement.Parent is BlockSyntax { Parent: ConstructorDeclarationSyntax } block && block.Statements.Last() == statement;
+
+    /// <summary>
+    /// The statements of <paramref name="body"/> but its leading entry guard call and a constructor's trailing construction
+    /// check, neither of which changes anything.
+    /// </summary>
     public static IEnumerable<StatementSyntax> StatementsAfterEntryGuard(BlockSyntax body)
     {
         for (var i = LeadingEntryGuard(body) is null ? 0 : 1; i < body.Statements.Count; i++)
         {
-            yield return body.Statements[i];
+            if (!IsTrailingConstructionCheck(body.Statements[i]))
+            {
+                yield return body.Statements[i];
+            }
         }
     }
 
@@ -203,7 +218,7 @@ internal static class LeadingContractBlock
 
     /// <summary>Whether <paramref name="body"/> is a block with no statement but its leading entry guard call, if it has one.</summary>
     public static bool IsEmptyAfterEntryGuard(BlockSyntax? body) =>
-        body is not null && body.Statements.Count == (LeadingEntryGuard(body) is null ? 0 : 1);
+        body is not null && !StatementsAfterEntryGuard(body).Any();
 
     private static bool IsSpecStatement(
         StatementSyntax stmt,

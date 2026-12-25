@@ -389,6 +389,14 @@ partial class ContractMetadataGenerator
             return true;
         }
 
+        // A constructor that ends with its construction check (#366) throws unless the type's rules hold, and no entry says
+        // so to a caller: it is not recorded, so another assembly's `new` is refused. What chains into it follows.
+        if (method.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is ConstructorDeclarationSyntax { Body.Statements: { Count: > 0 } statements } &&
+                LeadingContractBlock.IsTrailingConstructionCheck(statements[statements.Count - 1])))
+        {
+            return false;
+        }
+
         if (context.HasHandWrittenMetadata || context.IsPosingAsGenerated(method) || HasNoCheckedBody(method))
         {
             return false;
