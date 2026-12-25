@@ -119,8 +119,7 @@ internal sealed partial class RuledFormRewrite
                 _type.InstanceConstructors.All(c => c.DeclaringSyntaxReferences.All(r => r.GetSyntax(_cancel) is ConstructorDeclarationSyntax));
         }
 
-        return !_positional.ParameterList!.ContainsDirectives && PartsCanBeWritten(compilation) && NothingAsksForTheOldShape() &&
-            JsonReadsAndWritesTheSame() && NoAttributeNamesAParameter(compilation);
+        return !_positional.ParameterList!.ContainsDirectives && PartsCanBeWritten(compilation) && ReadsAsBefore(compilation);
     }
 
     /// <summary>Whether each part can have a property and a constructor parameter of its own.</summary>

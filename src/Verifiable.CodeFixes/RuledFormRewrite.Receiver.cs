@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -42,7 +43,7 @@ internal sealed partial class RuledFormRewrite
         return !CanChangeElsewhere(model, symbol);
     }
 
-    private bool Writes(SemanticModel model, SyntaxNode node, ISymbol symbol) =>
+    private static bool Writes(SemanticModel model, SyntaxNode node, ISymbol symbol) =>
         model.AnalyzeDataFlow(node) is not { Succeeded: true } flow || flow.WrittenInside.Contains(symbol, SymbolEqualityComparer.Default);
 
     /// <summary>Whether computing <paramref name="value"/> may run code, or write something.</summary>
@@ -62,9 +63,7 @@ internal sealed partial class RuledFormRewrite
     {
         var inert = operation switch
         {
-            ILiteralOperation or ILocalReferenceOperation or IParameterReferenceOperation or IFieldReferenceOperation or
-                IInstanceReferenceOperation or IDefaultValueOperation or ITypeOfOperation or INameOfOperation or
-                IParenthesizedOperation or IConditionalOperation or ICoalesceOperation or ITupleOperation => true,
+            _ when IsARead(operation) || IsAChoice(operation) => true,
             IConversionOperation conversion => conversion.OperatorMethod is null,
             IUnaryOperation unary => unary.OperatorMethod is null,
             // Joining a string with something else calls its ToString.
@@ -76,19 +75,31 @@ internal sealed partial class RuledFormRewrite
         return inert && operation.ChildOperations.All(IsInert);
     }
 
+    private static readonly OperationKind[] Reads =
+    [
+        OperationKind.Literal, OperationKind.LocalReference, OperationKind.ParameterReference, OperationKind.FieldReference,
+        OperationKind.InstanceReference, OperationKind.DefaultValue, OperationKind.TypeOf, OperationKind.NameOf,
+    ];
+
+    private static bool IsARead(IOperation operation) => Array.IndexOf(Reads, operation.Kind) >= 0;
+
+    private static bool IsAChoice(IOperation operation) =>
+        operation.Kind is OperationKind.Parenthesized or OperationKind.Conditional or OperationKind.Coalesce or OperationKind.Tuple;
+
     /// <summary>Not null by the nullable flow state, and never given a value the code only says is not null.</summary>
     private bool IsKnownNotNull(SemanticModel model, ExpressionSyntax receiver, ISymbol symbol) =>
         model.GetNullableContext(receiver.SpanStart).HasFlag(NullableContext.Enabled) &&
         model.GetTypeInfo(receiver, _cancel).Nullability.FlowState == NullableFlowState.NotNull &&
         !receiver.SyntaxTree.GetRoot(_cancel).DescendantNodes()
-            .Where(n => n.IsKind(SyntaxKind.SuppressNullableWarningExpression))
-            .Any(n => n.Parent switch
-            {
-                EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax declarator } =>
-                    SymbolEqualityComparer.Default.Equals(model.GetDeclaredSymbol(declarator, _cancel), symbol),
-                AssignmentExpressionSyntax assignment => SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(assignment.Left, _cancel).Symbol, symbol),
-                _ => false,
-            });
+            .Any(n => n.IsKind(SyntaxKind.SuppressNullableWarningExpression) && IsAssignedTo(model, n, symbol));
+
+    private bool IsAssignedTo(SemanticModel model, SyntaxNode value, ISymbol symbol) => value.Parent switch
+    {
+        EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax declarator } =>
+            SymbolEqualityComparer.Default.Equals(model.GetDeclaredSymbol(declarator, _cancel), symbol),
+        AssignmentExpressionSyntax assignment => SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(assignment.Left, _cancel).Symbol, symbol),
+        _ => false,
+    };
 
     /// <summary>
     /// Whether code that runs while a value is computed could reach <paramref name="symbol"/>: a lambda, local function or

@@ -30,7 +30,14 @@ internal sealed partial class RuledFormRewrite
         {
             var before = await ErrorsAsync(_project.Solution.GetProject(id)!).ConfigureAwait(false);
             var after = await ErrorsAsync(changed.GetProject(id)!).ConfigureAwait(false);
-            if (after.GroupBy(e => e, StringComparer.Ordinal).Any(g => g.Count() > before.Count(e => string.Equals(e, g.Key, StringComparison.Ordinal))))
+
+            // Each error there was accounts for one like it now.
+            foreach (var error in before)
+            {
+                after.Remove(error);
+            }
+
+            if (after.Count > 0)
             {
                 return false;
             }
@@ -84,6 +91,9 @@ internal sealed partial class RuledFormRewrite
 
     private static bool IsMarked(ISymbol symbol, string attribute) =>
         symbol.GetAttributes().Any(a => string.Equals(a.AttributeClass?.Name, attribute + "Attribute", StringComparison.Ordinal));
+
+    private bool ReadsAsBefore(Compilation compilation) =>
+        NothingAsksForTheOldShape() && JsonReadsAndWritesTheSame() && NoAttributeNamesAParameter(compilation);
 
     /// <summary>
     /// JSON reads a struct through its parameterless constructor, and after the fix through the marked one; it reads a

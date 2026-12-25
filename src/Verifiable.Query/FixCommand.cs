@@ -130,8 +130,12 @@ internal static class FixCommand
     /// </summary>
     private static string? Unread(Compilation compilation, Diagnostic diagnostic)
     {
-        if (diagnostic.Id != "VER010" || diagnostic.Location.SourceTree is not { } tree ||
-            tree.GetRoot().FindNode(diagnostic.Location.SourceSpan).FirstAncestorOrSelf<TypeDeclarationSyntax>() is not { } declaration ||
+        if (!string.Equals(diagnostic.Id, "VER010", StringComparison.Ordinal) || diagnostic.Location.SourceTree is not { } tree)
+        {
+            return null;
+        }
+
+        if (tree.GetRoot().FindNode(diagnostic.Location.SourceSpan).FirstAncestorOrSelf<TypeDeclarationSyntax>() is not { } declaration ||
             compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration) is not { } type || !IsSeenOutside(type))
         {
             return null;
@@ -142,7 +146,7 @@ internal static class FixCommand
 
     private static bool IsSeenOutside(INamedTypeSymbol type)
     {
-        if (type.ContainingAssembly.GetAttributes().Any(a => a.AttributeClass?.Name == "InternalsVisibleToAttribute"))
+        if (type.ContainingAssembly.GetAttributes().Any(a => string.Equals(a.AttributeClass?.Name, "InternalsVisibleToAttribute", StringComparison.Ordinal)))
         {
             return true;
         }

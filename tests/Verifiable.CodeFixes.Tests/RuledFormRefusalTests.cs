@@ -59,28 +59,28 @@ public class RuledFormRefusalTests
     public async Task TheFixIsNotOffered(string types, string probe)
     {
         var before = One(types, probe);
-        var errors = await ErrorsAsync(before);
+        var errors = await ErrorsAsync(before).ConfigureAwait(true);
         Assert.True(errors.Count == 0, string.Join('\n', errors));
-        var (reports, after) = await FixAsync(before);
+        var (reports, after) = await FixAsync(before).ConfigureAwait(true);
         Assert.Equal(1, reports);
         Assert.True(after is null, after is null ? "" : string.Join('\n', after.Select(s => s.Text)));
     }
 
     private static async Task<string> AssertFixKeeps(List<Source> before)
     {
-        var errors = await ErrorsAsync(before);
+        var errors = await ErrorsAsync(before).ConfigureAwait(false);
         Assert.True(errors.Count == 0, string.Join('\n', errors));
         var after = before;
-        while ((await FixAsync(after)).Fixed is { } next)
+        while ((await FixAsync(after).ConfigureAwait(false)).Fixed is { } next)
         {
             after = next;
         }
 
         Assert.NotSame(before, after);
-        errors = await ErrorsAsync(after);
+        errors = await ErrorsAsync(after).ConfigureAwait(false);
         Assert.True(errors.Count == 0, string.Join('\n', errors));
         Assert.Equal(Run(before), Run(after));
-        Assert.Equal(0, (await FixAsync(after)).Reports);
+        Assert.Equal(0, (await FixAsync(after).ConfigureAwait(false)).Reports);
         return string.Join('\n', after.Select(s => s.Text));
     }
 
@@ -89,7 +89,7 @@ public class RuledFormRefusalTests
     {
         var text = await AssertFixKeeps(One(
             "[Verifiable] public readonly record struct A<T>(T Item, int Count) { [Invariant(\"Some.\")] public bool Ok() => Count >= 0; }",
-            "o.Add(new A<int>(Item: 1, Count: 2)); o.Add(new A<string>(Count: 3, Item: \"x\"));"));
+            "o.Add(new A<int>(Item: 1, Count: 2)); o.Add(new A<string>(Count: 3, Item: \"x\"));")).ConfigureAwait(true);
 
         Assert.Contains("new A<int>(item: 1, count: 2)", text, StringComparison.Ordinal);
     }
@@ -99,7 +99,7 @@ public class RuledFormRefusalTests
     {
         var text = await AssertFixKeeps(One(
             "[Verifiable] public readonly record struct A(int Value, [CallerArgumentExpression(\"Value\")] string? Text = null, [CallerArgumentExpression(nameof(Value))] string? Again = null) { [Invariant(\"Low.\")] public bool Ok() => Value >= 0; }",
-            "var z = 3; var a = new A(z + 1); o.Add(a); o.Add(a with { Value = z * 2 });"));
+            "var z = 3; var a = new A(z + 1); o.Add(a); o.Add(a with { Value = z * 2 });")).ConfigureAwait(true);
 
         Assert.DoesNotContain("CallerArgumentExpression(\"Value\")", text, StringComparison.Ordinal);
     }
@@ -112,7 +112,7 @@ public class RuledFormRefusalTests
     public async Task Json_WithMissingMembers_ReadsAndWritesAsBefore(string declaration) =>
         await AssertFixKeeps(One(
             $"[Verifiable] public {declaration} {{ [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }}",
-            Read.Replace("Deserialize(json, TYPE)", "Deserialize<A>(json)").Replace("Serialize(a, TYPE)", "Serialize(a)")));
+            Read.Replace("Deserialize(json, TYPE)", "Deserialize<A>(json)", StringComparison.Ordinal).Replace("Serialize(a, TYPE)", "Serialize(a)", StringComparison.Ordinal))).ConfigureAwait(true);
 
     [Theory]
     [InlineData("readonly record struct A(int Low, int High = 0, string? Name = null)")]
@@ -120,14 +120,14 @@ public class RuledFormRefusalTests
     public async Task ASourceGeneratedJsonContext_ReadsAndWritesAsBefore(string declaration) =>
         await AssertFixKeeps(One(
             $"[Verifiable] public {declaration} {{ [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }} [JsonSerializable(typeof(A))] public partial class Ctx : JsonSerializerContext {{ }}",
-            Read.Replace("Deserialize(json, TYPE)", "Deserialize(json, Ctx.Default.A)").Replace("Serialize(a, TYPE)", "Serialize((A)a, Ctx.Default.A)")));
+            Read.Replace("Deserialize(json, TYPE)", "Deserialize(json, Ctx.Default.A)", StringComparison.Ordinal).Replace("Serialize(a, TYPE)", "Serialize((A)a, Ctx.Default.A)", StringComparison.Ordinal))).ConfigureAwait(true);
 
     [Fact]
     public async Task ValuesThatRunCode_AreRewritten_WhereNothingCanChangeTheReceiver()
     {
         var text = await AssertFixKeeps(One(
             Sealed,
-            "var a = new A(1, 2); Func<int> read = () => a.Low; o.Add(a with { Low = N(\"x\", 4) }); o.Add(read()); var b = a; b = new A(5, 6); o.Add(b with { High = read() });"));
+            "var a = new A(1, 2); Func<int> read = () => a.Low; o.Add(a with { Low = N(\"x\", 4) }); o.Add(read()); var b = a; b = new A(5, 6); o.Add(b with { High = read() });")).ConfigureAwait(true);
 
         Assert.DoesNotContain(" with {", text, StringComparison.Ordinal);
     }
