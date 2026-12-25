@@ -30,7 +30,6 @@
     <Compile Include="..\Verifiable.Analyzers\Bcl\BclTrust.cs" Link="Shared\Bcl\BclTrust.cs" />
     <Compile Include="..\Verifiable.Analyzers\CheckedCodeRules.cs" Link="Shared\CheckedCodeRules.cs" />
     <Compile Include="..\Verifiable.Analyzers\ConstructionSets.cs" Link="Shared\ConstructionSets.cs" />
-    <Compile Include="..\Verifiable.Analyzers\ConstructionChecks.cs" Link="Shared\ConstructionChecks.cs" />
     <Compile Include="..\Verifiable.Analyzers\ConstructorAssignment.cs" Link="Shared\ConstructorAssignment.cs" />
     <Compile Include="..\Verifiable.Analyzers\StorageAnalysis.Setting.cs" Link="Shared\StorageAnalysis.Setting.cs" />
     <Compile Include="..\Verifiable.Analyzers\StorageAnalysis.Defaults.cs" Link="Shared\StorageAnalysis.Defaults.cs" />

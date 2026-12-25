@@ -956,13 +956,15 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         sb.Append(b).AppendLine("    }");
         sb.AppendLine();
 
-        var creation = $"new {shape.TargetGlobalName}({string.Join(", ", ctorVarNames)})";
+        sb.Append(b).Append("    var candidate = new ").Append(shape.TargetGlobalName).Append('(')
+            .Append(string.Join(", ", ctorVarNames)).Append(')');
         if (initAssignments.Count > 0)
         {
-            creation += " { " + string.Join(", ", initAssignments.Select(a => $"{a.PropName} = {a.VarName}")) + " }";
+            sb.Append(" { ")
+                .Append(string.Join(", ", initAssignments.Select(a => $"{a.PropName} = {a.VarName}")))
+                .Append(" }");
         }
-
-        EmitCandidate(sb, b, shape, creation);
+        sb.AppendLine(";");
 
         EmitInvariantChecks(sb, b, shape);
 
@@ -977,33 +979,6 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             .AppendLine(">.Ok(candidate);");
         sb.Append(b).AppendLine("}");
         sb.Append(indent).AppendLine("}");
-    }
-
-    /// <summary>
-    /// The value the gate builds. A type with a rule may refuse it in its constructor (its construction check, #366):
-    /// that is a violation of the input, reported like a broken rule, not a failure of the gate.
-    /// </summary>
-    private static void EmitCandidate(StringBuilder sb, string b, GateModel shape, string creation)
-    {
-        if (shape.InvariantMembers.Count == 0)
-        {
-            sb.Append(b).Append("    var candidate = ").Append(creation).AppendLine(";");
-            return;
-        }
-
-        sb.Append(b).Append("    ").Append(shape.TargetGlobalName).AppendLine(" candidate;");
-        sb.Append(b).AppendLine("    try");
-        sb.Append(b).AppendLine("    {");
-        sb.Append(b).Append("        candidate = ").Append(creation).AppendLine(";");
-        sb.Append(b).AppendLine("    }");
-        sb.Append(b).AppendLine("    catch (global::System.ArgumentException __ver_refused) when (__ver_refused.Data[\"Verifiable.Rule\"] is string)");
-        sb.Append(b).AppendLine("    {");
-        sb.Append(b).Append("        __ver_violations.Add(new global::Verifiable.Contracts.ContractViolation(string.IsNullOrEmpty(path) ? ")
-            .Append(TypeRefHelper.EscapeStringLiteral(shape.ShortName))
-            .AppendLine(" : path, (string)__ver_refused.Data[\"Verifiable.Rule\"]!, __ver_refused.Message));");
-        sb.Append(b).Append("        return global::Verifiable.Contracts.MarshalResult<").Append(shape.TargetGlobalName)
-            .AppendLine(">.Fail(global::System.Collections.Immutable.ImmutableArray.CreateRange(__ver_violations));");
-        sb.Append(b).AppendLine("    }");
     }
 
     private static void EmitInvariantChecks(StringBuilder sb, string b, GateModel shape)

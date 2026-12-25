@@ -407,7 +407,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     private static ExportedEntry WithArithmeticMode(Compilation compilation, ExportedEntry entry)
     {
         // A marker entry (a model's shape, or which members the build checked) holds no arithmetic.
-        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" or ConstructionChecks.Kind || IsCheckedCodeKind(entry.Kind))
+        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" || IsCheckedCodeKind(entry.Kind))
         {
             return entry;
         }
@@ -469,8 +469,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
 
             var rules = ExtractTypeRuleEntries(model, td, type, allowInternal);
             var construction = ExtractConstructionEntries(model, td, type, allowInternal);
-            var checkedEntries = CheckedEntries(type, allowInternal, checkedOnlyIn)
-                .AddRange(checkedOnlyIn is null ? ConstructionCheckEntries(model.Compilation, type, allowInternal) : []);
+            var checkedEntries = CheckedEntries(type, allowInternal, checkedOnlyIn);
             return construction.IsDefaultOrEmpty && checkedEntries.IsEmpty
                 ? rules
                 : new ExtractResult(rules.Entries.AddRange(construction).AddRange(checkedEntries), rules.Problems);

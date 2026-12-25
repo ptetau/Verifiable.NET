@@ -261,34 +261,43 @@ public class RuledConstructionTests
             [Verifiable] public static class Maker { public static int Make() { var d = new Account(3); return d.Plus(0); } }
             """));
 
+    /// <summary>
+    /// A library records no constructor that ends with the check as checked, nor one that chains into it, so a proved
+    /// caller in another assembly is refused rather than proved to create a value it throws on. What the library proved
+    /// about its own <c>new</c> still holds.
+    /// </summary>
     [Theory]
-    [InlineData("new Account(-1, new Name(1))", "public", "VER102")]
-    [InlineData("new Account(1, new Name(1))", "public", "")]
-    [InlineData("new Account(1, new Name(1))", "private", "cannot read")]
-    public async Task ACreationInAnotherAssembly_ShowsTheCheckPasses(string creation, string access, string expected)
+    [InlineData("public static int Make() { var made = new Account(1); return 1; }", "'Account.Account(int)'")]
+    [InlineData("public static int Make() { var made = new Derived(); return 1; }", "'Derived.Derived()'")]
+    [InlineData("public static int Make() { var made = new Mine(); return 1; }", "VER")]
+    [InlineData("public static int Make() { var made = new Implicit(); return 1; }", "VER")]
+    [InlineData("public static int Make() { var made = Account.Zero(); return 1; }", "")]
+    public async Task ACreationInAnotherAssembly_IsRefused(string member, string expected)
     {
-        var library = $$"""
+        const string library = """
             using Verifiable.Contracts;
-            [Verifiable] public sealed record Name(int Length);
-            [Verifiable] public sealed partial record Account
+            [Verifiable] public partial record Account
             {
-                public Account(int balance, Name owner) { Balance = balance; Owner = owner; VerifiableEntry.Built(this); }
+                public Account(int balance) { Balance = balance; VerifiableEntry.Built(this); }
                 public int Balance { get; }
-                {{access}} Name Owner { get; }
                 [Invariant("A balance is never negative.")] public bool Funded() => Balance >= 0;
+                public static Account Zero() => new Account(0);
             }
+            [Verifiable] public sealed record Derived : Account { public Derived() : base(-1) { } }
+            [Verifiable] public partial record Base { public Base() { VerifiableEntry.Built(this); } public int Low { get; } [Invariant("x")] public bool Positive() => Low > 0; }
             """;
-        var (errors, compiled) = await Check(library, assembly: "Lib");
+        var (errors, compiled) = await Check(library.Replace("public Derived() : base(-1)", "public Derived() : base(1)", StringComparison.Ordinal), assembly: "Lib");
         Assert.Equal("", errors);
         using var image = new MemoryStream();
         Assert.True(compiled.Emit(image).Success);
 
-        var app = "using Verifiable.Contracts; [Verifiable] public static class Maker { public static int Make() { var made = " + creation + "; return 1; } }";
+        var app = "using Verifiable.Contracts; [Verifiable] public sealed record Mine : Base { public Mine() : base() { } } " +
+            "[Verifiable] public sealed record Implicit : Base { } [Verifiable] public static class Maker { " + member + " }";
         var outcome = (await Check(app, assembly: "App", libraries: MetadataReference.CreateFromImage(image.ToArray()))).Errors;
 
         if (expected.Length == 0)
         {
-            Assert.True(outcome.Length == 0, outcome);
+            Assert.DoesNotContain("Maker.", outcome, StringComparison.Ordinal);
         }
         else
         {
@@ -407,15 +416,4 @@ public class RuledConstructionTests
         AssertRefused(Run(source + Probe($"return System.Text.Json.JsonSerializer.Deserialize<Account>({json});")), "Funded", "never negative");
     }
 
-    [Theory]
-    [InlineData("new RawAccount { Id = 1, Balance = -1 }", "Funded")]
-    [InlineData("new RawAccount { Id = 1, Balance = 1 }", "")]
-    public void AGate_ReportsTheRefusalAsAViolation(string raw, string rule)
-    {
-        var source = Account + "public static class Service { [InboundPort] public static Account Accept(Account account) => account; }\n" +
-            Probe($"var result = ServicePort.Accept({raw}); return result.IsValid ? \"\" : string.Join(',', System.Linq.Enumerable.Select(result.Violations, v => v.Predicate + \": \" + v.Message));");
-        var outcome = Assert.IsType<string>(Run(source));
-        Assert.StartsWith(rule, outcome, StringComparison.Ordinal);
-        Assert.Equal(rule.Length == 0, outcome.Length == 0);
-    }
 }

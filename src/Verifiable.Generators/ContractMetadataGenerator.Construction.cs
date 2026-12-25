@@ -46,28 +46,6 @@ partial class ContractMetadataGenerator
     /// <summary>The stored members a type declares, and whether it holds state other assemblies cannot see.</summary>
     private sealed record TypeState(List<StoredMember> Members, bool HasHiddenState);
 
-    /// <summary>
-    /// A <c>Builds</c> entry for each constructor of <paramref name="type"/> that runs a construction check (#366), itself or
-    /// one it chains into, so that a creation in another assembly shows the check passes or is refused.
-    /// </summary>
-    private static IEnumerable<ExportedEntry> ConstructionCheckEntries(Compilation compilation, INamedTypeSymbol type, bool allowInternal)
-    {
-        if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct) || !IsExternallyExportable(type, allowInternal))
-        {
-            yield break;
-        }
-
-        foreach (var ctor in type.InstanceConstructors)
-        {
-            var run = IsAccessibilityExportable(ctor.DeclaredAccessibility, allowInternal) ? ConstructionChecks.Of(compilation, ctor) : ConstructionCheckRun.None;
-            if (run != ConstructionCheckRun.None && ctor.GetDocumentationCommentId() is { Length: > 0 } id)
-            {
-                var chained = run == ConstructionCheckRun.Chained ? "its constructor chains into one that ends with the check" : null;
-                yield return new ExportedEntry(id, ConstructionChecks.Kind, MarkerExpression, null, 0, CheckedTree, chained, ConstructionChecks.Names(type));
-            }
-        }
-    }
-
     private static ImmutableArray<ExportedEntry> ExtractConstructionEntries(
         SemanticModel model,
         TypeDeclarationSyntax td,
@@ -563,7 +541,7 @@ partial class ContractMetadataGenerator
         if (decl.Body is { } body)
         {
             expressions = new List<ExpressionSyntax>();
-            foreach (var statement in body.Statements.Where(s => !LeadingContractBlock.IsTrailingConstructionCheck(s)))
+            foreach (var statement in body.Statements)
             {
                 if (statement is not ExpressionStatementSyntax es)
                 {

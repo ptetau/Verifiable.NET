@@ -329,15 +329,16 @@ internal static class EntryGuardEmitter
         private readonly StringBuilder _built = new();
 
         /// <summary>
-        /// Writes the construction check (#366): each stored part of the type, one level down (not null where its type says
-        /// so, not a <see langword="default"/> that breaks its type, a declared enum member), then the type's rules. It is compiled in
-        /// every build, and throws what a broken alias throws, an <c>ArgumentOutOfRangeException</c>.
+        /// Writes the construction check (#366): what <see cref="BuiltChecks"/> lists of each stored part, one level down,
+        /// then the type's rules. It is compiled in every build, and throws what a broken alias throws, an
+        /// <see cref="System.ArgumentOutOfRangeException"/>.
         /// </summary>
         public void Built(CageEntrySettings settings)
         {
             var type = holder.ToDisplayString(TypeFormat);
             var number = 0;
-            _built.Append("        /// <summary>Checks the value a constructor of this type has just built (#366): its parts, then its rules.</summary>\n")
+            _built.Append("        /// <summary>Checks the value a constructor of this type has just built (#366): its parts, then its rules. A string part is not\n")
+                .Append("        /// checked for null: no proof assumes it (#268).</summary>\n")
                 .Append("        ").Append(Axiom).Append('\n')
                 .Append("        internal static void ").Append(BuiltName).Append('(').Append(type).Append(" v)\n        {\n");
             foreach (var part in BuiltChecks.Parts(holder, settings))
