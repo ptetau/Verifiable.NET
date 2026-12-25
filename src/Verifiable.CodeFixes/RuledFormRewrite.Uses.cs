@@ -34,8 +34,8 @@ internal sealed partial class RuledFormRewrite
     {
         var uses = new Uses();
         var solution = _project.Solution;
-        var projects = solution.GetProjectDependencyGraph().GetProjectsThatTransitivelyDependOnThisProject(_project.Id).Append(_project.Id);
-        foreach (var document in projects.SelectMany(id => solution.GetProject(id)!.Documents))
+        var unseen = Unseen();
+        foreach (var document in Affected().SelectMany(id => solution.GetProject(id)!.Documents))
         {
             var model = await document.GetSemanticModelAsync(_cancel).ConfigureAwait(false);
             var root = await document.GetSyntaxRootAsync(_cancel).ConfigureAwait(false);
@@ -44,6 +44,7 @@ internal sealed partial class RuledFormRewrite
                 return null;
             }
 
+            uses.Blocked |= HasUnseenUse(root, unseen);
             foreach (var node in root.DescendantNodes())
             {
                 Look(uses, document.Id, model, node);
@@ -112,7 +113,7 @@ internal sealed partial class RuledFormRewrite
     /// <summary>Which positional part <paramref name="parameter"/> of the primary constructor is, or null.</summary>
     private int? PartOf(IParameterSymbol parameter)
     {
-        if (parameter.ContainingSymbol is not IMethodSymbol { MethodKind: MethodKind.Constructor } constructor ||
+        if (parameter.ContainingSymbol.OriginalDefinition is not IMethodSymbol { MethodKind: MethodKind.Constructor } constructor ||
             !IsThisType(constructor.ContainingType) || constructor.Parameters.Length != _parts.Count)
         {
             return null;
@@ -190,7 +191,7 @@ internal sealed partial class RuledFormRewrite
     private bool CanRewrite(SemanticModel model, WithExpressionSyntax with)
     {
         var values = with.Initializer.Expressions.OfType<AssignmentExpressionSyntax>().ToList();
-        if (with.DescendantTrivia().Any(t => t.IsKind(SyntaxKind.SingleLineCommentTrivia) || t.IsKind(SyntaxKind.MultiLineCommentTrivia)) ||
+        if (with.DescendantTrivia().Any(t => IsCommentOrDirectiveIn(with, t)) ||
             values.Exists(v => !_parts.Exists(p => string.Equals(p.Symbol.Name, v.Left.ToString(), StringComparison.Ordinal))))
         {
             return false;
@@ -206,33 +207,9 @@ internal sealed partial class RuledFormRewrite
         return (_type.IsValueType || values.Count < _parts.Count) && ReadsTheSameEachTime(model, with, values);
     }
 
-    /// <summary>Whether the receiver is a local, a parameter or <see langword="this"/> that the new values do not change.</summary>
-    private static bool ReadsTheSameEachTime(SemanticModel model, WithExpressionSyntax with, List<AssignmentExpressionSyntax> values)
-    {
-        var calls = values.Exists(v => v.Right.DescendantNodesAndSelf().Any(n => n is InvocationExpressionSyntax or BaseObjectCreationExpressionSyntax));
-        if (with.Expression is ThisExpressionSyntax)
-        {
-            return true;
-        }
-
-        var symbol = model.GetSymbolInfo(with.Expression).Symbol;
-        var byReference = symbol is ILocalSymbol { RefKind: not RefKind.None } or IParameterSymbol { RefKind: not RefKind.None };
-        if (with.Expression is not IdentifierNameSyntax || symbol is not (ILocalSymbol or IParameterSymbol) || byReference && calls)
-        {
-            return false;
-        }
-
-        if (values.Exists(v => model.AnalyzeDataFlow(v.Right) is not { Succeeded: true } flow || flow.WrittenInside.Contains(symbol, SymbolEqualityComparer.Default)))
-        {
-            return false;
-        }
-
-        // A lambda or local function that writes the variable may run while a value is computed.
-        return !calls || !with.SyntaxTree.GetRoot().DescendantNodes()
-            .Where(n => n is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)
-            .SelectMany(f => f.DescendantNodes().OfType<AssignmentExpressionSyntax>())
-            .Any(a => SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(a.Left).Symbol, symbol));
-    }
+    private static bool IsCommentOrDirectiveIn(SyntaxNode node, SyntaxTrivia trivia) =>
+        trivia.IsKind(SyntaxKind.SingleLineCommentTrivia) || trivia.IsKind(SyntaxKind.MultiLineCommentTrivia) ||
+        trivia.IsDirective && node.Span.Contains(trivia.Span);
 
     /// <summary>Renames the named arguments, then writes each <c>with</c> as a constructor call, inner ones first.</summary>
     private void RewriteUses(Uses uses)

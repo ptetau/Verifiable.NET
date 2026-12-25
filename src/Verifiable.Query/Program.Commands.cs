@@ -516,7 +516,7 @@ public static partial class Program
         ctx.Stdout.WriteLine(o.IsJson
             ? FixCommand.ToJson(fixes, o.ApplyFixes, indented: true, o.Limit, o.Offset)
             : $"{(o.ApplyFixes ? "Applied" : "Found")} {fixes.Count} {(fixes.Count == 1 ? "fix" : "fixes")}." +
-              string.Concat(fixes.Select(f => $"\n  {f.Rule} {f.File}:{f.Line}  {f.Title}")));
+              string.Concat(fixes.Select(f => $"\n  {f.Rule} {f.File}:{f.Line}  {f.Title}" + (f.Note is null ? "" : $"\n    {f.Note}"))));
         return 0;
     }
 

@@ -53,7 +53,7 @@ internal sealed partial class RuledFormRewrite
         }
 
         var rewrite = new RuledFormRewrite(project, type, cancel);
-        if (!rewrite.ShapeIsSafe(compilation) || await rewrite.ScanAsync().ConfigureAwait(false) is not { } uses || !rewrite.UsesAreSafe(uses))
+        if (!rewrite.ShapeIsSafe(compilation) || await rewrite.NamesAnOptionThatMattersAsync().ConfigureAwait(false) || await rewrite.ScanAsync().ConfigureAwait(false) is not { } uses || !rewrite.UsesAreSafe(uses))
         {
             return null;
         }
@@ -72,7 +72,13 @@ internal sealed partial class RuledFormRewrite
         }
 
         rewrite.AddPartial();
-        return await rewrite.ApplyAsync().ConfigureAwait(false);
+        if (await rewrite.EditsGeneratedCodeAsync().ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var changed = await rewrite.ApplyAsync().ConfigureAwait(false);
+        return await rewrite.CompilesAsBeforeAsync(changed).ConfigureAwait(false) ? changed : null;
     }
 
     /// <summary>The <c>[Invariant]</c> members: with a base class refused, the type's own.</summary>
@@ -113,7 +119,8 @@ internal sealed partial class RuledFormRewrite
                 _type.InstanceConstructors.All(c => c.DeclaringSyntaxReferences.All(r => r.GetSyntax(_cancel) is ConstructorDeclarationSyntax));
         }
 
-        return !_positional.ParameterList!.ContainsDirectives && PartsCanBeWritten(compilation) && NothingAsksForTheOldShape();
+        return !_positional.ParameterList!.ContainsDirectives && PartsCanBeWritten(compilation) && NothingAsksForTheOldShape() &&
+            JsonReadsAndWritesTheSame() && NoAttributeNamesAParameter(compilation);
     }
 
     /// <summary>Whether each part can have a property and a constructor parameter of its own.</summary>

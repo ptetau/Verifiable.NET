@@ -73,6 +73,24 @@ internal static class RuledFormHarness
         return updated.SyntaxTrees.Except(compilation.SyntaxTrees).ToList();
     }
 
+    /// <summary>The SDK's JSON source generator, for the projects that declare a context.</summary>
+    private static readonly AnalyzerFileReference JsonGenerator = new(
+        Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "..", "..", "..",
+            "packs", "Microsoft.NETCore.App.Ref", Environment.Version.ToString(), "analyzers", "dotnet", "cs", "System.Text.Json.SourceGeneration.dll"),
+        new Loader());
+
+    private sealed class Loader : IAnalyzerAssemblyLoader
+    {
+        public void AddDependencyLocation(string fullPath)
+        {
+        }
+
+        public Assembly LoadFromPath(string fullPath) => Assembly.LoadFrom(fullPath);
+    }
+
+    private static bool UsesJsonGenerator(IEnumerable<Source> sources) =>
+        sources.Any(s => s.Text.Contains("JsonSerializerContext", StringComparison.Ordinal));
+
     private static List<(string Name, CSharpCompilation Compilation, List<SyntaxTree> Generated)> Compile(IReadOnlyList<Source> sources)
     {
         var built = new List<(string Name, CSharpCompilation Compilation, List<SyntaxTree> Generated)>();
@@ -84,7 +102,16 @@ internal static class RuledFormHarness
                 References.Concat(built.Select(b => (MetadataReference)b.Compilation.ToMetadataReference())),
                 Options);
             var generated = Generate(compilation);
-            built.Add((project, compilation.AddSyntaxTrees(generated), generated));
+            var full = compilation.AddSyntaxTrees(generated);
+            if (UsesJsonGenerator(sources.Where(s => string.Equals(s.Project, project, StringComparison.Ordinal))))
+            {
+                // Kept out of the documents: the workspace runs this generator itself, on the text as it is.
+                GeneratorDriver json = CSharpGeneratorDriver.Create(JsonGenerator.GetGenerators(LanguageNames.CSharp), parseOptions: Parse);
+                json.RunGeneratorsAndUpdateCompilation(full, out var updated, out _);
+                full = (CSharpCompilation)updated;
+            }
+
+            built.Add((project, full, generated));
         }
 
         return built;
@@ -140,6 +167,11 @@ internal static class RuledFormHarness
                 compilationOptions: Options, parseOptions: Parse, metadataReferences: References,
                 projectReferences: projects.Select(p => new ProjectReference(p))));
             projects.Add(id);
+            if (UsesJsonGenerator(sources.Where(s => string.Equals(s.Project, name, StringComparison.Ordinal))))
+            {
+                solution = solution.AddAnalyzerReference(id, JsonGenerator);
+            }
+
             foreach (var source in sources.Where(s => string.Equals(s.Project, name, StringComparison.Ordinal)))
             {
                 var document = DocumentId.CreateNewId(id);

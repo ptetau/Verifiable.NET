@@ -199,6 +199,28 @@ public sealed class ExplainAndFixTests
         Assert.Contains("VerifiableEntry.Built(this);", text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("public", true)]
+    [InlineData("internal", false)]
+    public void Fix_SaysThatOtherProjectsWereNotRead_ForATypeTheyCanSee(string access, bool noted)
+    {
+        var file = Temp("Account.cs", $$"""
+            using Verifiable.Contracts;
+
+            [Verifiable]
+            {{access}} readonly record struct Account(int Id)
+            {
+                [Invariant("Some.")] public bool Ok() => Id >= 0;
+            }
+            """);
+        var (code, root) = Json("fix", "--file", file, "--rule", "VER010");
+
+        Assert.Equal(0, code);
+        var fix = Assert.Single(root.GetProperty("fixes").EnumerateArray());
+        Assert.Equal(noted, fix.TryGetProperty("note", out var note));
+        Assert.True(!noted || note.GetString()!.Contains("Other projects were not read", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Fix_ReturnsTheCodeFixAsAnExactTextEdit()
     {

@@ -81,7 +81,7 @@ internal sealed partial class RuledFormRewrite
         var comments = Comments(record.ParameterList!, source);
         for (var i = 0; i < _parts.Count; i++)
         {
-            if (WritePart(record.ParameterList!.Parameters[i], _parts[i], layout, assignments) is not { } part)
+            if (WritePart(Renamed(record.ParameterList!.Parameters[i]), _parts[i], layout, assignments) is not { } part)
             {
                 return null;
             }

@@ -37,15 +37,16 @@ public class RuledFormFixTests
     private const string Json = "var json = JsonSerializer.Serialize(a); o.Add(json); o.Add(JsonSerializer.Deserialize<A>(json)!.Equals(a));";
 
     [Theory]
-    [InlineData("readonly record struct")]
-    [InlineData("record")]
-    [InlineData("sealed record class")]
-    public async Task APositionalRecord_PrintsEqualsAndReadsBackAsBefore(string kind)
+    // A struct's default must be the type's own: JSON read a missing member as that, not as the parameter's default.
+    [InlineData("readonly record struct", "0m")]
+    [InlineData("record", "5m")]
+    [InlineData("sealed record class", "5m")]
+    public async Task APositionalRecord_PrintsEqualsAndReadsBackAsBefore(string kind, string value)
     {
         var after = await AssertFixKeeps(One(
             $$"""
             [Verifiable]
-            public {{kind}} A(int Id, decimal Balance = 5m)
+            public {{kind}} A(int Id, decimal Balance = {{value}})
             {
                 [Invariant("Not negative.")] public bool Ok() => Balance >= 0m;
                 public int Twice => Id;
@@ -53,7 +54,7 @@ public class RuledFormFixTests
             """,
             "var a = new A(1, 2m); o.Add(a); o.Add(a.Equals(new A(1, 2m))); o.Add(new A(3)); " + Json));
 
-        Assert.Contains("public A(int id, decimal balance = 5m)", Text(after), StringComparison.Ordinal);
+        Assert.Contains($"public A(int id, decimal balance = {value})", Text(after), StringComparison.Ordinal);
         Assert.Contains("VerifiableEntry.Built(this);", Text(after), StringComparison.Ordinal);
         Assert.Contains("public decimal Balance { get; }", Text(after), StringComparison.Ordinal);
         Assert.Equal(kind.Contains("struct", StringComparison.Ordinal), Text(after).Contains("[JsonConstructor]", StringComparison.Ordinal));
@@ -241,11 +242,25 @@ public class RuledFormFixTests
     // A constructor with `return`, or a primary constructor that is not a record's.
     [InlineData("[Verifiable] public sealed class A { public A(int low) { Low = low; return; } public int Low { get; } [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }", "o.Add(new A(1).Low);")]
     [InlineData("[Verifiable] public sealed class A(int low) { public int Low { get; } = low; [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }", "o.Add(new A(1).Low);")]
+    // A struct that is not readonly can change under any call.
+    [InlineData("[Verifiable] public record struct A(int Low, int High) { [Invariant(\"Low.\")] public bool Ok() => Low >= 0; public void Reset() => this = new A(10, 20); }", "var a = new A(1, 2); int F() { a.Reset(); return 7; } o.Add(a with { Low = F() });")]
     public async Task WhereTheRewriteMightDoSomethingElse_TheRuleIsReported_AndNoFixOffered(string types, string probe)
     {
         var (reports, after) = await FixAsync(One(types, probe));
         Assert.Equal(1, reports);
         Assert.True(after is null, after is null ? "" : Text(after));
+    }
+
+    [Fact]
+    public async Task AUseInAGeneratedFile_IsNotEdited()
+    {
+        var (reports, after) = await FixAsync(
+        [
+            new("App", "Types.cs", Usings + Plain),
+            new("App", "Made.g.cs", Usings + "public static class Made { public static A Up(A a) => a with { Low = 3 }; }"),
+        ]);
+        Assert.Equal(1, reports);
+        Assert.Null(after);
     }
 
     [Theory]

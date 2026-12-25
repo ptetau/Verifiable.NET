@@ -8,6 +8,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeActions;
 using Microsoft.CodeAnalysis.CodeFixes;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using Verifiable.Analyzers;
@@ -18,7 +19,7 @@ namespace Verifiable.Query;
 internal sealed record TextEditInfo(string File, int StartLine, int StartColumn, int EndLine, int EndColumn, string NewText);
 
 /// <summary>A code fix for one diagnostic, as data an agent can apply.</summary>
-internal sealed record FixInfo(string Rule, string? Symbol, string File, int Line, string Title, string Provider, IReadOnlyList<TextEditInfo> Edits);
+internal sealed record FixInfo(string Rule, string? Symbol, string File, int Line, string Title, string Provider, IReadOnlyList<TextEditInfo> Edits, string? Note = null);
 
 /// <summary>
 /// <c>verifiable-query fix</c> (requirement R15): runs the code fixes that otherwise live only in the IDE,
@@ -123,6 +124,40 @@ internal static class FixCommand
         return edits;
     }
 
+    /// <summary>
+    /// What a fix that changes a type's shape could not check: only this project was loaded, so a project that uses a
+    /// type it can see was neither rewritten nor compiled.
+    /// </summary>
+    private static string? Unread(Compilation compilation, Diagnostic diagnostic)
+    {
+        if (diagnostic.Id != "VER010" || diagnostic.Location.SourceTree is not { } tree ||
+            tree.GetRoot().FindNode(diagnostic.Location.SourceSpan).FirstAncestorOrSelf<TypeDeclarationSyntax>() is not { } declaration ||
+            compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration) is not { } type || !IsSeenOutside(type))
+        {
+            return null;
+        }
+
+        return $"Other projects were not read: `{type.Name}` is visible outside this project, so uses of it there (`with`, named arguments, deconstruction, JSON options) may need changes.";
+    }
+
+    private static bool IsSeenOutside(INamedTypeSymbol type)
+    {
+        if (type.ContainingAssembly.GetAttributes().Any(a => a.AttributeClass?.Name == "InternalsVisibleToAttribute"))
+        {
+            return true;
+        }
+
+        for (var cur = type; cur is not null; cur = cur.ContainingType)
+        {
+            if (cur.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>The fix offered for each diagnostic in the current text.</summary>
     public static List<FixInfo> Propose(CSharpCompilation compilation, string? rule, IReadOnlyList<string>? scope)
     {
@@ -137,7 +172,7 @@ internal static class FixCommand
                 if (fix is null) continue;
                 var span = d.Location.GetLineSpan();
                 fixes.Add(new FixInfo(d.Id, DiagnosticFacts.EnclosingSymbol(comp, d.Location), AgentOutput.NormalizePath(span.Path),
-                    span.StartLinePosition.Line + 1, fix.Value.Title, fix.Value.Provider, Edits(project.Solution, fix.Value.Changed)));
+                    span.StartLinePosition.Line + 1, fix.Value.Title, fix.Value.Provider, Edits(project.Solution, fix.Value.Changed), Unread(comp, d)));
             }
             return fixes;
         }
@@ -165,7 +200,7 @@ internal static class FixCommand
                 var fix = FirstFix(project, next.d)!.Value;
                 var span = next.d.Location.GetLineSpan();
                 applied.Add(new FixInfo(next.d.Id, DiagnosticFacts.EnclosingSymbol(comp, next.d.Location), AgentOutput.NormalizePath(span.Path),
-                    span.StartLinePosition.Line + 1, fix.Title, fix.Provider, Edits(project.Solution, fix.Changed)));
+                    span.StartLinePosition.Line + 1, fix.Title, fix.Provider, Edits(project.Solution, fix.Changed), Unread(comp, next.d)));
                 var newProject = fix.Changed.GetProject(project.Id)!;
                 if (newProject.Solution.GetChanges(project.Solution).GetProjectChanges().All(c => !c.GetChangedDocuments().Any()))
                 {
@@ -227,6 +262,7 @@ internal static class FixCommand
                     w.WriteEndObject();
                 }
                 w.WriteEndArray();
+                if (f.Note is not null) w.WriteString("note", f.Note);
                 w.WriteEndObject();
             }
             w.WriteEndArray();
