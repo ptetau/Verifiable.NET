@@ -1,0 +1,376 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Verifiable.Contracts;
+using Xunit;
+
+namespace Verifiable.Analyzers.Tests;
+
+/// <summary>
+/// The shape of a ruled type (#366, S5): each reason a value of it may break its rule, as a program that shows the bad value
+/// (run), with the accepted form of the same type, on which every route is run and none gives a broken value.
+/// </summary>
+public class RuledShapeTests
+{
+    private const string Usings = "using System; using System.Collections.Generic; using System.Collections.Immutable; " +
+        "using System.Text.Json; using System.Text.Json.Serialization; using Verifiable.Contracts;\n";
+
+    private const string Check = "VerifiableEntry.Built(this);";
+    private const string Ctor = "[JsonConstructor] public Amount(int value) { Value = value; " + Check + " }";
+    private const string Value = "public int Value { get; }";
+    private const string Rule = "[Invariant(\"Positive.\")] public bool Positive => Value > 0;";
+    private const string Leak = "public static class Leak { public static Amount? Kept; public static void Keep(Amount a) => Kept = a; }";
+
+    private static string Class(string members, string header = "public sealed partial record Amount") => $"[Verifiable] {header} {{ {members} }}";
+
+    private static string Struct(string members, string header = "public readonly partial record struct Amount") => $"[Verifiable] {header} {{ {members} }}";
+
+    private static string Alias(string members, string type = "int", string rule = "value > 0") =>
+        $"[TypeAlias<{type}>(\"Positive.\")] public readonly partial record struct Amount {{ public static bool IsValid({type} value) => {rule}; {members} }}";
+
+    /// <summary>The accepted form, with any further parts set from <c>value</c>.</summary>
+    private static string Twin(bool isClass, string parts = "", string set = "", string rule = Rule, string extra = "") =>
+        (isClass ? (Func<string, string>)(m => Class(m)) : m => Struct(m))(
+            $"[JsonConstructor] public Amount(int value) {{ Value = value; {set} {Check} }} {Value} {parts} {rule}") + " " + extra;
+
+    /// <summary>A reason, the program that shows the value it lets exist (<c>Attack</c> returns whether it broke), and the twin.</summary>
+    private sealed record Row(string Bad, string Attack, string Reason, string Twin);
+
+    private static readonly Dictionary<string, Row> Rows = BuildRows();
+
+    private static Dictionary<string, Row> BuildRows()
+    {
+        var rows = new Dictionary<string, Row>(StringComparer.Ordinal);
+        foreach (var isClass in new[] { true, false })
+        {
+            var kind = isClass ? "class" : "struct";
+            string Type(string members) => isClass ? Class(members) : Struct(members);
+            void Add(string name, Row row) => rows.Add($"{name}/{kind}", row);
+            var twin = Twin(isClass);
+
+            Add("positional", new(Type(Rule).Replace("Amount {", "Amount(int Value) {", StringComparison.Ordinal),
+                "return !(new Amount(1) with { Value = -1 }).Positive;", "positional record", twin));
+            Add("no check", new(Type($"public Amount(int value) {{ Value = value; }} {Value} {Rule}"),
+                "return !new Amount(-1).Positive;", "does not end with the check", twin));
+            Add("chain writes after", new(Type($"{Ctor} public Amount(bool bad) : this(1) {{ Value = -1; }} {Value} {Rule}"),
+                "return !new Amount(true).Positive;", "does not end with the check", twin));
+            Add("return before check", new(
+                Type($"public Amount(int value) {{ Value = value; if (value < 0) return; {Check} }} {Value} {Rule}"),
+                "return !new Amount(-1).Positive;", "`return`", twin));
+            Add("this passed on", new(
+                Type($"public Amount(int value) {{ Leak.Keep(this); Value = value; {Check} }} {Value} {Rule}") + Leak.Replace("Amount?", isClass ? "Amount?" : "Amount", StringComparison.Ordinal),
+                "try { _ = new Amount(-1); } catch (ArgumentException) { } return Leak.Kept is { Positive: false };", "lets `this` out", twin));
+            Add("this through a method", new(
+                Type($"public Amount(int value) {{ Register(); Value = value; {Check} }} private void Register() => Leak.Keep(this); {Value} {Rule}") +
+                    Leak.Replace("Amount?", isClass ? "Amount?" : "Amount", StringComparison.Ordinal),
+                "try { _ = new Amount(-1); } catch (ArgumentException) { } return Leak.Kept is { Positive: false };", "lets `this` out", twin));
+            Add("init on a read member", new(Type($"{Ctor} public int Value {{ get; init; }} {Rule}"),
+                "return !(new Amount(1) with { Value = -1 }).Positive;", "written outside the constructor", twin));
+            Add("init read through a helper", new(
+                Type($"{Ctor} public int Value {{ get; init; }} private bool Above() => Value > 0; [Invariant(\"Positive.\")] public bool Positive => Above();"),
+                "return !(new Amount(1) with { Value = -1 }).Positive;", "written outside the constructor", twin));
+            Add("JsonInclude on a read member", new(
+                Type($"[JsonConstructor] public Amount(int value) {{ Value = value; Cap = 100; {Check} }} {Value} [JsonInclude] public int Cap {{ get; private init; }} " +
+                    "[Invariant(\"Below the cap.\")] public bool Positive => Value > 0 && Value < Cap;"),
+                "return !JsonSerializer.Deserialize<Amount>(\"{\\\"Value\\\":1,\\\"Cap\\\":0}\")!.Positive;", "`[JsonInclude]`", twin));
+            Add("array", new(
+                Type($"public Amount(int value) {{ Items = new[] {{ value }}; {Check} }} public int[] Items {{ get; }} [Invariant(\"Positive.\")] public bool Positive => Items[0] > 0;"),
+                "var a = new Amount(1); a.Items[0] = -1; return !a.Positive;", "array or a view",
+                Twin(isClass, "public ImmutableArray<int> Items { get; }", "Items = ImmutableArray.Create(value);")));
+            Add("interface collection", new(
+                Type($"public Amount(IReadOnlyList<int> items) {{ Items = items; {Check} }} public IReadOnlyList<int> Items {{ get; }} [Invariant(\"Positive.\")] public bool Positive => Items[0] > 0;"),
+                "var list = new List<int> { 1 }; var a = new Amount(list); list[0] = -1; return !a.Positive;", "any implementation",
+                Twin(isClass, "public ImmutableList<int> Items { get; }", "Items = ImmutableList.Create(value);")));
+            Add("delegate", new(
+                Type($"public Amount(Func<int> read) {{ Read = read; {Check} }} public Func<int> Read {{ get; }} [Invariant(\"Positive.\")] public bool Positive => Read() > 0;"),
+                "var x = 1; var a = new Amount(() => x); x = -1; return !a.Positive;", "delegate", twin));
+            Add("mutable class part", new(
+                Type($"public Amount(Box box) {{ Box = box; {Check} }} public Box Box {{ get; }} [Invariant(\"Positive.\")] public bool Positive => Box.N > 0;") +
+                    "public sealed class Box { public int N { get; set; } }",
+                "var box = new Box { N = 1 }; var a = new Amount(box); box.N = -1; return !a.Positive;", "which can change",
+                Twin(isClass, "public Box Box { get; }", "Box = new Box(value);", extra: "public sealed record Box(int N);")));
+            Add("unsealed part", new(
+                Type($"public Amount(Item item) {{ Item = item; {Check} }} public Item Item {{ get; }} [Invariant(\"Positive.\")] public bool Positive => Item.N > 0;") +
+                    "public record Item { public virtual int N => 1; } public record Changing : Item { public int Now = 1; public override int N => Now; }",
+                "var item = new Changing(); var a = new Amount(item); item.Now = -1; return !a.Positive;", "not sealed",
+                Twin(isClass, "public Item Item { get; }", "Item = new Item();", extra: "public sealed record Item;")));
+            Add("static whose content changes", new(
+                Type($"{Ctor} {Value} [Invariant(\"Above the floor.\")] public bool Positive => Value > Limits.Floor[0];") + "public static class Limits { public static readonly int[] Floor = new int[1]; }",
+                "var a = new Amount(1); Limits.Floor[0] = 5; return !a.Positive;", "the static `Floor`", twin));
+            Add("serializable", new(
+                "[Serializable] " + Type($"{Ctor} {Value} {Rule}"),
+                "var s = new System.Runtime.Serialization.DataContractSerializer(typeof(Amount)); var w = new System.IO.MemoryStream(); s.WriteObject(w, new Amount(7)); " +
+                    "var xml = System.Text.Encoding.UTF8.GetString(w.ToArray()).Replace(\">7<\", \">-1<\"); " +
+                    "return !((Amount)s.ReadObject(new System.IO.MemoryStream(System.Text.Encoding.UTF8.GetBytes(xml)))!).Positive;",
+                "`[Serializable]`", twin));
+            Add("mutable static", new(
+                Type($"{Ctor} {Value} [Invariant(\"Above the floor.\")] public bool Positive => Value > Limits.Floor;") + "public static class Limits { public static int Floor; }",
+                "var a = new Amount(1); Limits.Floor = 5; return !a.Positive;", "the static `Floor`", twin));
+        }
+
+        AddClassRows(rows);
+        AddStructRows(rows);
+        AddAliasRows(rows);
+        return rows;
+    }
+
+    private static void AddClassRows(Dictionary<string, Row> rows)
+    {
+        var twin = Twin(isClass: true);
+        rows.Add("no constructor/class", new(Class($"public int Value {{ get; }} = -1; {Rule}"),
+            "return !new Amount().Positive;", "declares no constructor", twin));
+        rows.Add("private set/class", new(Class($"{Ctor} public int Value {{ get; private set; }} public void Break() => Value = -1; {Rule}"),
+            "var a = new Amount(1); a.Break(); return !a.Positive;", "written outside the constructor", twin));
+        rows.Add("writable field/class", new(Class($"{Ctor.Replace("[JsonConstructor] ", "", StringComparison.Ordinal)} public int Value; {Rule}"),
+            "var a = new Amount(1); a.Value = -1; return !a.Positive;", "written outside the constructor", twin));
+        rows.Add("free part set by with/class", new(
+            Class($"{Ctor} {Value} public Tag Tag {{ get; init; }} = new Tag(); {Rule}") + "public sealed record Tag;",
+            "return (new Amount(1) with { Tag = null! }).Tag is null;", "does not allow",
+            Twin(isClass: true, "public Tag Tag { get; }", "Tag = new Tag();", extra: "public sealed record Tag;")));
+        rows.Add("not sealed/class", new(
+            Class($"public Amount(int value) {{ {Check} }} public virtual int Value => 1; {Rule}", "public partial record Amount") +
+                "public record Derived : Amount { private readonly int _now; public Derived() : base(1) { _now = -1; } public override int Value => _now == 0 ? 1 : _now; }",
+            "return !new Derived().Positive;", "write `sealed`", twin));
+        rows.Add("base class/class", new(
+            "public abstract record Base { public int Value { get; protected set; } public void Break() => Value = -1; }" +
+                Class($"public Amount(int value) {{ Value = value; {Check} }} {Rule}", "public sealed partial record Amount : Base"),
+            "var a = new Amount(1); a.Break(); return !a.Positive;", "base class `Base`", twin));
+        rows.Add("event/class", new(
+            Class($"{Ctor} {Value} public event Action? Changed; [Invariant(\"No one listens.\")] public bool Positive => Value > 0 && Changed is null;"),
+            "var a = new Amount(1); a.Changed += () => { }; return !a.Positive;", "event `Changed`", twin));
+    }
+
+    private static void AddStructRows(Dictionary<string, Row> rows)
+    {
+        var twin = Twin(isClass: false);
+        rows.Add("no constructor/struct", new(Struct($"public int Value {{ get; init; }} {Rule}"),
+            "return !(new Amount { Value = -1 }).Positive;", "declares no constructor", twin));
+        rows.Add("free member on default/struct", new(
+            Struct($"{Ctor} {Value} public string? Note {{ get; init; }} {Rule}"),
+            "var a = default(Amount) with { Note = \"x\" }; return !a.Positive && !a.Equals(default(Amount));", "no constructor saw", twin));
+        rows.Add("not readonly/struct", new(
+            Struct($"{Ctor} {Value} public void Reset() => this = default; {Rule}", "public partial record struct Amount"),
+            "var a = new Amount(1); a.Reset(); return !a.Positive;", "write `readonly`", twin));
+        rows.Add("no JsonConstructor/struct", new(Struct($"{Ctor.Replace("[JsonConstructor] ", "", StringComparison.Ordinal)} {Value} {Rule}"),
+            "return !JsonSerializer.Deserialize<Amount>(\"{\\\"Value\\\":1}\").Positive;", "`[JsonConstructor]`", twin));
+        rows.Add("ref field/struct", new(
+            Struct($"public Amount(ref int value) {{ Value = ref value; {Check} }} public readonly ref int Value; {Rule}", "public readonly ref partial struct Amount"),
+            "var x = 1; var a = new Amount(ref x); x = -1; return !a.Positive;", "`ref` field", twin));
+    }
+
+    private static void AddAliasRows(Dictionary<string, Row> rows)
+    {
+        var twin = Alias("");
+        rows.Add("own constructor/alias", new(Alias("public Amount(Amount other) : this(1) { Value = -1; }"),
+            "return new Amount(Amount.From(1)).Value <= 0;", "past `IsValid`", twin));
+        rows.Add("own with/alias", new(Alias("public Amount Changed() => this with { Value = -1 };"),
+            "return Amount.From(1).Changed().Value <= 0;", "writes `Value`", twin));
+        rows.Add("array/alias", new(Alias("", "int[]", "value.Length > 0 && value[0] > 0"),
+            "var x = new[] { 1 }; var a = Amount.From(x); x[0] = -1; return a.Value[0] <= 0;", "array or a view", twin));
+    }
+
+    public static TheoryData<string> Names() => [.. Rows.Keys];
+
+    private sealed record Compiled(IReadOnlyList<string> Errors, CSharpCompilation Compilation);
+
+    private static Compiled Compile(string source, params MetadataReference[] libraries)
+    {
+        var compilation = CSharpCompilation.Create(
+            "Shape",
+            [CSharpSyntaxTree.ParseText(Usings + source, new CSharpParseOptions(LanguageVersion.Preview), path: "Shape.cs")],
+            AnalyzerTestHarness.CollectDefaultReferences(
+                [.. libraries, MetadataReference.CreateFromFile(typeof(System.Runtime.Serialization.DataContractSerializer).Assembly.Location)]),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            AnalyzerTestHarness.CreateDefaultGenerators([ConstructionRouteTests.JsonGenerator.Value]),
+            parseOptions: new CSharpParseOptions(LanguageVersion.Preview), optionsProvider: AnalyzerTestHarness.GeneratorOptions());
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var reported);
+        var errors = reported.Concat(updated.GetDiagnostics()).Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()).ToList();
+        return new Compiled(errors, (CSharpCompilation)updated);
+    }
+
+    private static ShapeAnswer ShapeOf(CSharpCompilation compilation) =>
+        RuledShape.Of(compilation, compilation.GetTypeByMetadataName("Amount")!, CancellationToken.None);
+
+    /// <summary>What <c>Probe.Run()</c> returns, or the exception that stopped it.</summary>
+    private static (object? Value, Exception? Failure) Run(CSharpCompilation compilation)
+    {
+        using var image = new MemoryStream();
+        var emit = compilation.Emit(image);
+        Assert.True(emit.Success, string.Join('\n', emit.Diagnostics));
+        var context = new AssemblyLoadContext("shape-" + Guid.NewGuid().ToString("N"), isCollectible: true);
+        context.Resolving += (_, name) => string.Equals(name.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
+        image.Position = 0;
+        var assembly = context.LoadFromStream(image);
+        try
+        {
+            return (assembly.GetType("Probe", throwOnError: true)!.GetMethod("Run")!.Invoke(null, null), null);
+        }
+        catch (TargetInvocationException ex)
+        {
+            return (null, ex.InnerException);
+        }
+        finally
+        {
+            GC.KeepAlive(context);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Names))]
+    public async Task TheBadFormMakesABrokenValueAndIsNamed(string name)
+    {
+        var row = Rows[name];
+        var bad = Compile($"{row.Bad}\npublic static class Probe {{ public static bool Run() {{ {row.Attack} }} }}");
+        Assert.Empty(bad.Errors);
+        var (broke, failure) = Run(bad.Compilation);
+        Assert.Null(failure);
+        Assert.Equal(true, broke);
+
+        var reasons = ShapeOf(bad.Compilation).Reasons;
+        Assert.Contains(reasons, reason => reason.Contains(row.Reason, StringComparison.Ordinal));
+
+        if (!name.EndsWith("/alias", StringComparison.Ordinal))
+        {
+            var reported = await bad.Compilation.WithAnalyzers([new RuledFormAnalyzer()]).GetAnalyzerDiagnosticsAsync();
+            var diagnostic = Assert.Single(reported, d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).StartsWith("A value of `Amount`", StringComparison.Ordinal));
+            Assert.Equal(("VER010", DiagnosticSeverity.Info), (diagnostic.Id, diagnostic.Severity));
+            Assert.Contains(row.Reason, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void TheAcceptedFormPassesAndNoRouteBreaksIt(string name)
+    {
+        var twin = Rows[name].Twin;
+        var alias = name.EndsWith("/alias", StringComparison.Ordinal);
+        var declared = Compile(twin);
+        Assert.Empty(declared.Errors);
+        Assert.Empty(ShapeOf(declared.Compilation).Reasons);
+
+        const string Context = "[JsonSerializable(typeof(Amount))] public partial class Context : JsonSerializerContext { }";
+        var make = alias ? "Amount.From" : "new Amount";
+        var routes = new[]
+        {
+            $"{make}(1)", $"{make}(-1)", $"{make}(1) with {{ }}", $"{make}(1) with {{ Value = -1 }}", $"{make}(1) {{ Value = -1 }}",
+            "JsonSerializer.Deserialize<Amount>(\"{\\\"Value\\\":-1}\")", "JsonSerializer.Deserialize(\"{\\\"Value\\\":-1}\", typeof(Amount), Context.Default)",
+            "default(Amount)", "new Amount[1][0]",
+            $"typeof(object).GetMethod(\"MemberwiseClone\", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke({make}(1), null)",
+        };
+        var made = 0;
+        foreach (var route in routes)
+        {
+            var program = Compile($"{twin}\n{(alias ? "" : Context)}\npublic static class Probe {{ public static object? Run() => {route}; }}");
+            if (program.Errors.Count > 0 || Run(program.Compilation) is not { Failure: null, Value: var value })
+            {
+                continue;
+            }
+
+            made++;
+            Assert.True(value is null || IsDefault(value) || Holds(value), $"{route} gave a broken value: {value}");
+        }
+
+        Assert.True(made >= 3, "The routes did not run.");
+    }
+
+    private static bool IsDefault(object value) => value.GetType().IsValueType && value.Equals(System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(value.GetType()));
+
+    private static bool Holds(object value)
+    {
+        var type = value.GetType();
+        var positive = type.GetProperty("Positive") is { } rule ? (bool)rule.GetValue(value)! : (int)type.GetProperty("Value")!.GetValue(value)! > 0;
+        return positive && type.GetProperties().All(p => p.PropertyType.IsValueType || p.Name == "Note" || p.GetValue(value) is not null);
+    }
+
+    [Fact]
+    public void DefaultOfAStructIsNoReasonButIsSaid()
+    {
+        var plain = ShapeOf(Compile(Twin(isClass: false)).Compilation);
+        var held = ShapeOf(Compile(Twin(isClass: false, "public Tag Tag { get; }", "Tag = new Tag();", extra: "public sealed record Tag;")).Compilation);
+        var reference = ShapeOf(Compile(Twin(isClass: true)).Compilation);
+
+        Assert.Equal((true, true, false), (plain.Passes, plain.DefaultSkipsTheCheck, plain.DefaultBreaksAPart));
+        Assert.Equal((true, true, true), (held.Passes, held.DefaultSkipsTheCheck, held.DefaultBreaksAPart));
+        Assert.Equal((true, false, false), (reference.Passes, reference.DefaultSkipsTheCheck, reference.DefaultBreaksAPart));
+    }
+
+    [Theory]
+    [InlineData("int", true)]
+    [InlineData("int[]", false)]
+    [InlineData("System.Collections.Generic.List<int>", false)]
+    public void AGenericTypesArgumentsAreJudgedWhereItIsConstructed(string argument, bool passes)
+    {
+        var compiled = Compile(
+            $"[Verifiable] public sealed partial record Amount<T> {{ public Amount(T item) {{ Item = item; {Check} }} public T Item {{ get; }} " +
+            $"[Invariant(\"Positive.\")] public bool Positive => true; }} public class Use {{ public Amount<{argument}>? Held; }}");
+        Assert.Empty(compiled.Errors);
+        var held = (IFieldSymbol)compiled.Compilation.GetTypeByMetadataName("Use")!.GetMembers("Held").Single();
+        var constructed = (INamedTypeSymbol)held.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+
+        Assert.Empty(RuledShape.Of(compiled.Compilation, constructed.OriginalDefinition, CancellationToken.None).Reasons);
+        Assert.Equal(passes, RuledShape.Of(compiled.Compilation, constructed, CancellationToken.None).Passes);
+    }
+
+    /// <summary>A struct's own public <c>new()</c> is what JSON runs, so it needs no <c>[JsonConstructor]</c>.</summary>
+    [Theory]
+    [InlineData("JsonSerializer.Deserialize<Amount>(\"{}\")")]
+    [InlineData("JsonSerializer.Deserialize(\"{}\", typeof(Amount), Context.Default)")]
+    public void JsonRunsAStructsOwnParameterlessConstructor(string read)
+    {
+        var declared = Struct($"public Amount() {{ Value = 1; {Check} }} {Value} {Rule}");
+        var program = Compile(
+            $"{declared} [JsonSerializable(typeof(Amount))] public partial class Context : JsonSerializerContext {{ }} " +
+            $"public static class Probe {{ public static bool Run() => ((Amount){read}!).Positive; }}");
+
+        Assert.Empty(program.Errors);
+        Assert.Equal(true, Run(program.Compilation).Value);
+        Assert.Empty(ShapeOf(program.Compilation).Reasons);
+    }
+
+    private static MetadataReference Library(string source, bool recorded)
+    {
+        var compiled = AnalyzerTestHarness.LibraryCompilation(
+            Usings + source, "Ruled", buildProperties: null,
+            recorded ? AnalyzerTestHarness.CreateLibraryGenerators() : AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null), extraReferences: null);
+        using var image = new MemoryStream();
+        var emitted = compiled.Emit(image);
+        Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
+        return MetadataReference.CreateFromImage(image.ToArray());
+    }
+
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public void ALibraryTypePassesOnlyByItsBuildsRecord(bool goodForm, bool recorded, bool passes)
+    {
+        var library = Library(goodForm ? Twin(isClass: true) : Class($"{Ctor} public int Value {{ get; init; }} {Rule}"), recorded);
+
+        Assert.Equal(passes, ShapeOf(Compile("", library).Compilation).Passes);
+    }
+
+    [Theory]
+    [InlineData("[Verifiable] public sealed record Part(int N);", true, true)]
+    [InlineData("[Verifiable] public sealed record Part { private int[] _n = new int[1]; public int N => _n[0]; }", true, false)]
+    [InlineData("[Verifiable] public sealed record Part(int N);", false, false)]
+    public void ALibraryPartPassesOnlyByItsBuildsRecord(string part, bool recorded, bool passes)
+    {
+        var library = Library(part, recorded);
+        var user = Compile(
+            Class($"public Amount(Part part) {{ Part = part; {Check} }} public Part Part {{ get; }} [Invariant(\"Positive.\")] public bool Positive => Part.N > 0;"),
+            library);
+
+        Assert.Empty(user.Errors);
+        Assert.Equal(passes, ShapeOf(user.Compilation).Passes);
+    }
+}

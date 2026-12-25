@@ -35,6 +35,11 @@
     <Compile Include="..\Verifiable.Analyzers\ConstructorAssignment.cs" Link="Shared\ConstructorAssignment.cs" />
     <Compile Include="..\Verifiable.Analyzers\StorageAnalysis.Setting.cs" Link="Shared\StorageAnalysis.Setting.cs" />
     <Compile Include="..\Verifiable.Analyzers\StorageAnalysis.Defaults.cs" Link="Shared\StorageAnalysis.Defaults.cs" />
+    <Compile Include="..\Verifiable.Analyzers\StorageAnalysis.Parts.cs" Link="Shared\StorageAnalysis.Parts.cs" />
+    <Compile Include="..\Verifiable.Analyzers\RuledShape.cs" Link="Shared\RuledShape.cs" />
+    <Compile Include="..\Verifiable.Analyzers\RuledShape.Constructors.cs" Link="Shared\RuledShape.Constructors.cs" />
+    <Compile Include="..\Verifiable.Analyzers\RuledShape.Members.cs" Link="Shared\RuledShape.Members.cs" />
+    <Compile Include="..\Verifiable.Analyzers\RuledShape.Content.cs" Link="Shared\RuledShape.Content.cs" />
     <Compile Include="..\Verifiable.Analyzers\CageEntrySettings.cs" Link="Shared\CageEntrySettings.cs" />
     <Compile Include="..\Verifiable.Analyzers\DotNetIdentity.cs" Link="Shared\DotNetIdentity.cs" />
     <Compile Include="..\Verifiable.Analyzers\TrustClass.cs" Link="Shared\TrustClass.cs" />

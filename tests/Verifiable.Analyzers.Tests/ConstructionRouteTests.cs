@@ -187,7 +187,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         string Parameters = "int Value", string Alias = "int", string Bases = "", string Rule = "value > 0", string Invariant = "Value > 0");
 
     /// <summary>The ruled type. It is the one place to change when the shape of a ruled type changes.</summary>
-    private static string Type(Kind kind, Shape s, bool built = false)
+    private static string Type(Kind kind, Shape s, bool built = false, bool closed = false)
     {
         if (kind == Kind.Alias)
         {
@@ -202,7 +202,8 @@ public class ConstructionRouteTests(ITestOutputHelper output)
                 """;
         }
 
-        var usual = kind == Kind.Class ? "public record Amount" : "public readonly record struct Amount";
+        // `closed`: the class is sealed, as the shape asks.
+        var usual = kind == Kind.Struct ? "public readonly record struct Amount" : closed ? "public sealed record Amount" : "public record Amount";
         var declaration = s.Declaration.Length > 0 ? s.Declaration : usual;
         if (built)
         {
@@ -358,7 +359,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
 
     private static string Json(bool alias) => alias ? "-1" : "{\\\"Value\\\":-1}";
 
-    private static string Source(Route route, Kind kind, bool built)
+    private static string Source(Route route, Kind kind, bool built, bool closed = false)
     {
         var shape = Program(route, kind);
         var proved = """
@@ -380,7 +381,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
 
         return $$"""
             using Verifiable.Contracts;
-            {{(route is Route.UncheckedAssembly or Route.UnsetMemberInLibrary ? "" : Type(kind, shape, built))}}
+            {{(route is Route.UncheckedAssembly or Route.UnsetMemberInLibrary ? "" : Type(kind, shape, built, closed))}}
             {{shape.Extra}}
             {{proved}}
             public static class Probe
@@ -395,24 +396,25 @@ public class ConstructionRouteTests(ITestOutputHelper output)
 
     private sealed record Built(IReadOnlyList<string> Errors, CSharpCompilation Compilation, byte[] Library);
 
-    private static readonly Lazy<ISourceGenerator> JsonGenerator = new(() =>
+    internal static readonly Lazy<ISourceGenerator> JsonGenerator = new(() =>
     {
         var assembly = Assembly.LoadFrom(Path.Combine(AppContext.BaseDirectory, "System.Text.Json.SourceGeneration.dll"));
         var generator = (IIncrementalGenerator)Activator.CreateInstance(assembly.GetType("System.Text.Json.SourceGeneration.JsonSourceGenerator", throwOnError: true)!)!;
         return generator.AsSourceGenerator();
     });
 
-    private static async Task<Built> Build(Route route, Kind kind, bool runtimeChecks, bool checkedLibrary = false, bool built = false)
+    private static async Task<Built> Build(
+        Route route, Kind kind, bool runtimeChecks, bool checkedLibrary = false, bool built = false, bool closed = false)
     {
         var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: runtimeChecks ? ["VERIFIABLE_RUNTIME_CHECKS"] : []);
-        var source = Source(route, kind, built);
+        var source = Source(route, kind, built, closed);
         byte[] library = [];
         if (route is Route.UncheckedAssembly or Route.UnsetMemberInLibrary)
         {
             // Unchecked: a build that did not record the library as checked, as one built by another version is (#394).
             var declared = $$"""
                 using Verifiable.Contracts;
-                {{Type(kind, new Shape(), built)}}
+                {{Type(kind, new Shape(), built, closed)}}
                 [Verifiable] public sealed record Holder { public Amount Item { get; init; } }
                 {{(route == Route.UncheckedAssembly ? "[Verifiable] public static class Library { public static Amount Make() => default(Amount)!; }" : "")}}
                 """;
@@ -707,5 +709,59 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         var expected = BuiltForm.TryGetValue((route, kind), out var own) ? own : Expected(route, kind);
         var observed = await Observe(route, kind, built: true);
         Assert.True(string.Equals(expected, observed, StringComparison.Ordinal), $"BUILT|{route}|{kind}|{expected}|{observed}");
+    }
+
+    /// <summary>The cells whose type, as its route writes it (a class sealed), does not pass the shape of #366, S5.</summary>
+    private static readonly IReadOnlySet<(Route Route, Kind Kind)> FailsTheShape = new HashSet<(Route, Kind)>
+    {
+        (Route.CopyConstructor, Kind.Class), (Route.CopyConstructor, Kind.Struct), (Route.CopyConstructor, Kind.Alias),
+        (Route.WithInUnverifiedMember, Kind.Alias), (Route.ThisReassigned, Kind.Struct),
+        (Route.ThisEscape, Kind.Class), (Route.ThisEscape, Kind.Struct), (Route.WriteThroughRef, Kind.Class),
+        (Route.JsonIncludeMember, Kind.Class), (Route.JsonIncludeMember, Kind.Struct),
+        (Route.MutablePartChanged, Kind.Class), (Route.MutablePartChanged, Kind.Struct), (Route.MutablePartChanged, Kind.Alias),
+        (Route.DataContractSerializer, Kind.Class), (Route.DataContractSerializer, Kind.Struct), (Route.DataContractSerializer, Kind.Alias),
+        (Route.UncheckedAssembly, Kind.Class), (Route.UncheckedAssembly, Kind.Struct), (Route.UncheckedAssembly, Kind.Alias),
+    };
+
+    /// <summary>The routes whose value is <see langword="null"/> or <see langword="default"/>: the entry check asks those.</summary>
+    private static readonly IReadOnlySet<Route> MakesADefault = new HashSet<Route>
+    {
+        Route.NewWithNoArguments, Route.DefaultInUnprovedCode, Route.DefaultInProvedCode, Route.GenericDefault,
+        Route.GenericDefaultInProvedCode, Route.GenericNew, Route.CollectionExpression, Route.ArrayElement, Route.StackAlloc,
+        Route.InlineArray, Route.LibraryMadeElement, Route.UnsetMember, Route.UnsetMemberInLibrary, Route.StaticInitializerOrder,
+        Route.OutDefault, Route.OrDefaultResult, Route.ActivatorDefault, Route.XmlSerializer,
+    };
+
+    /// <summary>Reflection, which #366 leaves out of scope: an entry that stops at the type no longer catches these.</summary>
+    private static readonly IReadOnlySet<Route> ByReflection = new HashSet<Route> { Route.UninitializedObject, Route.ReflectionWrite };
+
+    public static TheoryData<Route, Kind> AllCells() => Cells();
+
+    /// <summary>
+    /// The column "passes the shape" (#366, S5): it agrees with the answers. Where a type passes, its route cannot give a
+    /// broken value that is not a <see langword="default"/>, which is all an entry that no longer walks it still asks.
+    /// <see cref="ByReflection"/> is the exception.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(AllCells))]
+    public async Task PassesTheShape(Route route, Kind kind)
+    {
+        if (string.Equals(Expected(route, kind), Limit, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var built = await Build(route, kind, runtimeChecks: false, checkedLibrary: false, built: kind != Kind.Alias, closed: true);
+        var type = built.Compilation.GetTypeByMetadataName("Amount")!;
+        var shape = RuledShape.Of(built.Compilation, type, System.Threading.CancellationToken.None);
+        output.WriteLine($"SHAPE|{route}|{kind}|{shape.Passes}|{string.Join(" / ", shape.Reasons)}");
+
+        Assert.True(shape.Passes != FailsTheShape.Contains((route, kind)), $"SHAPE|{route}|{kind}|{shape.Passes}|{string.Join(" / ", shape.Reasons)}");
+        var answer = BuiltForm.TryGetValue((route, kind), out var own) && kind != Kind.Alias ? own : Expected(route, kind);
+        // A source-generated context does not see the alias's generated converter, and makes its default.
+        if (shape.Passes && !MakesADefault.Contains(route) && !ByReflection.Contains(route) && (route, kind) != (Route.JsonSourceGenerated, Kind.Alias))
+        {
+            Assert.True(answer == Throws || answer.StartsWith("Refused CS", StringComparison.Ordinal), $"AGREE|{route}|{kind}|{answer}");
+        }
     }
 }

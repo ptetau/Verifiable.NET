@@ -695,93 +695,14 @@ internal static class VerifiableSymbolHelpers
     /// </summary>
     public static bool IsSynthesizedRecordMember(ISymbol symbol) => symbol.IsImplicitlyDeclared;
 
-    public static bool IsMutableCollectionType(ITypeSymbol type, out string displayName)
-    {
-        if (type is IArrayTypeSymbol arr)
-        {
-            displayName = arr.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-            return true;
-        }
+    /// <inheritdoc cref="StorageAnalysis.IsMutableCollectionType"/>
+    public static bool IsMutableCollectionType(ITypeSymbol type, out string displayName) => StorageAnalysis.IsMutableCollectionType(type, out displayName);
 
-        if (type is INamedTypeSymbol named)
-        {
-            // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
-            // these names is refused too, which is only stricter; .NET's own types are matched either way.
-            var full = named.OriginalDefinition.ToDisplayString();
-            if (full is
-                "System.Collections.Generic.List<T>" or
-                "System.Collections.Generic.Dictionary<TKey, TValue>" or
-                "System.Collections.Generic.HashSet<T>" or
-                "System.Collections.Generic.Queue<T>" or
-                "System.Collections.Generic.Stack<T>" or
-                "System.Collections.Generic.LinkedList<T>" or
-                "System.Collections.Generic.SortedDictionary<TKey, TValue>" or
-                "System.Collections.Generic.SortedList<TKey, TValue>" or
-                "System.Collections.Generic.SortedSet<T>" or
-                // Interfaces with mutators, buffers and views that write through (#146).
-                "System.Collections.Generic.IList<T>" or
-                "System.Collections.Generic.ICollection<T>" or
-                "System.Collections.Generic.IDictionary<TKey, TValue>" or
-                "System.Collections.Generic.ISet<T>" or
-                "System.Collections.Generic.PriorityQueue<TElement, TPriority>" or
-                "System.Collections.ObjectModel.Collection<T>" or
-                "System.Collections.ObjectModel.ObservableCollection<T>" or
-                "System.Collections.ArrayList" or
-                "System.Collections.Hashtable" or
-                "System.Collections.BitArray" or
-                "System.Collections.Queue" or
-                "System.Collections.Stack" or
-                "System.Collections.SortedList" or
-                "System.Collections.IList" or
-                "System.Collections.IDictionary" or
-                "System.Span<T>" or
-                "System.Memory<T>" or
-                "System.Text.StringBuilder" ||
-                named.ContainingNamespace?.ToDisplayString() == "System.Collections.Concurrent")
-            {
-                displayName = named.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                return true;
-            }
-        }
+    /// <inheritdoc cref="StorageAnalysis.IsSharedStateType"/>
+    public static bool IsSharedStateType(ITypeSymbol? type, out string displayName) => StorageAnalysis.IsSharedStateType(type, out displayName);
 
-        displayName = string.Empty;
-        return false;
-    }
-
-    /// <summary>
-    /// Whether <paramref name="type"/> holds state shared with other threads or set up on first use: <c>Lazy&lt;T&gt;</c>
-    /// (runs its factory once, whenever first read), <c>ThreadLocal&lt;T&gt;</c>, <c>AsyncLocal&lt;T&gt;</c> and the other
-    /// <c>System.Threading</c> and <c>System.Threading.Channels</c> types (locks, timers, signals, channels) (#146).
-    /// </summary>
-    public static bool IsSharedStateType(ITypeSymbol? type, out string displayName)
-    {
-        if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-        {
-            type = nullable.TypeArguments[0];
-        }
-
-        if (type is INamedTypeSymbol named)
-        {
-            // By name, not by assembly (#250): this list refuses what it matches, so a type of another assembly that has one of
-            // these names is refused too, which is only stricter; .NET's own types are matched either way.
-            var ns = named.ContainingNamespace?.ToDisplayString() ?? string.Empty;
-            var full = named.OriginalDefinition.ToDisplayString();
-            if (full is "System.Lazy<T>" or "System.Lazy<T, TMetadata>" ||
-                ns is "System.Threading" or "System.Threading.Channels")
-            {
-                displayName = named.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                return true;
-            }
-        }
-
-        displayName = string.Empty;
-        return false;
-    }
-
-    /// <summary>A pointer or function pointer (<c>int*</c>, <c>delegate*&lt;int, int&gt;</c>): memory the prover cannot follow.</summary>
-    public static bool IsUnsafeType(ITypeSymbol? type) =>
-        type is IPointerTypeSymbol or IFunctionPointerTypeSymbol ||
-        type is IArrayTypeSymbol { ElementType: var element } && IsUnsafeType(element);
+    /// <inheritdoc cref="StorageAnalysis.IsUnsafeType"/>
+    public static bool IsUnsafeType(ITypeSymbol? type) => StorageAnalysis.IsUnsafeType(type);
 
     /// <summary>
     /// The first operation in <paramref name="root"/> (an argument of a <c>Spec.*</c> call or a <c>[Ghost]</c> lemma call,

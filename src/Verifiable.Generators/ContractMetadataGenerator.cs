@@ -1,3 +1,4 @@
+using Verifiable.Analyzers;
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -413,7 +414,7 @@ public sealed partial class ContractMetadataGenerator : IIncrementalGenerator
     private static ExportedEntry WithArithmeticMode(Compilation compilation, ExportedEntry entry)
     {
         // A marker entry (a model's shape, or which members the build checked) holds no arithmetic.
-        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" or ConstructionChecks.Kind || IsCheckedCodeKind(entry.Kind))
+        if (entry.Kind is "Equality" or "Copy" or "Deconstruct" or ConstructionChecks.Kind or RuledShape.Kind || IsCheckedCodeKind(entry.Kind))
         {
             return entry;
         }

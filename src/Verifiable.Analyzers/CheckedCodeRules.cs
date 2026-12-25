@@ -111,8 +111,10 @@ internal static class CheckedCodeRules
     /// recorded neither).
     /// 31: #330 (format 30 and earlier builds believed a look-alike <c>[GeneratedRegex]</c>, so a member recorded as checked
     /// may call code nothing proved; and a <c>[SuppressMessage]</c> naming <c>VER110</c> added by a generator hid it).
+    /// 33: #366 (a type records that its content cannot change, and a type with a rule that a value of it exists only through
+    /// its construction check, in <c>Shape</c> entries; format 31 and earlier builds recorded neither). 32 was not used.
     /// </summary>
-    internal const string CheckedBuildFormat = "31";
+    internal const string CheckedBuildFormat = "33";
 
     /// <summary>
     /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which

@@ -1,7 +1,9 @@
+using Verifiable.Analyzers;
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -69,13 +71,42 @@ partial class ContractMetadataGenerator
     }
 
     /// <summary>
+    /// The <c>Shape</c> entries of <paramref name="type"/> (#366): that it never changes, and that a value of it exists only
+    /// through its construction check. Another assembly cannot see its bodies or private fields, and takes no entry as no.
+    /// </summary>
+    private static IEnumerable<ExportedEntry> ShapeEntries(Compilation compilation, INamedTypeSymbol type, bool allowInternal)
+    {
+        if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct) || type.IsStatic || !IsExternallyExportable(type, allowInternal) ||
+            !(IsInVerifiableScope(type) || TypeRefHelper.TryGetConstrainedUnderlyingType(type, out _, out _)) ||
+            type.GetDocumentationCommentId() is not { Length: > 0 } id)
+        {
+            yield break;
+        }
+
+        if (RuledShape.NeverChanges(compilation, type))
+        {
+            yield return Shape(RuledShape.FixedRecord);
+        }
+
+        if ((StorageAnalysis.GetInvariantMembers(type).Count > 0 || TypeRefHelper.TryGetConstrainedUnderlyingType(type, out _, out _)) &&
+            RuledShape.Of(compilation, type, CancellationToken.None).Passes)
+        {
+            yield return Shape(RuledShape.BuiltRecord);
+        }
+
+        ExportedEntry Shape(string record) => new(id, RuledShape.Kind, MarkerExpression, Description: null, 0, CheckedTree, null, record);
+    }
+
+    /// <summary>
     /// What this build says of <paramref name="type"/>'s code: the members it checked, and, but in another generator's file,
     /// the construction checks its constructors run.
     /// </summary>
     private static ImmutableArray<ExportedEntry> BuildRecordEntries(Compilation compilation, INamedTypeSymbol type, bool allowInternal, SyntaxTree? checkedOnlyIn)
     {
         var entries = CheckedEntries(type, allowInternal, checkedOnlyIn);
-        return checkedOnlyIn is null ? entries.AddRange(ConstructionCheckEntries(compilation, type, allowInternal)) : entries;
+        return checkedOnlyIn is null
+            ? entries.AddRange(ConstructionCheckEntries(compilation, type, allowInternal)).AddRange(ShapeEntries(compilation, type, allowInternal))
+            : entries;
     }
 
     private static ImmutableArray<ExportedEntry> ExtractConstructionEntries(

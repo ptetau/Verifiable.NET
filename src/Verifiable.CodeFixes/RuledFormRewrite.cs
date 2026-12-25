@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Verifiable.CodeFixes;
@@ -72,7 +73,9 @@ internal sealed partial class RuledFormRewrite
         }
 
         rewrite.AddPartial();
-        if (await rewrite.EditsGeneratedCodeAsync().ConfigureAwait(false))
+        await rewrite.AddSealedAsync().ConfigureAwait(false);
+        // Already in the form: VER010 reports something else about the type, which this does not write.
+        if (rewrite._edits.Count == 0 || await rewrite.EditsGeneratedCodeAsync().ConfigureAwait(false))
         {
             return null;
         }
@@ -288,6 +291,30 @@ internal sealed partial class RuledFormRewrite
             {
                 Edit(declaration.SyntaxTree, new TextSpan(declaration.Keyword.SpanStart, 0), "partial ");
             }
+        }
+    }
+
+    /// <summary>A record class nothing derives from is sealed, as <c>VER010</c> asks (#366).</summary>
+    private async Task AddSealedAsync()
+    {
+        if (_type is not { TypeKind: TypeKind.Class, IsRecord: true, IsSealed: false, IsAbstract: false } ||
+            (await SymbolFinder.FindDerivedClassesAsync(_type, _project.Solution, cancellationToken: _cancel).ConfigureAwait(false)).Any())
+        {
+            return;
+        }
+
+        // Before `partial`, which C# wants next to the keyword.
+        var declaration = Declarations().First();
+        var partial = declaration.Modifiers.FirstOrDefault(m => m.IsKind(SyntaxKind.PartialKeyword));
+        var at = partial.IsKind(SyntaxKind.PartialKeyword) ? partial.SpanStart : declaration.Keyword.SpanStart;
+        if (!_edits.TryGetValue(_project.Solution.GetDocument(declaration.SyntaxTree)!.Id, out var changes) ||
+            changes.FindIndex(c => c.Span.Start == at && c.Span.IsEmpty) is var found && found < 0)
+        {
+            Edit(declaration.SyntaxTree, new TextSpan(at, 0), "sealed ");
+        }
+        else
+        {
+            changes[found] = new TextChange(changes[found].Span, "sealed " + changes[found].NewText);
         }
     }
 
