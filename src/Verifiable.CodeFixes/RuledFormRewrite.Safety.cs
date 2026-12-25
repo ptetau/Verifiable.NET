@@ -17,12 +17,7 @@ internal sealed partial class RuledFormRewrite
     /// JSON options, and the serializers that set members or read properties: under them a get-only struct or a get-only
     /// property is not what it was.
     /// </summary>
-    private static readonly string[] ClassOptions =
-    [
-        "IgnoreReadOnlyProperties", "XmlSerializer", "XmlSerializerFactory", "JsonConvert", "Newtonsoft",
-        "DataContract", "DataContractAttribute", "DataContractSerializer", "DataContractSerializerSettings",
-        "DataContractJsonSerializer", "DataContractJsonSerializerSettings", "NetDataContractSerializer",
-    ];
+    private static readonly string[] ClassOptions = ["IgnoreReadOnlyProperties", "XmlSerializer", "XmlSerializerFactory", "JsonConvert", "Newtonsoft"];
 
     private static readonly string[] StructOptions =
         [.. ClassOptions, "RespectRequiredConstructorParameters", "PreferredObjectCreationHandling", "JsonObjectCreationHandling"];
@@ -62,9 +57,12 @@ internal sealed partial class RuledFormRewrite
         var compilation = await project.GetCompilationAsync(_cancel).ConfigureAwait(false);
         return compilation is null ? [] : compilation.GetDiagnostics(_cancel)
             .Where(d => d.Severity >= DiagnosticSeverity.Warning && !IsTheCheckNotYetGenerated(d))
-            .Select(d => d.Id + "|" + d.Location.SourceTree?.FilePath + "|" + d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))
+            .Select(d => d.Id + "|" + d.Location.SourceTree?.FilePath + "|" + Unrenamed(d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)))
             .ToList();
     }
+
+    /// <summary>A message that names a parameter differs from the one before the rewrite only in case, or in <c>@</c>.</summary>
+    private static string Unrenamed(string message) => message.Replace("@", "").ToUpperInvariant();
 
     /// <summary>
     /// <c>VerifiableEntry</c> is written by a generator for a type that calls it. A solution that holds generated files as
@@ -168,7 +166,7 @@ internal sealed partial class RuledFormRewrite
         foreach (var document in _project.Solution.Projects.SelectMany(p => p.Documents))
         {
             var root = await document.GetSyntaxRootAsync(_cancel).ConfigureAwait(false);
-            if (root is not null && root.DescendantTokens().Any(t => t.IsKind(SyntaxKind.IdentifierToken) && options.Contains(t.ValueText)))
+            if (root is not null && root.DescendantTokens().Any(t => t.IsKind(SyntaxKind.IdentifierToken) && Matters(options, t.ValueText)))
             {
                 return true;
             }
@@ -176,6 +174,10 @@ internal sealed partial class RuledFormRewrite
 
         return false;
     }
+
+    /// <summary>Any name of the data contract family counts: its serializers, settings, resolvers and attributes.</summary>
+    private static bool Matters(HashSet<string> options, string name) =>
+        options.Contains(name) || name.IndexOf("DataContract", StringComparison.Ordinal) >= 0;
 
     /// <summary>The attribute arguments of the parameters that are the name of one of them.</summary>
     private IEnumerable<(AttributeSyntax Attribute, AttributeArgumentSyntax Argument, int Part)> NameArguments(Compilation compilation)
