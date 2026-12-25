@@ -78,12 +78,12 @@ internal static partial class StorageAnalysis
             return tuple.TupleElements.Any(e => IsNonNull(e.Type, e.CorrespondingTupleField?.OriginalDefinition.Type ?? e.Type) || IsNonDefaultableCore(e.Type, settings, visited, depth + 1));
         }
 
-        if (type.TypeKind == TypeKind.Enum || Verifiable.Shared.CheckedCodeRules.FrameworkName(type).Length > 0 || IsResult(type))
+        if (type.TypeKind == TypeKind.Enum || Bcl.BclTrust.IsFrameworkType(type) || IsResult(type))
         {
             return false;
         }
 
-        return InstanceFields(type).Any(field => IsUnsafeDefaultField(field, settings, visited, depth));
+        return InstanceFields(type).Any(field => IsUnsafeDefaultField(field, settings, visited, depth)) || HasImportedNonDefaultProperty(type, settings);
     }
 
     /// <summary>The answer where the type itself gives it: a closed enum, an <c>ImmutableArray</c> or a type with a rule.</summary>
@@ -171,6 +171,11 @@ internal static partial class StorageAnalysis
             }
         }
     }
+
+    /// <summary>Another assembly's private fields are not imported, so a struct's properties stand for them.</summary>
+    private static bool HasImportedNonDefaultProperty(ITypeSymbol type, CageEntrySettings settings) =>
+        !type.Locations.Any(l => l.IsInSource) && type.GetMembers().OfType<IPropertySymbol>()
+            .Any(p => !p.IsStatic && IsNonDefaultMember(p, p.ContainingType, settings.NonDefaultArrays));
 
     /// <summary>Whether a field (or the property it backs) is marked <c>[NonDefault]</c>.</summary>
     internal static bool IsNonDefaultField(IFieldSymbol field) =>

@@ -378,4 +378,22 @@ public class LibraryUnsetMemberTests
 
         Assert.All(compiled.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error), d => Assert.Equal("CS0523", d.Id));
     }
+
+    [Fact]
+    public async Task ANonDefaultPropertyOfAStructFromAThirdAssemblyIsSeen()
+    {
+        var (_, third) = Library("public record struct W([property: NonDefault] System.Collections.Immutable.ImmutableArray<int> A);");
+        var compiled = AnalyzerTestHarness.LibraryCompilation(
+            "#nullable enable\nusing Verifiable.Contracts;\n[Verifiable] public sealed record H { private W P { get; init; } public int Len() => P.A.Length; }",
+            "Middle", buildProperties: null, AnalyzerTestHarness.CreateLibraryGenerators(), extraReferences: [third]);
+        using var emitted = new MemoryStream();
+        Assert.True(compiled.Emit(emitted).Success);
+        var consumer = CSharpCompilation.Create(
+            "App",
+            [CSharpSyntaxTree.ParseText("using Verifiable.Contracts;\n[Verifiable] public static class Probe {\n public static object Make() => new H(); }", path: "App.cs")],
+            AnalyzerTestHarness.CollectDefaultReferences([third, MetadataReference.CreateFromImage(emitted.ToArray())]),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        Assert.Equal(["Make"], await RefusedIn(consumer, optIn: false));
+    }
 }

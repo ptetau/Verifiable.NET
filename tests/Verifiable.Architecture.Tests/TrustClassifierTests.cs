@@ -114,6 +114,7 @@ public sealed class TrustClassifierTests
         ("Verifiable.Analyzers/StaticInitialization.cs", "BclTrust.IsListed", 1),
         ("Verifiable.Analyzers/StaticInitialization.cs", "IsFrameworkMember", 5),
         ("Verifiable.Analyzers/StaticInitialization.cs", "IsTrustedPropertyGetter", 1),
+        ("Verifiable.Analyzers/StorageAnalysis.Defaults.cs", "IsFrameworkType", 1),
         ("Verifiable.Analyzers/StringIntrinsics.cs", "BclTrust.IsListed", 1),
         ("Verifiable.Analyzers/StringIntrinsics.cs", "BclTrust.IsTrusted", 1),
         ("Verifiable.Analyzers/StringIntrinsics.cs", "IsFrameworkMember", 2),
