@@ -9,7 +9,8 @@ public static class ConstructionCheck
 {
     /// <summary>
     /// The exception a broken <c>[TypeAlias]</c> throws too. Its <c>Data["Verifiable.Rule"]</c> names the rule or part that
-    /// refused the value, which gates and <c>data check</c> report.
+    /// refused the value, which gates and <c>data check</c> report. What checking it threw is in
+    /// <c>Data["Verifiable.Exception"]</c>.
     /// </summary>
     /// <param name="rule">The rule or part.</param>
     /// <param name="message">What does not hold.</param>
@@ -17,8 +18,10 @@ public static class ConstructionCheck
     [PureAxiom]
     public static ArgumentOutOfRangeException Refused(string rule, string message, Exception? inner)
     {
-        var error = inner is null ? new ArgumentOutOfRangeException(null, message) : new ArgumentOutOfRangeException(message, inner);
+        var said = inner is null ? message : message + " (checking it threw " + inner.GetType().Name + ")";
+        var error = new ArgumentOutOfRangeException(nameof(rule), said);
         error.Data["Verifiable.Rule"] = rule;
+        error.Data["Verifiable.Exception"] = inner;
         return error;
     }
 }

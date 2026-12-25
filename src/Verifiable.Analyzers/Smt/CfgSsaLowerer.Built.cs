@@ -1,14 +1,15 @@
+using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Verifiable.Shared;
 
 namespace Verifiable.Analyzers.Smt;
 
-/// <summary>Construction checks (#366): what <c>new</c> must show of a value whose constructor ends with the check.</summary>
+/// <summary>Construction checks (#366): what <see langword="new"/> must show of a value whose constructor ends with the check.</summary>
 internal sealed partial class CfgSsaLowerer
 {
     /// <summary>
-    /// The goals of <c>new</c> calling <paramref name="ctor"/>, which built <paramref name="constructed"/>: the run-time check
+    /// The goals of <see langword="new"/> calling <paramref name="ctor"/>, which built <paramref name="constructed"/>: the run-time check
     /// throws unless the facts of <see cref="BuiltChecks"/> and the type's rules hold. A constructor that chains into a
     /// check is refused, and so is a part whose type has a rule this compilation cannot read.
     /// </summary>
@@ -46,6 +47,14 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    /// <summary>A term of the value's model as an operand. The sort is one stand-in for both sides: it is not printed.</summary>
+    private static SmtTerm Read(string term) => SmtTerm.Raw(term, SmtSort.Datatype("BuiltPart"));
+
+    private static string Applied(string function, string operand) =>
+        SmtPrinter.Print(SmtTerm.Terms.Call(function, SmtSort.Datatype("BuiltPart"), Read(operand)));
+
+    private static string Differs(string left, string right) => SmtPrinter.Print(SmtTerm.Terms.Not(SmtTerm.Terms.Eq(Read(left), Read(right))));
+
     private void CheckBuiltParts(INamedTypeSymbol type, SmtTypedTerm constructed, string gamma, Location location)
     {
         foreach (var part in BuiltChecks.Parts(type, EntrySettings))
@@ -57,16 +66,17 @@ internal sealed partial class CfgSsaLowerer
                     $"'new {type.Name}(...)' checks '{type.Name}.{name}', which the prover does not see in the value, so it cannot show the check passes.");
             }
 
-            var value = new SmtTypedTerm($"({slot.AccessorName} {constructed.Term})", slot.Type);
+            var value = new SmtTypedTerm(Applied(slot.AccessorName, constructed.Term), slot.Type);
             var present = gamma;
             if (_types.TryGetNullableInfo(value.Type, out _, out var id, out var inner))
             {
-                present = CombineAnd(gamma, $"(not (= {value.Term} opt-none-{id}))");
-                value = new SmtTypedTerm($"(opt-val-{id} {value.Term})", inner!);
+                var number = id.ToString(CultureInfo.InvariantCulture);
+                present = CombineAnd(gamma, Differs(value.Term, "opt-none-" + number));
+                value = new SmtTypedTerm(Applied("opt-val-" + number, value.Term), inner!);
             }
             else if (part.Optional && _types.TryGetNullTerm(value.Type, out var none))
             {
-                present = CombineAnd(gamma, $"(not (= {value.Term} {none}))");
+                present = CombineAnd(gamma, Differs(value.Term, none));
             }
 
             CheckBuiltPart(part, value, type.Name + "." + name, present, location);
@@ -89,7 +99,8 @@ internal sealed partial class CfgSsaLowerer
         if (part.InitializedArray && _types.TryGetSequenceInfo(value.Type, out _, out var sequence, out _, out var immutable) && immutable)
         {
             AddValidityObligation("TypeInvariant", $"[NonDefault] field '{name}'", location, gamma,
-                $"(not (seq_is_default_{sequence} {value.Term}))", $"Field '{name}' must be an initialized ImmutableArray (not default).");
+                SmtPrinter.Print(SmtTerm.Terms.Not(SmtTerm.Terms.Call("seq_is_default_" + sequence.ToString(CultureInfo.InvariantCulture), SmtSort.Bool, Read(value.Term)))),
+                $"Field '{name}' must be an initialized ImmutableArray, not default.");
         }
 
         if (part.Rules)

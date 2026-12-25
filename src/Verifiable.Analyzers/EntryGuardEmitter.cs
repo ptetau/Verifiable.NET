@@ -206,9 +206,11 @@ internal static class EntryGuardEmitter
         {
             var stem = files[i].Hint.Substring(0, files[i].Hint.Length - HintSuffix.Length);
             var hint = files[i].Hint;
-            for (var n = 2; !taken.Add(hint); n++)
+            var number = 1;
+            while (!taken.Add(hint))
             {
-                hint = stem + "." + n.ToString(CultureInfo.InvariantCulture) + HintSuffix;
+                number++;
+                hint = stem + "." + number.ToString(CultureInfo.InvariantCulture) + HintSuffix;
             }
 
             files[i] = files[i] with { Hint = hint };

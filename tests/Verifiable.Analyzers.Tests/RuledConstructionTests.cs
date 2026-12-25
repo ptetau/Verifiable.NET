@@ -339,7 +339,7 @@ public class RuledConstructionTests
             }
             """ + Probe("return new Text(null);");
         var error = Assert.IsType<ArgumentOutOfRangeException>(Run(source));
-        Assert.IsType<NullReferenceException>(error.InnerException);
+        Assert.IsType<NullReferenceException>(error.Data["Verifiable.Exception"]);
     }
 
     [Theory]

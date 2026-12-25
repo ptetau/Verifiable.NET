@@ -5,19 +5,6 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Verifiable.Analyzers;
 
-/// <summary>Whether a construction runs a construction check, <c>VerifiableEntry.Built(this)</c> (#366).</summary>
-internal enum ConstructionCheckRun
-{
-    /// <summary>No constructor it runs ends with the check.</summary>
-    None,
-
-    /// <summary>The constructor itself ends with it, and no constructor it chains into does.</summary>
-    Own,
-
-    /// <summary>A constructor it chains into ends with it, on a value the outer one has not finished.</summary>
-    Chained,
-}
-
 /// <summary>
 /// Which constructors of this compilation run a construction check, read from their source. The build records none that
 /// ends with one as checked, so a constructor of another assembly never runs one a caller relies on. A trailing
@@ -30,6 +17,11 @@ internal static class ConstructionChecks
     internal static ConstructionCheckRun Of(Compilation compilation, IMethodSymbol constructor, CancellationToken cancellationToken = default)
     {
         constructor = constructor.OriginalDefinition;
+        if (!SymbolEqualityComparer.Default.Equals(constructor.ContainingAssembly, compilation.Assembly))
+        {
+            return ConstructionCheckRun.None;
+        }
+
         if (Chains(compilation, constructor, 0, cancellationToken))
         {
             return ConstructionCheckRun.Chained;
