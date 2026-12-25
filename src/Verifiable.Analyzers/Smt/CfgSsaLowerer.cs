@@ -1744,72 +1744,7 @@ internal sealed partial class CfgSsaLowerer
     {
         if (TryEmitCompoundValidity(value, gamma, loc)) return;
 
-        if (SmtTypeSystem.TryGetIsValidMethod(value.Type, out var isValidMethod) &&
-            SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, isValidMethod!, out var paramSym, out var isValidBody))
-        {
-            try
-            {
-                SmtTypeSystem.TryGetConstrainedUnderlying(value.Type, out _, out var typeDescription);
-                var unwrapped = _translator.UnwrapRefinedIfApplicable(value);
-                var valEnv = new BlockEnv();
-                if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
-                var goal = LowerExpression(isValidBody!, gamma, valEnv, emitObligations: false);
-                var clauses = ExtractGoalClauses(isValidBody!, gamma, valEnv);
-                AddValidityObligation(
-                    "TypeInvariant",
-                    $"{value.Type.Name}.IsValid",
-                    loc,
-                    gamma,
-                    goal.Term,
-                    typeDescription,
-                    contractLocation: VerifiableSymbolHelpers.DeclarationIn(isValidMethod!, _compilation),
-                    contractLocationLabel: $"The `{value.Type.Name}.IsValid` predicate is declared here:",
-                    resultSmtTerm: unwrapped.Term,
-                    goalClauses: clauses);
-            }
-            catch (ContractLoweringException ex)
-            {
-                _errors.Add(($"{value.Type.Name}.IsValid", loc, ex.Message));
-            }
-            return;
-        }
-
-        foreach (var invMember in SmtTypeSystem.GetInvariantMembers(value.Type))
-        {
-            if (!SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, invMember, out _, out var invBody))
-            {
-                // An [Invariant] of another assembly that is not in its contract metadata (#104): constructing the type
-                // here is refused (VER006), so values here come from that assembly and keep it; it is just not used.
-                if (CrossAssemblyContractCache.IsForeign(_compilation, invMember)) continue;
-                _errors.Add(($"{value.Type.Name}.{invMember.Name}", loc,
-                    $"[Invariant] member '{invMember.Name}' must be a single-expression method or property."));
-                continue;
-            }
-
-            using var invariantTypeArguments = _types.PushTypeArguments(invMember);
-            try
-            {
-                var invDescription = SmtTypeSystem.GetInvariantDescription(invMember);
-                var invEnv = new BlockEnv { ThisOverride = value };
-                var goal = LowerExpression(invBody!, gamma, invEnv, emitObligations: false);
-                var clauses = ExtractGoalClauses(invBody!, gamma, invEnv);
-                AddValidityObligation(
-                    "TypeInvariant",
-                    $"[Invariant] {value.Type.Name}.{invMember.Name}",
-                    loc,
-                    gamma,
-                    goal.Term,
-                    invDescription,
-                    contractLocation: VerifiableSymbolHelpers.DeclarationIn(invMember, _compilation),
-                    contractLocationLabel: $"The `[Invariant]` member `{value.Type.Name}.{invMember.Name}` is declared here:",
-                    resultSmtTerm: value.Term,
-                    goalClauses: clauses);
-            }
-            catch (ContractLoweringException ex)
-            {
-                _errors.Add(($"{value.Type.Name}.{invMember.Name}", loc, ex.Message));
-            }
-        }
+        if (EmitDeclaredRules(value, gamma, loc)) return;
 
         if (IsClosedEnum(value.Type, out var enumType, out var enumVals))
         {
@@ -1854,6 +1789,79 @@ internal sealed partial class CfgSsaLowerer
                 }
             }
         }
+    }
+
+    /// <summary>The goals of the rules <paramref name="value"/>'s type declares. True for a type with an <c>IsValid</c>, which is all of them.</summary>
+    private bool EmitDeclaredRules(SmtTypedTerm value, string gamma, Location loc)
+    {
+        if (SmtTypeSystem.TryGetIsValidMethod(value.Type, out var isValidMethod) &&
+            SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, isValidMethod!, out var paramSym, out var isValidBody))
+        {
+            try
+            {
+                SmtTypeSystem.TryGetConstrainedUnderlying(value.Type, out _, out var typeDescription);
+                var unwrapped = _translator.UnwrapRefinedIfApplicable(value);
+                var valEnv = new BlockEnv();
+                if (paramSym is not null) valEnv.Vars[paramSym] = unwrapped;
+                var goal = LowerExpression(isValidBody!, gamma, valEnv, emitObligations: false);
+                var clauses = ExtractGoalClauses(isValidBody!, gamma, valEnv);
+                AddValidityObligation(
+                    "TypeInvariant",
+                    $"{value.Type.Name}.IsValid",
+                    loc,
+                    gamma,
+                    goal.Term,
+                    typeDescription,
+                    contractLocation: VerifiableSymbolHelpers.DeclarationIn(isValidMethod!, _compilation),
+                    contractLocationLabel: $"The `{value.Type.Name}.IsValid` predicate is declared here:",
+                    resultSmtTerm: unwrapped.Term,
+                    goalClauses: clauses);
+            }
+            catch (ContractLoweringException ex)
+            {
+                _errors.Add(($"{value.Type.Name}.IsValid", loc, ex.Message));
+            }
+            return true;
+        }
+
+        foreach (var invMember in SmtTypeSystem.GetInvariantMembers(value.Type))
+        {
+            if (!SmtTypeSystem.TryExtractSingleReturnOperation(_compilation, invMember, out _, out var invBody))
+            {
+                // An [Invariant] of another assembly that is not in its contract metadata (#104): constructing the type
+                // here is refused (VER006), so values here come from that assembly and keep it; it is just not used.
+                if (CrossAssemblyContractCache.IsForeign(_compilation, invMember)) continue;
+                _errors.Add(($"{value.Type.Name}.{invMember.Name}", loc,
+                    $"[Invariant] member '{invMember.Name}' must be a single-expression method or property."));
+                continue;
+            }
+
+            using var invariantTypeArguments = _types.PushTypeArguments(invMember);
+            try
+            {
+                var invDescription = SmtTypeSystem.GetInvariantDescription(invMember);
+                var invEnv = new BlockEnv { ThisOverride = value };
+                var goal = LowerExpression(invBody!, gamma, invEnv, emitObligations: false);
+                var clauses = ExtractGoalClauses(invBody!, gamma, invEnv);
+                AddValidityObligation(
+                    "TypeInvariant",
+                    $"[Invariant] {value.Type.Name}.{invMember.Name}",
+                    loc,
+                    gamma,
+                    goal.Term,
+                    invDescription,
+                    contractLocation: VerifiableSymbolHelpers.DeclarationIn(invMember, _compilation),
+                    contractLocationLabel: $"The `[Invariant]` member `{value.Type.Name}.{invMember.Name}` is declared here:",
+                    resultSmtTerm: value.Term,
+                    goalClauses: clauses);
+            }
+            catch (ContractLoweringException ex)
+            {
+                _errors.Add(($"{value.Type.Name}.{invMember.Name}", loc, ex.Message));
+            }
+        }
+
+        return false;
     }
 
     // Roslyn splits short-circuit annotation arguments across CFG blocks. They are

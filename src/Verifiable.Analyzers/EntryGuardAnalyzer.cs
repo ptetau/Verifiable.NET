@@ -278,7 +278,8 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
 
             ctx.ReportDiagnostic(Create(
                 last.GetLocation(),
-                $"`{last.ToString().Trim()}` is not the construction check generated for `{member.ContainingType.Name}`.",
+                $"`{last.ToString().Trim()}` is not the construction check generated for `{member.ContainingType.Name}`" +
+                (EntryGuardEmitter.HolderProblem(member.ContainingType) is { } why ? $": {why}." : "."),
                 "The prover takes a constructor's trailing `VerifiableEntry.Built` call for a check that changes nothing, so it must be the generated one.",
                 "Give the type an `[Invariant]` member and make it `partial`, then write `VerifiableEntry.Built(this);`."));
         }

@@ -158,6 +158,8 @@ internal sealed partial class CfgSsaLowerer
         var targetType = objCreate.Type!;
         if (!_types.TryGetComposite(targetType, out var comp))
         {
+            CheckBuiltRules(objCreate.Constructor, new SmtTypedTerm(_types.GetDefaultTerm(targetType), targetType), gamma,
+                objCreate.Syntax.GetLocation(), emitObligations);
             return new SmtTypedTerm(_types.GetDefaultTerm(targetType), targetType);
         }
 
@@ -197,6 +199,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (comp!.Fields.Count == 0)
         {
+            CheckBuiltRules(objCreate.Constructor, new SmtTypedTerm(comp.ConstructorName, targetType), gamma, objCreate.Syntax.GetLocation(), emitObligations);
             return new SmtTypedTerm(comp.ConstructorName, targetType);
         }
 
@@ -335,26 +338,6 @@ internal sealed partial class CfgSsaLowerer
             args.Add(fieldTerm);
         }
         return args;
-    }
-
-    /// <summary>A constructor that ends with its construction check (#366) throws unless the rules hold: that is checked here.</summary>
-    private void CheckBuiltRules(IMethodSymbol? ctor, SmtTypedTerm constructed, string gamma, Location location, bool emitObligations)
-    {
-        if (ctor is null || !ChecksThrowingOperations(emitObligations) || !VerifiableSymbolHelpers.EndsWithConstructionCheck(_compilation, ctor))
-        {
-            return;
-        }
-
-        var previous = _validityBoundary;
-        _validityBoundary = $"'new {ctor.ContainingType.Name}(...)' throws unless its rules hold";
-        try
-        {
-            EmitValueInvariantObligations(constructed, gamma, location);
-        }
-        finally
-        {
-            _validityBoundary = previous;
-        }
     }
 
     /// <summary>The generated constructor of a constrained struct throws unless IsValid holds: that is checked here.</summary>

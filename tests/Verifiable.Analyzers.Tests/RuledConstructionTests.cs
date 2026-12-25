@@ -38,12 +38,33 @@ public class RuledConstructionTests
         }
         """;
 
-    private static async Task<string> Errors(string source, IReadOnlyDictionary<string, string>? properties = null)
+    /// <summary>Every analyzer of a real build, so that one that reads the generated files (VER108) is in these tests.</summary>
+    private static DiagnosticAnalyzer[] WholeBuild() =>
+        [.. typeof(VerifiableSmtAnalyzer).Assembly.GetTypes()
+            .Where(t => !t.IsAbstract && typeof(DiagnosticAnalyzer).IsAssignableFrom(t))
+            .Select(t => (DiagnosticAnalyzer)Activator.CreateInstance(t)!)];
+
+    /// <summary>The errors of <paramref name="source"/> built as a library's build is, with the libraries it uses.</summary>
+    private static async Task<(string Errors, Compilation Compilation)> Check(
+        string source, IReadOnlyDictionary<string, string>? properties = null, string assembly = "App", params MetadataReference[] libraries)
     {
-        var diagnostics = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(
-            source, properties, new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer(), new EntryGuardAnalyzer()).ConfigureAwait(false);
-        return string.Join('\n', diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Id + " " + d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)));
+        var parse = new CSharpParseOptions(LanguageVersion.Preview);
+        var compilation = CSharpCompilation.Create(
+            assembly,
+            [CSharpSyntaxTree.ParseText(source, parse, path: assembly + ".cs")],
+            AnalyzerTestHarness.CollectDefaultReferences(libraries),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            AnalyzerTestHarness.CreateLibraryGenerators(), parseOptions: parse, optionsProvider: AnalyzerTestHarness.GeneratorOptions(properties));
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var generation);
+        var diagnostics = await updated.WithAnalyzers([.. WholeBuild()], new AnalyzerOptions([], AnalyzerTestHarness.GeneratorOptions(properties ?? AnalyzerTestHarness.CheckedBuild)))
+            .GetAllDiagnosticsAsync().ConfigureAwait(false);
+        return (string.Join('\n', diagnostics.Concat(generation).Where(d => d.Severity == DiagnosticSeverity.Error || string.Equals(d.Id, "CS8785", StringComparison.Ordinal))
+            .Select(d => d.Id + " " + d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))), updated);
     }
+
+    private static async Task<string> Errors(string source, IReadOnlyDictionary<string, string>? properties = null) =>
+        (await Check(source, properties).ConfigureAwait(false)).Errors;
 
     /// <summary>Runs <c>Probe.Run</c> of <paramref name="source"/>, built as a project with no option set.</summary>
     private static object? Run(string source) => RunWith(source, properties: null);
@@ -103,42 +124,176 @@ public class RuledConstructionTests
         Assert.Equal(1, Run(source));
     }
 
-    /// <summary>Each kind of stored part, and each shape of type: what <c>Built</c> refuses, it claims to check.</summary>
+    /// <summary>
+    /// Each kind of stored part and each shape of type, one list for both sides (#366): what <c>Built</c> refuses at run
+    /// time is what the prover asks of a proved <c>new</c>, and a string is neither (#268).
+    /// </summary>
     [Theory]
-    [InlineData("public sealed partial record Box", "string", "null!", "`Box.Part` is not null")]
-    [InlineData("public partial class Box", "string", "null!", "`Box.Part` is not null")]
-    [InlineData("public partial struct Box", "string", "null!", "`Box.Part` is not null")]
-    [InlineData("public partial record struct Box", "Color", "(Color)7", "`Box.Part` is a declared member of `Color`")]
-    [InlineData("public partial record struct Box", "Color?", "(Color)7", "`Box.Part` is a declared member of `Color`")]
-    [InlineData("public partial record struct Box", "System.Collections.Immutable.ImmutableArray<int>", "default", "`Box.Part` is not a default ImmutableArray")]
-    [InlineData("public partial record struct Box", "Inner", "default", "`Box.Part` ")]
-    public void EachStoredPart_IsChecked(string declaration, string part, string bad, string message)
+    [InlineData("public sealed partial record Box", "Name", "null!", "`Box.Part` is not null")]
+    [InlineData("public partial class Box", "Name", "null!", "`Box.Part` is not null")]
+    [InlineData("public partial struct Box", "Name", "null!", "`Box.Part` is not null")]
+    [InlineData("public readonly partial record struct Box", "Name?", "null", null)]
+    [InlineData("public readonly partial record struct Box", "string", "null!", null)]
+    [InlineData("public readonly partial record struct Box", "Color", "(Color)7", "`Box.Part` is a declared member of `Color`")]
+    [InlineData("public readonly partial record struct Box", "Color?", "(Color)7", "`Box.Part` is a declared member of `Color`")]
+    [InlineData("public readonly partial record struct Box", "Color?", "null", null)]
+    [InlineData("public readonly partial record struct Box", "System.Collections.Immutable.ImmutableArray<int>", "default", "`Box.Part` is not a default ImmutableArray")]
+    [InlineData("public readonly partial record struct Box", "Id", "default", "`Box.Part` meets `Id.IsValid`")]
+    [InlineData("public readonly partial record struct Box", "Inner", "default", "`Box.Part` keeps the `[Invariant]` rules of `Inner`")]
+    [InlineData("public readonly partial record struct Box", "Inner?", "default(Inner)", "`Box.Part` keeps the `[Invariant]` rules of `Inner`")]
+    [InlineData("public readonly partial record struct Box", "Inner?", "null", null)]
+    [InlineData("public readonly partial record struct Box", "Old", "new Old(-1)", "`Box.Part` keeps the `[Invariant]` rules of `Old`")]
+    [InlineData("public readonly partial record struct Box", "Old", "new Old(1)", null)]
+    public async Task TheRunTimeCheckAndTheProverRefuseTheSameParts(string declaration, string part, string value, string? refused)
     {
         var source = $$"""
             using Verifiable.Contracts;
             [Verifiable] public enum Color { Red = 1 }
-            [Verifiable]
-            public readonly partial record struct Inner
-            {
-                public Inner(int n) { N = n; VerifiableEntry.Built(this); }
-                public int N { get; }
-                [Invariant("Positive.")] public bool Positive => N > 0;
-            }
+            [TypeAlias<int>("An id is positive.")]
+            public readonly partial record struct Id { public static bool IsValid(int value) => value > 0; }
+            [Verifiable] public sealed record Name(int Length);
+            [Verifiable] public readonly record struct Inner(int N) { [Invariant("Positive.")] public bool Positive => N > 0; }
+            [Verifiable] public sealed record Old(int N) { [Invariant("Positive.")] public bool Positive => N > 0; }
             [Verifiable]
             {{declaration}}
             {
                 public Box({{part}} part) { Part = part; VerifiableEntry.Built(this); }
                 public {{part}} Part { get; }
-                [Invariant("Always.")] public bool Ruled => {{(string.Equals(part, "Inner", StringComparison.Ordinal) ? "Part.N > 0" : "true")}};
+                [Invariant("Always.")] public bool Ruled => true;
             }
-            """ + Probe($"return new Box({bad});");
-        var properties = new Dictionary<string, string>(StringComparer.Ordinal)
+            """;
+        var properties = new Dictionary<string, string>(AnalyzerTestHarness.CheckedBuild, StringComparer.Ordinal)
         {
             ["build_property.VerifiableClosedEnums"] = "true",
             ["build_property.VerifiableNonDefaultImmutableArrays"] = "true",
         };
-        var error = Assert.IsType<ArgumentOutOfRangeException>(RunWith(source, properties));
-        Assert.Contains(message, error.Message, StringComparison.Ordinal);
+
+        var thrown = RunWith(source + Probe($"return new Box({value});"), properties);
+        var errors = await Errors(source + $"[Verifiable] public static class Maker {{ public static int Make() {{ var made = new Box({value}); return 1; }} }}", properties);
+
+        if (refused is null)
+        {
+            Assert.IsNotType<ArgumentOutOfRangeException>(thrown);
+            Assert.Equal("", errors);
+        }
+        else
+        {
+            Assert.Contains(refused, Assert.IsType<ArgumentOutOfRangeException>(thrown).Message, StringComparison.Ordinal);
+            Assert.Contains("VER102", errors, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>A chain that runs a check on a value the outer constructor has not finished is refused (#366).</summary>
+    [Theory]
+    [InlineData("public Derived(int o) { Other = o; }")]
+    [InlineData("public Derived(int o) : base() { Other = o; }")]
+    [InlineData("public Derived(int o) { Other = o; VerifiableEntry.Built(this); }")]
+    public async Task AConstructionThatChainsIntoACheck_IsRefused(string constructor)
+    {
+        var source = $$"""
+            using Verifiable.Contracts;
+            [Verifiable] public partial record Base
+            {
+                public Base() { VerifiableEntry.Built(this); }
+                public int Low { get; }
+                [Invariant("Low is positive.")] public bool Positive() => Low > 0;
+            }
+            [Verifiable] public sealed partial record Derived : Base
+            {
+                public int Other { get; }
+                {{constructor}}
+            }
+            """;
+        Assert.IsType<ArgumentOutOfRangeException>(Run(source + Probe("return new Derived(3);")));
+        var errors = await Errors(source + "[Verifiable] public static class Maker { public static int Make() { var made = new Derived(3); return 1; } }");
+        Assert.Contains("VER101 Maker.Make", errors, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("public static readonly Account Empty = new Account(Id.From(1), 0);", "")]
+    [InlineData("public static readonly Account Bad = new Account(Id.From(1), -1);", "VER102")]
+    public async Task AStaticInitializer_IsHeldToTheRule(string field, string expected)
+    {
+        var errors = await Errors(Account + "[Verifiable] public static class Holder { " + field + " }");
+        Assert.Equal(expected, errors.Length < 6 ? errors : errors.Substring(0, 6));
+    }
+
+    /// <summary>A type that does not call <c>Built</c> gets no code from this, whatever it declares.</summary>
+    [Theory]
+    [InlineData("public sealed partial record T(int N) { [Invariant(\"x\")] public bool Ok() => true; public int VerifiableEntry => N; }")]
+    [InlineData("file partial record T(int N) { [Invariant(\"x\")] public bool Ok() => true; }")]
+    public async Task ATypeThatDoesNotAsk_GetsNoCode(string type)
+    {
+        var (errors, compilation) = await Check("using Verifiable.Contracts;\n" + type);
+        Assert.DoesNotContain(compilation.SyntaxTrees, t => t.FilePath.EndsWith("EntryGuard.g.cs", StringComparison.Ordinal));
+        Assert.DoesNotContain("CS8785", errors, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("file sealed partial record T { public T() { VerifiableEntry.Built(this); } [Invariant(\"x\")] public bool Ok() => true; }", "is file-local")]
+    [InlineData("public sealed partial record T { public T() { VerifiableEntry.Built(this); } public int VerifiableEntry => 1; [Invariant(\"x\")] public bool Ok() => true; }", "has its own member named")]
+    public async Task ATypeThatCannotHoldItsCheck_IsToldWhy(string type, string why) =>
+        Assert.Contains(why, await Errors("using Verifiable.Contracts;\n" + type), StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("[Obsolete(\"old\")] [Invariant(\"x\")] public bool Ok() => true;")]
+    [InlineData("[Obsolete(\"old\", true)] [Invariant(\"x\")] public bool Ok() => true;")]
+    public async Task AnObsoleteRule_IsStillChecked(string rule) =>
+        Assert.Equal("", await Errors("using System; using Verifiable.Contracts;\n[Verifiable] public sealed partial record T { public T() { VerifiableEntry.Built(this); } " + rule + " }"));
+
+    [Fact]
+    public async Task TypesWhoseNamesDifferOnlyInCase_EachGetTheirCheck() =>
+        Assert.Equal("", await Errors("""
+            using Verifiable.Contracts;
+            [Verifiable] public sealed partial record Tag { public Tag() { VerifiableEntry.Built(this); } [Invariant("x")] public bool Ok() => true; }
+            [Verifiable] public sealed partial record TAG { public TAG() { VerifiableEntry.Built(this); } [Invariant("x")] public bool Ok() => true; }
+            """));
+
+    /// <summary>A guard of a type with a rule, and a positional one with none of this, build under the whole analyzer set.</summary>
+    [Fact]
+    public async Task AnEntryGuardBesideTheMetadata_Builds() =>
+        Assert.Equal("", await Errors("""
+            using Verifiable.Contracts;
+            [Verifiable] public readonly partial record struct Account(int Balance)
+            {
+                public int Plus(int x) { VerifiableEntry.Plus(this, x); Spec.Requires(x == 0, "zero"); return Balance; }
+            }
+            [Verifiable] public static class Maker { public static int Make() { var d = new Account(3); return d.Plus(0); } }
+            """));
+
+    [Theory]
+    [InlineData("new Account(-1, new Name(1))", "public", "VER102")]
+    [InlineData("new Account(1, new Name(1))", "public", "")]
+    [InlineData("new Account(1, new Name(1))", "private", "cannot read")]
+    public async Task ACreationInAnotherAssembly_ShowsTheCheckPasses(string creation, string access, string expected)
+    {
+        var library = $$"""
+            using Verifiable.Contracts;
+            [Verifiable] public sealed record Name(int Length);
+            [Verifiable] public sealed partial record Account
+            {
+                public Account(int balance, Name owner) { Balance = balance; Owner = owner; VerifiableEntry.Built(this); }
+                public int Balance { get; }
+                {{access}} Name Owner { get; }
+                [Invariant("A balance is never negative.")] public bool Funded() => Balance >= 0;
+            }
+            """;
+        var (errors, compiled) = await Check(library, assembly: "Lib");
+        Assert.Equal("", errors);
+        using var image = new MemoryStream();
+        Assert.True(compiled.Emit(image).Success);
+
+        var app = "using Verifiable.Contracts; [Verifiable] public static class Maker { public static int Make() { var made = " + creation + "; return 1; } }";
+        var outcome = (await Check(app, assembly: "App", libraries: MetadataReference.CreateFromImage(image.ToArray()))).Errors;
+
+        if (expected.Length == 0)
+        {
+            Assert.True(outcome.Length == 0, outcome);
+        }
+        else
+        {
+            Assert.Contains(expected, outcome, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -263,13 +418,4 @@ public class RuledConstructionTests
         Assert.StartsWith(rule, outcome, StringComparison.Ordinal);
         Assert.Equal(rule.Length == 0, outcome.Length == 0);
     }
-
-    /// <summary>
-    /// The row of <c>GeneratedCodeExemptions.Replayed</c> (#337): the generated check is skipped by the prover, so
-    /// <see cref="EachStoredPart_IsChecked"/> and <see cref="AnInvalidValueBuiltInUnprovedCode_Throws"/> compare what it does with
-    /// what it claims, and another row needs tests of its own.
-    /// </summary>
-    [Fact]
-    public void TheReplayedList_IsTheTestedOne() =>
-        Assert.Equal([".EntryGuard.g.cs"], Verifiable.Shared.GeneratedCodeExemptions.Replayed.Select(r => r.HintSuffix), StringComparer.Ordinal);
 }

@@ -52,7 +52,8 @@ internal static class GeneratorOutputReplay
         // Roslyn puts every generator's files in one folder, <root>/<generator assembly>/<generator type>/<hint name>, and
         // the Verifiable generators' hint names have no '/'. A file with more parts sits in another generator's folder.
         var root = ours.Select(t => Root(t.FilePath)).OrderBy(r => r.Length).First();
-        var seen = new System.Lazy<Compilation>(() => compilation.RemoveSyntaxTrees(ours));
+        // The generators do not see the entry guard files either; EntryGuardAnalyzer holds each to what its generator writes.
+        var seen = new System.Lazy<Compilation>(() => compilation.RemoveSyntaxTrees(ours.Concat(compilation.SyntaxTrees.Where(VerifiableSymbolHelpers.IsEntryGuardOutput))));
         var replay = new Replayed(
             new System.Lazy<Dictionary<(string Generator, string HintName), string>>(() => Replay(seen.Value, cancellationToken)),
             new System.Lazy<List<ContractMetadataGenerator.ExportedEntry>?>(() => ContractMetadataGenerator.EntriesFor(seen.Value, cancellationToken)?.ToList()));

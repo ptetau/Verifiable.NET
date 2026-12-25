@@ -656,14 +656,6 @@ internal static class VerifiableSymbolHelpers
             ? constructor
             : null;
 
-    /// <summary>Whether the constructor <paramref name="ctor"/>, declared in <paramref name="compilation"/>, ends with its construction check.</summary>
-    internal static bool EndsWithConstructionCheck(Compilation compilation, IMethodSymbol ctor) =>
-        ctor.OriginalDefinition.DeclaringSyntaxReferences.Select(r => r.GetSyntax()).OfType<ConstructorDeclarationSyntax>()
-            .Any(c => c.Body?.Statements.LastOrDefault() is ExpressionStatementSyntax { Expression: InvocationExpressionSyntax invocation } &&
-                compilation.ContainsSyntaxTree(c.SyntaxTree) &&
-                compilation.GetSemanticModel(c.SyntaxTree).GetOperation(invocation) is IInvocationOperation call &&
-                IsPlacedConstructionCheck(call, compilation.GetSemanticModel(c.SyntaxTree)));
-
     /// <summary>
     /// Whether <paramref name="invocation"/> is the one call of entry guard code the prover and the obligation walk skip (#323):
     /// the first statement of a member's block body, given nothing but the member's receiver and parameters as they are, so
