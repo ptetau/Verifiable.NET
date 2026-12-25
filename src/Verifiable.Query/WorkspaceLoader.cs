@@ -147,7 +147,9 @@ internal static class WorkspaceLoader
                 new MapToGenerator().AsSourceGenerator(),
                 new ContractMetadataGenerator().AsSourceGenerator(),
                 new DatedRulesGenerator().AsSourceGenerator(),
-                new EffectsGenerator().AsSourceGenerator()
+                new EffectsGenerator().AsSourceGenerator(),
+                // The entry guards and construction checks (#323, #366), which a member or constructor calls.
+                new Verifiable.Analyzers.EntryGuardGenerator().AsSourceGenerator()
             ],
             parseOptions: DefaultParseOptions);
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var generatorDiagnostics);

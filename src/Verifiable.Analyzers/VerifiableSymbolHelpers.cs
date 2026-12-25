@@ -627,6 +627,35 @@ internal static class VerifiableSymbolHelpers
         return false;
     }
 
+    /// <summary>Whether <paramref name="method"/> is a generated construction check (#366): <c>VerifiableEntry.Built</c>, which every build keeps.</summary>
+    internal static bool IsConstructionCheck(IMethodSymbol method) =>
+        string.Equals(method.Name, EntryGuardEmitter.BuiltName, StringComparison.Ordinal) && IsEntryGuardCode(method) &&
+        !method.GetAttributes().Any(a => string.Equals(a.AttributeClass?.Name, "ConditionalAttribute", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether <paramref name="call"/> is a construction check where it counts: the last statement of a constructor of the
+    /// checked type, given <see langword="this"/>, in a body no <see langword="return"/> leaves before it.
+    /// </summary>
+    internal static bool IsPlacedConstructionCheck(IInvocationOperation call, SemanticModel? model) =>
+        IsCheckOfThis(call) &&
+        ConstructorEndingWith(call.Syntax) is { } constructor &&
+        model?.GetDeclaredSymbol(constructor) is { IsStatic: false } declared &&
+        SymbolEqualityComparer.Default.Equals(declared.ContainingType.OriginalDefinition, call.TargetMethod.ContainingType.ContainingType?.OriginalDefinition);
+
+    private static bool IsCheckOfThis(IInvocationOperation call) =>
+        IsConstructionCheck(call.TargetMethod) && call.Arguments.Length == 1 && call.Arguments[0].Value is IInstanceReferenceOperation;
+
+    /// <summary>The constructor whose body <paramref name="call"/> is the last statement of, with no <see langword="return"/> before it.</summary>
+    private static ConstructorDeclarationSyntax? ConstructorEndingWith(SyntaxNode call) =>
+        call is InvocationExpressionSyntax
+        {
+            Parent: ExpressionStatementSyntax { Parent: BlockSyntax { Parent: ConstructorDeclarationSyntax constructor } body } statement,
+        } &&
+        body.Statements.Last() == statement &&
+        !body.DescendantNodes(n => n is not (AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax)).OfType<ReturnStatementSyntax>().Any()
+            ? constructor
+            : null;
+
     /// <summary>
     /// Whether <paramref name="invocation"/> is the one call of entry guard code the prover and the obligation walk skip (#323):
     /// the first statement of a member's block body, given nothing but the member's receiver and parameters as they are, so

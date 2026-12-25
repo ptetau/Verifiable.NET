@@ -103,8 +103,10 @@ internal static class CheckedCodeRules
     /// record is refused; format 25 and earlier builds recorded none).
     /// 27: #364 (a write of a <c>[NonDefault]</c> member by <c>with</c> or a later assignment, and a value with such a member
     /// handed to proved code, is checked; format 26 and earlier builds recorded code that handed one on with a default array).
-    /// 29: #364 (what a static is set to is checked where it is set; format 27 and earlier builds recorded a library whose
-    /// static held a value nothing had checked). 28 was not used here.
+    /// 28: #366 (a constructor that ends with a construction check is not recorded as checked; format 26 and earlier builds
+    /// recorded it, so a caller was proved to create a value it throws on).
+    /// 29: #364 (what a static is set to is checked where it is set; format 28 and earlier builds recorded a library whose
+    /// static held a value nothing had checked).
     /// </summary>
     internal const string CheckedBuildFormat = "29";
 

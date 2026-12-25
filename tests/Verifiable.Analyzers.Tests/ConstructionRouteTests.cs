@@ -106,6 +106,32 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             [Route.RawMemory] = (Limit, Limit, Limit),
         };
 
+    /// <summary>
+    /// The class and struct cells of a type whose constructor ends with <c>VerifiableEntry.Built(this)</c> (#366, S3), where
+    /// they differ from <see cref="Table"/>.
+    /// </summary>
+    private static readonly Dictionary<(Route Route, Kind Kind), string> BuiltForm =
+        new Dictionary<(Route, Kind), string>
+        {
+            [(Route.JsonIncludeMember, Kind.Class)] = Throws,
+            [(Route.JsonIncludeMember, Kind.Struct)] = Throws,
+            [(Route.JsonReflection, Kind.Class)] = Throws,
+            [(Route.JsonReflection, Kind.Struct)] = Throws,
+            [(Route.JsonSourceGenerated, Kind.Class)] = Throws,
+            [(Route.JsonSourceGenerated, Kind.Struct)] = Throws,
+            [(Route.NewWithBadArgument, Kind.Class)] = Throws,
+            [(Route.NewWithBadArgument, Kind.Struct)] = Throws,
+            [(Route.ReflectionConstructor, Kind.Class)] = Throws,
+            [(Route.ReflectionConstructor, Kind.Struct)] = Throws,
+            [(Route.ObjectInitializer, Kind.Class)] = Refused("CS0200"),
+            [(Route.ObjectInitializer, Kind.Struct)] = Refused("CS0200"),
+            [(Route.With, Kind.Class)] = Refused("CS0200"),
+            [(Route.With, Kind.Struct)] = Refused("CS0200"),
+            [(Route.WithInUnverifiedMember, Kind.Class)] = Refused("CS0200"),
+            [(Route.WithInUnverifiedMember, Kind.Struct)] = Refused("CS0200"),
+            [(Route.DerivedType, Kind.Class)] = Throws,
+        };
+
     /// <summary>The cells nothing stops, and the slice of #366 that closes each. It may only shrink.</summary>
     private static readonly IReadOnlyDictionary<(Route Route, Kind Kind), string> OpenCells =
         new Dictionary<(Route, Kind), string>();
@@ -161,7 +187,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         string Parameters = "int Value", string Alias = "int", string Bases = "", string Rule = "value > 0", string Invariant = "Value > 0");
 
     /// <summary>The ruled type. It is the one place to change when the shape of a ruled type changes.</summary>
-    private static string Type(Kind kind, Shape s)
+    private static string Type(Kind kind, Shape s, bool built = false)
     {
         if (kind == Kind.Alias)
         {
@@ -178,6 +204,11 @@ public class ConstructionRouteTests(ITestOutputHelper output)
 
         var usual = kind == Kind.Class ? "public record Amount" : "public readonly record struct Amount";
         var declaration = s.Declaration.Length > 0 ? s.Declaration : usual;
+        if (built)
+        {
+            (declaration, s) = (declaration.Replace("record", "partial record", StringComparison.Ordinal), BuiltShape(s));
+        }
+
         return $$"""
             {{s.Attributes}}
             [Verifiable]
@@ -188,6 +219,25 @@ public class ConstructionRouteTests(ITestOutputHelper output)
                 {{s.Members}}
             }
             """;
+    }
+
+    /// <summary>The same type written with an explicit constructor that ends with its construction check.</summary>
+    private static Shape BuiltShape(Shape s)
+    {
+        const string Call = "VerifiableEntry.Built(this);";
+        if (s.Parameters.Length == 0)
+        {
+            return s with { Members = s.Members.Replace("Value = value; }", "Value = value; " + Call + " }", StringComparison.Ordinal) };
+        }
+
+        var type = s.Parameters.Split(' ')[0];
+        var own = s.Members.Contains("int Value {", StringComparison.Ordinal);
+        return s with
+        {
+            Parameters = "",
+            Members = $"[System.Text.Json.Serialization.JsonConstructor] public Amount({type} value) {{ Value = value; {Call} }}\n" +
+                (own ? s.Members.Replace(" = Value;", "", StringComparison.Ordinal) : $"public {type} Value {{ get; }}\n{s.Members}"),
+        };
     }
 
     private static Shape Program(Route route, Kind kind)
@@ -308,7 +358,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
 
     private static string Json(bool alias) => alias ? "-1" : "{\\\"Value\\\":-1}";
 
-    private static string Source(Route route, Kind kind)
+    private static string Source(Route route, Kind kind, bool built)
     {
         var shape = Program(route, kind);
         var proved = """
@@ -330,7 +380,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
 
         return $$"""
             using Verifiable.Contracts;
-            {{(route is Route.UncheckedAssembly or Route.UnsetMemberInLibrary ? "" : Type(kind, shape))}}
+            {{(route is Route.UncheckedAssembly or Route.UnsetMemberInLibrary ? "" : Type(kind, shape, built))}}
             {{shape.Extra}}
             {{proved}}
             public static class Probe
@@ -352,17 +402,17 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         return generator.AsSourceGenerator();
     });
 
-    private static async Task<Built> Build(Route route, Kind kind, bool runtimeChecks, bool checkedLibrary = false)
+    private static async Task<Built> Build(Route route, Kind kind, bool runtimeChecks, bool checkedLibrary = false, bool built = false)
     {
         var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: runtimeChecks ? ["VERIFIABLE_RUNTIME_CHECKS"] : []);
-        var source = Source(route, kind);
+        var source = Source(route, kind, built);
         byte[] library = [];
         if (route is Route.UncheckedAssembly or Route.UnsetMemberInLibrary)
         {
             // Unchecked: a build that did not record the library as checked, as one built by another version is (#394).
             var declared = $$"""
                 using Verifiable.Contracts;
-                {{Type(kind, new Shape())}}
+                {{Type(kind, new Shape(), built)}}
                 [Verifiable] public sealed record Holder { public Amount Item { get; init; } }
                 {{(route == Route.UncheckedAssembly ? "[Verifiable] public static class Library { public static Amount Make() => default(Amount)!; }" : "")}}
                 """;
@@ -501,9 +551,9 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         };
     }
 
-    private static async Task<string> Observe(Route route, Kind kind)
+    private static async Task<string> Observe(Route route, Kind kind, bool built = false)
     {
-        var plain = await Build(route, kind, runtimeChecks: false).ConfigureAwait(false);
+        var plain = await Build(route, kind, runtimeChecks: false, built: built).ConfigureAwait(false);
         if (plain.Errors.Count > 0)
         {
             return Refused(string.Join(',', plain.Errors));
@@ -532,7 +582,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             return Refused(optIn);
         }
 
-        var withChecks = await Build(route, kind, runtimeChecks: true).ConfigureAwait(false);
+        var withChecks = await Build(route, kind, runtimeChecks: true, built: built).ConfigureAwait(false);
         var (stopped, _) = Run(withChecks, handOff: true, proofReads);
         return stopped switch
         {
@@ -634,5 +684,28 @@ public class ConstructionRouteTests(ITestOutputHelper output)
             string.Equals(expected, Open, StringComparison.Ordinal)
                 ? $"{route}/{kind} no longer reproduces: it is now '{observed}'. Move it in Table and remove it from OpenCells."
                 : $"{route}/{kind}: the table says '{expected}', observed '{observed}'.");
+    }
+
+    public static TheoryData<Route, Kind> BuiltCells()
+    {
+        var cells = new TheoryData<Route, Kind>();
+        foreach (var route in Enum.GetValues<Route>())
+        {
+            foreach (var kind in new[] { Kind.Class, Kind.Struct }.Where(k => !string.Equals(Expected(route, k), Limit, StringComparison.Ordinal)))
+            {
+                cells.Add(route, kind);
+            }
+        }
+
+        return cells;
+    }
+
+    [Theory]
+    [MemberData(nameof(BuiltCells))]
+    public async Task BuiltFormCell(Route route, Kind kind)
+    {
+        var expected = BuiltForm.TryGetValue((route, kind), out var own) ? own : Expected(route, kind);
+        var observed = await Observe(route, kind, built: true);
+        Assert.True(string.Equals(expected, observed, StringComparison.Ordinal), $"BUILT|{route}|{kind}|{expected}|{observed}");
     }
 }

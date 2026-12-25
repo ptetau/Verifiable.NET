@@ -36,7 +36,8 @@ internal static class MetadataReplay
         }
 
         var verifiableOutput = compilation.SyntaxTrees
-            .Where(t => VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(t) || VerifiableSymbolHelpers.IsVerifiedBuildOutput(t))
+            .Where(t => VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(t) || VerifiableSymbolHelpers.IsVerifiedBuildOutput(t) ||
+                VerifiableSymbolHelpers.IsEntryGuardOutput(t))
             .ToList();
         var seen = compilation.RemoveSyntaxTrees(verifiableOutput);
         var entries = ContractMetadataGenerator.EntriesFor(seen, cancellationToken)?.ToList() ?? [];
