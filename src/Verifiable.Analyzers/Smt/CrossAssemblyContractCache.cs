@@ -578,7 +578,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         // Read where they are needed (CheckedCodeRules.IsRecordedCompilerWritten, IsRecordedGenerated).
-        return kind is Verifiable.Shared.CheckedCodeRules.CompilerWrittenKind or Verifiable.Shared.CheckedCodeRules.GeneratedKind;
+        return kind is Verifiable.Shared.CheckedCodeRules.CompilerWrittenKind or Verifiable.Shared.CheckedCodeRules.GeneratedKind or ConstructionSets.Kind;
     }
 
     private static bool HoldsNothing(Dictionary<ISymbol, MemberContracts> members, HashSet<ISymbol> checkedMembers) =>
