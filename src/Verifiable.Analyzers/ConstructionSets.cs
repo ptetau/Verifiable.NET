@@ -163,7 +163,7 @@ internal static class ConstructionSets
     /// call that is not written binds a constructor that takes no argument, or one whose parameters are all optional or
     /// <see langword="params"/>: where there are several, all are followed.
     /// </summary>
-    private static List<IMethodSymbol> Chained(IMethodSymbol constructor, Compilation compilation, CancellationToken cancellationToken, out bool toThis)
+    internal static List<IMethodSymbol> Chained(IMethodSymbol constructor, Compilation compilation, CancellationToken cancellationToken, out bool toThis)
     {
         toThis = false;
         var written = constructor.DeclaringSyntaxReferences.Select(r => r.GetSyntax(cancellationToken)).Select(syntax => syntax switch
