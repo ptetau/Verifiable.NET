@@ -301,7 +301,7 @@ public partial class RuntimeEntryGuardTests
         Assert.Equal(expected, actual);
         Assert.EndsWith("=> passed", expected[0], StringComparison.Ordinal);
         Assert.True(expected.Where(line => line.Contains("=> guard: ", StringComparison.Ordinal)).Skip(15).Any(), string.Join('\n', expected));
-        Assert.NotEqual(string.Concat(GuardFiles(walk)), string.Concat(GuardFiles(stop)));
+        Assert.NotEqual(string.Concat(GuardFiles(walk)), string.Concat(GuardFiles(stop)), StringComparer.Ordinal);
     }
 
     private static void AssertPasses(CSharpCompilation compilation, params string[] types)

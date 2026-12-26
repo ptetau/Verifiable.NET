@@ -97,7 +97,7 @@ internal static partial class EntryGuardEmitter
         {
             if (!_fixed.TryGetValue(type, out var found))
             {
-                found = IsFixed(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+                found = IsFixed(type, [with(SymbolEqualityComparer.Default)]);
                 _fixed.Add(type, found);
             }
 
@@ -112,14 +112,19 @@ internal static partial class EntryGuardEmitter
                 type = nullable.TypeArguments[0];
             }
 
-            if (type.TypeKind == TypeKind.Enum || type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_String or SpecialType.System_DateTime)
+            if (IsScalar(type))
             {
                 return true;
             }
 
-            if (type is not INamedTypeSymbol named || !visited.Add(named))
+            if (type is not INamedTypeSymbol named)
             {
-                return type is INamedTypeSymbol;
+                return false;
+            }
+
+            if (!visited.Add(named))
+            {
+                return true;
             }
 
             if (SmtTypeSystem.TryGetConstrainedUnderlying(named, out var underlying))
@@ -127,16 +132,26 @@ internal static partial class EntryGuardEmitter
                 return IsFixed(underlying!, visited);
             }
 
-            if (ConstructionSets.IsTrusted(named, compilation))
-            {
-                return (CheckedCodeRules.IsContracts(named) || RuledShape.IsUnchangeableFrameworkType(named)) &&
-                    named.TypeArguments.All(a => IsFixed(a, visited));
-            }
-
-            return IsOfThisAssembly(named) && (named.IsSealed || named.IsValueType) && named.TypeKind is TypeKind.Class or TypeKind.Struct &&
-                (named.BaseType is not { SpecialType: SpecialType.None } parent || IsOfThisAssembly(parent)) &&
-                StorageAnalysis.InstanceFields(named).All(f => IsSetByConstructorsOnly(f.ContainingType, f) && IsFixed(f.Type, visited));
+            return ConstructionSets.IsTrusted(named, compilation) ? IsFixedOfAnotherMaker(named, visited) : IsFixedOfThisAssembly(named, visited);
         }
+
+        private static bool IsScalar(ITypeSymbol type) =>
+            type.TypeKind == TypeKind.Enum ||
+            type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_String or SpecialType.System_DateTime;
+
+        /// <summary>A type of .NET or of the contracts library: one that cannot change, with arguments that cannot be written.</summary>
+        private bool IsFixedOfAnotherMaker(INamedTypeSymbol type, HashSet<ITypeSymbol> visited) =>
+            (CheckedCodeRules.IsContracts(type) || RuledShape.IsUnchangeableFrameworkType(type)) &&
+            type.TypeArguments.All(a => IsFixed(a, visited));
+
+        private bool IsFixedOfThisAssembly(INamedTypeSymbol type, HashSet<ITypeSymbol> visited) =>
+            IsAllThereIs(type) &&
+            StorageAnalysis.InstanceFields(type).All(f => IsSetByConstructorsOnly(f.ContainingType, f) && IsFixed(f.Type, visited));
+
+        /// <summary>Whether every field of a value of <paramref name="type"/> is seen here: none is of a derived type or another assembly.</summary>
+        private bool IsAllThereIs(INamedTypeSymbol type) =>
+            IsOfThisAssembly(type) && (type.TypeKind == TypeKind.Struct || type is { TypeKind: TypeKind.Class, IsSealed: true }) &&
+            (type.BaseType is not { SpecialType: SpecialType.None } parent || IsOfThisAssembly(parent));
 
         private bool IsOfThisAssembly(ITypeSymbol type) =>
             SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly);
@@ -162,14 +177,16 @@ internal static partial class EntryGuardEmitter
             return read;
         }
 
+        private bool RulesStillHold(INamedTypeSymbol part) =>
+            IsOfThisAssembly(part) && RuledShape.RulesStillHold(compilation, part, CancellationToken.None) && CannotBeWritten(part);
+
         /// <summary>
         /// The rules the check ran of <paramref name="part"/> that still hold of it: of an alias its <c>IsValid</c> and
         /// never an <c>[Invariant]</c> member of it, of any other type its <c>[Invariant]</c> members.
         /// </summary>
         private BuiltRead RulesRead(BuiltPart part)
         {
-            if (!part.Rules || part.Type is not INamedTypeSymbol named || !IsOfThisAssembly(named) ||
-                !RuledShape.RulesStillHold(compilation, named, CancellationToken.None) || !CannotBeWritten(named))
+            if (!part.Rules || part.Type is not INamedTypeSymbol named || !RulesStillHold(named))
             {
                 return BuiltRead.None;
             }
