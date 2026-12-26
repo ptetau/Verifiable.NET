@@ -15,7 +15,7 @@ This folder holds the key decisions about how Verifiable.NET behaves, and why. R
 
 1. One page for each decision, `NNNN-short-name.md`, with the next free number. Numbers are never used again.
 2. Use the headings of the pages here: Decision, Why, Example, What it rules out, What we turned down, What it costs, Status.
-3. Under **Decision**, quote the owner's words and give the date. No quote, no decision: write **Proposed** as the status, and ask.
+3. Under **Decision**, quote the owner's words and give the date. Where the owner picked an answer to a question, say what was asked and link to where the answer is recorded. With neither, it is no decision: write **Proposed** as the status, and ask.
 4. When the owner changes a decision, write a new page. In the old page, change only the status, to "Replaced by NNNN". Never delete a page or rewrite its reasons: the old reasons are why it is not discussed twice.
 5. Updating the **Status** as code is merged needs no permission. Everything else on a page does.
 6. Add the page to the list below.

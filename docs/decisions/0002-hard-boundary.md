@@ -2,11 +2,11 @@
 
 ## Decision
 
-Owner, 26 December 2026:
+The owner asked on 26 December 2026:
 
-> make it a hard req to consume verifiable code, e.g you must either prove its safe consumption yourself, or use a port.
+> Actually what if we make it a hard req to consume verifiable code, e.g you must either prove its safe consumption yourself, or use a port.
 
-Asked if a project may turn this off, the owner chose no:
+The two answers offered were a hard rule with an off switch for each project (A) and one without (B). The owner chose:
 
 > B, however as always our errors and tooling helps the agent fix forward
 
