@@ -8,6 +8,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Operations;
 using Verifiable.Analyzers.Smt;
+using Verifiable.Analyzers.Subset;
 using Xunit;
 
 namespace Verifiable.Analyzers.Tests;
@@ -43,10 +44,18 @@ public class OperationKindCoverageTests
         NotCSharp,
     }
 
+    // Why a kind is refused is said once, in the table that defines the subset (#368).
+    private static (Route Route, string Why) Refused(OperationKind kind)
+    {
+        var row = SubsetTable.Operations[kind.ToString()];
+        // TupleBinary alone is in the subset by itself: the gatekeeper refuses an element's user-defined operator.
+        return (Route.Refused, kind == OperationKind.TupleBinary ? "an element's user-defined == or != (" + row.Condition + ")" : row.Reason);
+    }
+
     private static readonly Dictionary<OperationKind, (Route Route, string Why)> Classified = new()
     {
         [OperationKind.None] = (Route.NotCSharp, "no operation"),
-        [OperationKind.Invalid] = (Route.Refused, "code with errors does not build"),
+        [OperationKind.Invalid] = Refused(OperationKind.Invalid),
         [OperationKind.Block] = (Route.NoOwnCode, "its statements"),
         [OperationKind.VariableDeclarationGroup] = (Route.NoOwnCode, "its declarations"),
         [OperationKind.Switch] = (Route.NoOwnCode, "its value and its cases"),
@@ -81,34 +90,34 @@ public class OperationKindCoverageTests
         [OperationKind.Coalesce] = (Route.Routed, "a user-defined conversion of its value, also of an element of a tuple (#349)"),
         [OperationKind.AnonymousFunction] = (Route.NoOwnCode, "makes a function; its body runs when it is invoked"),
         [OperationKind.ObjectCreation] = (Route.Routed, "the constructor"),
-        [OperationKind.TypeParameterObjectCreation] = (Route.Refused, "new T() runs a constructor chosen at run time"),
+        [OperationKind.TypeParameterObjectCreation] = Refused(OperationKind.TypeParameterObjectCreation),
         [OperationKind.ArrayCreation] = (Route.NoOwnCode, "a new array"),
         [OperationKind.InstanceReference] = (Route.NoOwnCode, "this"),
         [OperationKind.IsType] = (Route.NoOwnCode, "a type test"),
-        [OperationKind.Await] = (Route.Refused, "an awaiter's members run, and asynchronous code is not modelled"),
+        [OperationKind.Await] = Refused(OperationKind.Await),
         [OperationKind.SimpleAssignment] = (Route.NoOwnCode, "its target's accessor is routed through the PropertyReference"),
         [OperationKind.CompoundAssignment] = (Route.Routed, "a user-defined operator and conversions"),
         [OperationKind.Parenthesized] = (Route.NoOwnCode, "its operand"),
-        [OperationKind.EventAssignment] = (Route.Refused, "an event's add or remove accessor"),
+        [OperationKind.EventAssignment] = Refused(OperationKind.EventAssignment),
         [OperationKind.ConditionalAccess] = (Route.NoOwnCode, "its operation, run when the value is not null"),
         [OperationKind.ConditionalAccessInstance] = (Route.NoOwnCode, "the value tested"),
         [OperationKind.InterpolatedString] = (Route.NoOwnCode, "its parts; each hole is an Interpolation"),
         [OperationKind.AnonymousObjectCreation] = (Route.NoOwnCode, "a constructor the compiler writes, which only stores"),
         [OperationKind.ObjectOrCollectionInitializer] = (Route.NoOwnCode, "its Add calls are Invocations, its member stores PropertyReferences"),
         [OperationKind.MemberInitializer] = (Route.NoOwnCode, "its member is a PropertyReference, its initializer an ObjectOrCollectionInitializer"),
-        [Enum.Parse<OperationKind>("CollectionElementInitializer")] = (Route.Refused, "C# makes one only for a dynamic Add; dynamic code is refused"),
+        [Enum.Parse<OperationKind>("CollectionElementInitializer")] = Refused(Enum.Parse<OperationKind>("CollectionElementInitializer")),
         [OperationKind.NameOf] = (Route.NoOwnCode, "a constant"),
         [OperationKind.Tuple] = (Route.FrameworkOnly, "ValueTuple's constructor"),
-        [OperationKind.DynamicObjectCreation] = (Route.Refused, "dynamic"),
-        [OperationKind.DynamicMemberReference] = (Route.Refused, "dynamic"),
-        [OperationKind.DynamicInvocation] = (Route.Refused, "dynamic"),
-        [OperationKind.DynamicIndexerAccess] = (Route.Refused, "dynamic"),
+        [OperationKind.DynamicObjectCreation] = Refused(OperationKind.DynamicObjectCreation),
+        [OperationKind.DynamicMemberReference] = Refused(OperationKind.DynamicMemberReference),
+        [OperationKind.DynamicInvocation] = Refused(OperationKind.DynamicInvocation),
+        [OperationKind.DynamicIndexerAccess] = Refused(OperationKind.DynamicIndexerAccess),
         [OperationKind.TranslatedQuery] = (Route.NoOwnCode, "its Select, Where, ... are Invocations"),
         [OperationKind.DelegateCreation] = (Route.NoOwnCode, "makes a delegate; a call of it is an Invocation"),
         [OperationKind.DefaultValue] = (Route.NoOwnCode, "default(T) runs no constructor"),
         [OperationKind.TypeOf] = (Route.NoOwnCode, "a type"),
         [OperationKind.SizeOf] = (Route.NoOwnCode, "a constant"),
-        [OperationKind.AddressOf] = (Route.Refused, "unsafe code"),
+        [OperationKind.AddressOf] = Refused(OperationKind.AddressOf),
         [OperationKind.IsPattern] = (Route.NoOwnCode, "its value and pattern"),
         [OperationKind.Increment] = (Route.Routed, "a user-defined operator"),
         [OperationKind.Throw] = (Route.NoOwnCode, "its exception, made by an ObjectCreation"),
@@ -131,7 +140,7 @@ public class OperationKindCoverageTests
         [OperationKind.Interpolation] = (Route.Routed, "the ToString of its value"),
         [OperationKind.ConstantPattern] = (Route.NoOwnCode, "a comparison with a constant, built in"),
         [OperationKind.DeclarationPattern] = (Route.NoOwnCode, "a type test"),
-        [OperationKind.TupleBinary] = (Route.Refused, "an element's user-defined == or != (VER006 unless verified, and the prover refuses it)"),
+        [OperationKind.TupleBinary] = Refused(OperationKind.TupleBinary),
         [OperationKind.MethodBody] = (Route.NoOwnCode, "its body"),
         [OperationKind.ConstructorBody] = (Route.NoOwnCode, "its body; : base(...) is an Invocation"),
         [OperationKind.Discard] = (Route.NoOwnCode, "nothing"),
@@ -162,7 +171,7 @@ public class OperationKindCoverageTests
         [OperationKind.InterpolatedStringAppendFormatted] = (Route.NoOwnCode, "its Append call is an Invocation"),
         [OperationKind.InterpolatedStringAppendInvalid] = (Route.NoOwnCode, "its Append call is an Invocation"),
         [OperationKind.InterpolatedStringHandlerArgumentPlaceholder] = (Route.NoOwnCode, "a value already computed"),
-        [OperationKind.FunctionPointerInvocation] = (Route.Refused, "unsafe code"),
+        [OperationKind.FunctionPointerInvocation] = Refused(OperationKind.FunctionPointerInvocation),
         [OperationKind.ListPattern] = (Route.Routed, "Length or Count, and the indexer"),
         [OperationKind.SlicePattern] = (Route.Routed, "Slice"),
         [OperationKind.ImplicitIndexerReference] = (Route.Routed, "Length or Count, and the indexer or Slice"),
@@ -170,7 +179,7 @@ public class OperationKindCoverageTests
         [OperationKind.Attribute] = (Route.NoOwnCode, "metadata, not run by the method"),
         [OperationKind.InlineArrayAccess] = (Route.NoOwnCode, "an element of an inline array"),
         [OperationKind.CollectionExpression] = (Route.Routed, "its [CollectionBuilder] method or constructor (the prover refuses one of the program)"),
-        [OperationKind.Spread] = (Route.Refused, "enumerates its operand; the prover refuses a spread element"),
+        [OperationKind.Spread] = Refused(OperationKind.Spread),
     };
 
     [Fact]
