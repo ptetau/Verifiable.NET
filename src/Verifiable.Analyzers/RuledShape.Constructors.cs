@@ -259,9 +259,14 @@ internal static partial class RuledShape
     /// is called and is the one that runs there.
     /// </summary>
     private static bool IsPlainMethodOf(INamedTypeSymbol type, IMethodSymbol method) =>
-        method is { MethodKind: MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet, IsAsync: false, IsExtern: false } &&
-        !IsOverridable(method) && !(method.IsGenericMethod && (method.IsVirtual || method.IsOverride)) &&
-        IsDeclaredBy(type, method.ContainingType);
+        IsMethodOrAccessor(method) && !MayRunOtherCode(method) && IsDeclaredBy(type, method.ContainingType);
+
+    private static bool IsMethodOrAccessor(IMethodSymbol method) =>
+        method is { MethodKind: MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet, IsAsync: false, IsExtern: false };
+
+    /// <summary>Overridable, or a generic virtual one, whose override is chosen at each call.</summary>
+    private static bool MayRunOtherCode(IMethodSymbol method) =>
+        IsOverridable(method) || method.IsGenericMethod && (method.IsVirtual || method.IsOverride);
 
     private static bool IsDeclaredBy(INamedTypeSymbol type, INamedTypeSymbol declaring)
     {
