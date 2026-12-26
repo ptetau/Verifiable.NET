@@ -213,6 +213,7 @@ public class InboundPortRefusalTests
     [InlineData("handed to a method", "public sealed class T { private readonly List<int> _l = new(); public IReadOnlyList<int> Lines => Copy(_l); private static int[] Copy(List<int> x) => x.ToArray(); }", "T._l")]
     [InlineData("a field or a default", "public sealed class T { private string? _name; public string Name => _name ?? \"\"; public void Rename(string n) => _name = n; }", "T._name")]
     [InlineData("a constant filled in", "public sealed class T { private string? _name; public string Name => _name ??= \"x\"; }", "T._name")]
+    [InlineData("a new list by name is no cache", "public sealed class T { private List<int>? _items; public List<int> Items => _items ??= new List<int>(System.Array.Empty<int>()); }", "T._items")]
     public void AShownValueWithNoPlaceInTheRawForm_IsVER210(string branch, string declarations, string member)
     {
         var (_, diagnostics, _) = Compile(Program("T", declarations));
