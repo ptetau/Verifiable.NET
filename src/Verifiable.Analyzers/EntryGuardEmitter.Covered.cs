@@ -97,8 +97,8 @@ internal static partial class EntryGuardEmitter
                     continue;
                 }
 
-                var flags = (part.NotNull ? BuiltRead.NotNull : BuiltRead.None) |
-                    (part.DeclaredEnum ? BuiltRead.Enum : BuiltRead.None) |
+                // Whether an enum is closed is one setting for the whole build, so the check asked it wherever a guard does.
+                var flags = BuiltRead.Enum | (part.NotNull ? BuiltRead.NotNull : BuiltRead.None) |
                     (part.InitializedArray ? BuiltRead.Array : BuiltRead.None) |
                     RulesRead(part);
                 read.Add(field, flags);
@@ -130,18 +130,15 @@ internal static partial class EntryGuardEmitter
         {
             if (field.AssociatedSymbol is IPropertySymbol property)
             {
-                return property is { SetMethod: null, GetMethod: { } getter } && IsCompilerGetter(getter) && !IsJsonWritten(property);
+                return property is { SetMethod: null, GetMethod: { } getter } && IsCompilerGetter(getter);
             }
 
             // An `init` accessor with a body may write a `readonly` field.
-            return field.IsReadOnly && !IsJsonWritten(field) && !type.GetMembers().OfType<IPropertySymbol>().Any(HasAnInitBody);
+            return field.IsReadOnly && !type.GetMembers().OfType<IPropertySymbol>().Any(HasAnInitBody);
         }
 
         private static bool HasAnInitBody(IPropertySymbol property) =>
             property.SetMethod is { IsInitOnly: true } init &&
             init.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is AccessorDeclarationSyntax { Body: not null } or AccessorDeclarationSyntax { ExpressionBody: not null });
-
-        private static bool IsJsonWritten(ISymbol member) =>
-            member.GetAttributes().Any(a => string.Equals(a.AttributeClass?.Name, "JsonIncludeAttribute", StringComparison.Ordinal));
     }
 }

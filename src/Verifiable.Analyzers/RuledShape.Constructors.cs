@@ -102,17 +102,68 @@ internal static partial class RuledShape
                 "a constructor can `return` before the check: remove the `return`", Refuses: true));
         }
 
-        var model = compilation.GetSemanticModel(declaration.SyntaxTree);
-        var operations = body.Statements.Where(s => !LeadingContractBlock.IsTrailingConstructionCheck(s))
-            .Select(s => model.GetOperation(s, cancellationToken))
-            .Where(o => o is not null);
-        if (operations.SelectMany(o => o!.DescendantsAndSelf()).OfType<IInstanceReferenceOperation>().Any(LetsThisOut))
+        if (LetsThisOutIn(compilation, body.Statements.Where(s => !LeadingContractBlock.IsTrailingConstructionCheck(s)), cancellationToken))
         {
             reasons.Add(new ShapeReason(ShapeReasonKind.ThisLetOut,
                 "a constructor lets `this` out before the check (passed on, captured, or a method or property of its own run): " +
                 "until then, use `this` only for fields and auto-properties", Refuses: true));
         }
     }
+
+    /// <summary>
+    /// Whether a constructor, copy constructor or <c>init</c> or <c>set</c> accessor of <paramref name="type"/>, which an
+    /// initializer or a <see langword="with"/> runs before the value is finished, lets <see langword="this"/> out: whoever
+    /// gets it sees the value still change. A body that cannot be read may do so.
+    /// </summary>
+    private static bool LetsItselfOut(Compilation compilation, INamedTypeSymbol type, CancellationToken cancellationToken) =>
+        type.GetMembers().OfType<IMethodSymbol>()
+            .Where(m => !m.IsStatic && m.MethodKind is MethodKind.Constructor or MethodKind.PropertySet)
+            .Any(m => MayLetThisOut(compilation, m, cancellationToken));
+
+    private static bool MayLetThisOut(Compilation compilation, IMethodSymbol method, CancellationToken cancellationToken)
+    {
+        // A primary constructor, and a positional record's accessor, have no body and nothing to say of `this`.
+        var written = StorageAnalysis.Declarations(method, cancellationToken)
+            .Where(s => s is ConstructorDeclarationSyntax or AccessorDeclarationSyntax or ArrowExpressionClauseSyntax).ToList();
+        var bodies = written.SelectMany(BodyOf).ToList();
+        if (written.Count > 0 && bodies.Count == 0 && (method.IsExtern || written.Any(IsPartialWithNoBody)))
+        {
+            return true;
+        }
+
+        return LetsThisOutIn(compilation, bodies, cancellationToken) || GoesOnAfterACheck(compilation, method, bodies, cancellationToken);
+    }
+
+    /// <summary>A constructor that chains into a check hands the value to the rules before its own body has run.</summary>
+    private static bool GoesOnAfterACheck(Compilation compilation, IMethodSymbol method, List<SyntaxNode> bodies, CancellationToken cancellationToken) =>
+        method.MethodKind == MethodKind.Constructor && bodies.Count > 0 &&
+        ConstructionChecks.Of(compilation, method, cancellationToken) == ConstructionCheckRun.Chained;
+
+    private static IEnumerable<SyntaxNode> BodyOf(SyntaxNode declaration)
+    {
+        var (block, arrow) = declaration switch
+        {
+            ConstructorDeclarationSyntax c => (c.Body, c.ExpressionBody),
+            AccessorDeclarationSyntax a => (a.Body, a.ExpressionBody),
+            _ => (null, declaration as ArrowExpressionClauseSyntax),
+        };
+        if (block is not null)
+        {
+            return LeadingContractBlock.StatementsAfterEntryGuard(block);
+        }
+
+        return arrow is null ? [] : [arrow.Expression];
+    }
+
+    private static bool IsPartialWithNoBody(SyntaxNode declaration) =>
+        declaration.AncestorsAndSelf().OfType<MemberDeclarationSyntax>().FirstOrDefault()?.Modifiers.Any(SyntaxKind.PartialKeyword) == true;
+
+    private static bool LetsThisOutIn(Compilation compilation, IEnumerable<SyntaxNode> code, CancellationToken cancellationToken) =>
+        code.Select(node => compilation.GetSemanticModel(node.SyntaxTree).GetOperation(node, cancellationToken))
+            .OfType<IOperation>()
+            .SelectMany(o => o.DescendantsAndSelf())
+            .OfType<IInstanceReferenceOperation>()
+            .Any(LetsThisOut);
 
     private static bool LetsThisOut(IInstanceReferenceOperation self)
     {

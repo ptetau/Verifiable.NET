@@ -114,7 +114,7 @@ internal static class CheckedCodeRules
     /// 32: #366 (a type with a rule that is not proved is not recorded as built only through its check; format 31 and
     /// earlier builds recorded one that had another, proved, rule).
     /// </summary>
-    internal const string CheckedBuildFormat = "32";
+    internal const string CheckedBuildFormat = "33";
 
     /// <summary>
     /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which

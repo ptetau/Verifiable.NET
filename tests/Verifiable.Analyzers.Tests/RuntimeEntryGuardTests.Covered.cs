@@ -91,9 +91,45 @@ public partial class RuntimeEntryGuardTests
             public int N { get; }
             [Invariant("Not negative.")] public bool NotNegative() => N >= 0;
         }
+        /// <summary>Its constructor lets it out, then goes on changing it.</summary>
+        public sealed class Box
+        {
+            public Box(int n, Action<Box> seen) { N = n; seen(this); N = -1; }
+            public Box(int n) { N = n; }
+            public int N { get; }
+        }
+        /*walk*/[Verifiable]
+        public sealed partial record Boxed
+        {
+            public Boxed(Box box) { Box = box; VerifiableEntry.Built(this); }
+            public Box Box { get; }
+            [Invariant("Above zero.")] public bool Above() => Box.N > 0;
+        }
+        /*walk*/[Verifiable]
+        public sealed partial record Far
+        {
+            [System.Text.Json.Serialization.JsonConstructor]
+            public Far(Tag tag, Lib.LibBox box, Lib.LibPos pos) { Tag = tag; Box = box; Pos = pos; VerifiableEntry.Built(this); }
+            public Tag Tag { get; }
+            public Lib.LibBox Box { get; }
+            public Lib.LibPos Pos { get; }
+            [System.Text.Json.Serialization.JsonInclude] public Odd? Written { get; private init; }
+            [System.Text.Json.Serialization.JsonInclude] public Odd? Kept { get; }
+            [Invariant("Present.")] public bool Present() => Tag is not null;
+        }
         [Verifiable]
         public static partial class Target
         {
+            public static int Boxes(Boxed b)
+            {
+                VerifiableEntry.Boxes(b);
+                return 1;
+            }
+            public static int Away(Far far)
+            {
+                VerifiableEntry.Away(far);
+                return 1;
+            }
             public static int Run(Outer o)
             {
                 VerifiableEntry.Run(o);
@@ -142,9 +178,84 @@ public partial class RuntimeEntryGuardTests
         return [outer.Good, .. outer.Bad, .. free, $"{outer.Good} with {{ Extra = new Odd(2) }}"];
     }
 
-    private static Assembly LoadAssembly(byte[] image)
+    private static readonly string[] OtherRoutes =
+    [
+        "Target.Boxes(new Boxed(new Box(1)))",
+        "Target.Boxes(Leaked())",
+        "Target.Away(new Far(new Tag(1), new Lib.LibBox(1), new Lib.LibPos(1)))",
+        "Target.Away(new Far(new Tag(1), null!, new Lib.LibPos(1)))",
+        "Target.Away(new Far(new Tag(1), new Lib.LibBox(1), default))",
+        "Target.Away(Read(\"{\\\"Tag\\\":{\\\"N\\\":1},\\\"Box\\\":{\\\"N\\\":1},\\\"Pos\\\":1,\\\"Written\\\":{\\\"N\\\":2}}\"))",
+        "Target.Away(Read(\"{\\\"Tag\\\":{\\\"N\\\":1},\\\"Box\\\":{\\\"N\\\":1},\\\"Pos\\\":1,\\\"Kept\\\":{\\\"N\\\":2}}\"))",
+    ];
+
+    private const string LibraryTypes = """
+        using Verifiable.Contracts;
+        namespace Lib;
+        [TypeAlias<int>("Above zero.")]
+        public readonly partial record struct LibPos
+        {
+            public static bool IsValid(int value) => value > 0;
+        }
+        [Verifiable]
+        public sealed partial record LibBox
+        {
+            public LibBox(int n) { N = n; VerifiableEntry.Built(this); }
+            public int N { get; }
+            [Invariant("Above zero.")] public bool Above() => N > 0;
+        }
+        [Verifiable]
+        public sealed partial record LibFlag
+        {
+            public LibFlag(bool ok) { Ok = ok; VerifiableEntry.Built(this); }
+            [Invariant("Set.")] public bool Ok { get; }
+        }
+        """;
+
+    private static CSharpCompilation Compile(string source, MetadataReference library)
+    {
+        var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: [Symbol]);
+        var compilation = CSharpCompilation.Create(
+            "EntryGuards",
+            [CSharpSyntaxTree.ParseText(source, parse, path: "Target.cs")],
+            AnalyzerTestHarness.CollectDefaultReferences([library]),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null), parseOptions: parse,
+            optionsProvider: AnalyzerTestHarness.GeneratorOptions(NoProperties));
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out _);
+        return (CSharpCompilation)updated;
+    }
+
+    /// <summary>A class of another assembly is asked whole, also as a part of a class that stops.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Covered_ATypeOfAnotherAssemblyIsAskedWhole(bool asSource)
+    {
+        var library = asSource
+            ? AnalyzerTestHarness.CompileLibrarySourceReference(LibraryTypes, "CoveredLibrary")
+            : AnalyzerTestHarness.CompileLibraryReference(LibraryTypes, "CoveredLibrary", buildProperties: null, generators: null);
+        const string source = "using Verifiable.Contracts;\n" +
+            "[Verifiable] public sealed partial record Holder { public Holder(Lib.LibBox box, Lib.LibPos pos, Lib.LibFlag flag) { Box = box; Pos = pos; Flag = flag; VerifiableEntry.Built(this); } " +
+            "public Lib.LibFlag Flag { get; } " +
+            "public Lib.LibBox Box { get; } public Lib.LibPos Pos { get; } [Invariant(\"Present.\")] public bool Present() => Box is not null; }\n" +
+            "[Verifiable] public static partial class Target { public static int Run(Holder h, Lib.LibBox box) { VerifiableEntry.Run(h, box); return 1; } }\n";
+
+        var compilation = Compile(source, library);
+
+        AssertPasses(compilation, "Holder");
+        var guard = string.Concat(GuardFiles(compilation));
+        var rules = guard.Split("v.Above()").Length - 1;
+        Assert.True(rules == 2 && guard.Contains("Lib.LibPos.IsValid", StringComparison.Ordinal), guard);
+        // A rule that only reads what the compiler stored: it could be followed, and is still asked of another assembly's type.
+        Assert.True(guard.Contains("v.Ok", StringComparison.Ordinal), guard);
+    }
+
+    private static Assembly LoadAssembly(byte[] image, byte[] library)
     {
         var context = TestLoadContexts.Create("entry");
+        context.LoadFromStream(new MemoryStream(library));
         context.Resolving += (_, name) => string.Equals(name.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
         return context.LoadFromStream(new MemoryStream(image));
     }
@@ -169,14 +280,20 @@ public partial class RuntimeEntryGuardTests
     [Fact]
     public void Covered_BreakingOneLeafAtATime_TheGuardRefusesExactlyWhatTheFullWalkRefuses()
     {
-        var values = BrokenValues();
+        var values = BrokenValues().Select(v => $"Target.Run({v})").ToList();
+        values.AddRange(OtherRoutes);
         var probe = "public static class Probe {\n" +
-            string.Concat(values.Select((v, i) => string.Create(CultureInfo.InvariantCulture, $"public static int Case{i}() => Target.Run({v});\n"))) + "}\n";
-        var walk = Compile(Walking(CoveredTypes + probe, everything: true), Symbol);
-        var stop = Compile(Walking(CoveredTypes + probe, everything: false), Symbol);
-        AssertPasses(stop, "Outer", "Inner");
-        var walked = LoadAssembly(Emit(walk));
-        var stopped = LoadAssembly(Emit(stop));
+            "static Boxed Leaked() { Boxed? h = null; _ = new Box(1, b => h = new Boxed(b)); return h!; }\n" +
+            "static Far Read(string json) => System.Text.Json.JsonSerializer.Deserialize<Far>(json)!;\n" +
+            string.Concat(values.Select((v, i) => string.Create(CultureInfo.InvariantCulture, $"public static int Case{i}() => {v};\n"))) + "}\n";
+        using var image = new MemoryStream();
+        Assert.True(AnalyzerTestHarness.LibraryCompilation(LibraryTypes, "CoveredLibrary", buildProperties: null, generators: null, extraReferences: null).Emit(image).Success);
+        var library = MetadataReference.CreateFromImage(image.ToArray());
+        var walk = Compile(Walking(CoveredTypes + probe, everything: true), library);
+        var stop = Compile(Walking(CoveredTypes + probe, everything: false), library);
+        AssertPasses(stop, "Outer", "Inner", "Far");
+        var walked = LoadAssembly(Emit(walk), image.ToArray());
+        var stopped = LoadAssembly(Emit(stop), image.ToArray());
 
         var expected = values.Select((v, i) => v + " => " + Outcome(walked, i)).ToList();
         var actual = values.Select((v, i) => v + " => " + Outcome(stopped, i)).ToList();
@@ -253,7 +370,7 @@ public partial class RuntimeEntryGuardTests
     }
 
     /// <summary>Unproved code builds a value that no construction check saw whole: the guard of <c>Target.Run(T t)</c> still throws.</summary>
-    private sealed record Asked(string Prelude, string Type, string Argument, string Message);
+    private sealed record Asked(string Prelude, string Type, string Argument, string Message, string Helpers = "");
 
     private const string Ruled = "/*walk*/[Verifiable] public sealed partial record T { ";
 
@@ -270,7 +387,49 @@ public partial class RuntimeEntryGuardTests
         "[System.Text.Json.Serialization.JsonConstructor] public R(Tag tag, int n) { Tag = tag; N = n; VerifiableEntry.Built(this); } " +
         "public Tag Tag { get; } public int N { get; } ";
 
-    private static readonly Dictionary<string, Asked> StillAsked = new(StringComparer.Ordinal)
+    private const string Raise = "static T Raise(T t) { Limits.Floor = 5; return t; }";
+
+    private const string PartRule = "[Verifiable] [Invariant(\"Above zero.\")] public bool Above() => N > 0; }\n";
+
+    private const string HoldsBox = "/*walk*/[Verifiable] public sealed partial record T { public T(Box x) { X = x; VerifiableEntry.Built(this); } public Box X { get; } " +
+        "[Invariant(\"Above zero.\")] public bool Above() => X.N > 0; }\n";
+
+    private const string Caught = "static T Leaked() { T? h = null; _ = new Box(1, b => h = new T(b)); return h!; }";
+
+    private const string CaughtPart = "static T Leaked() { T? h = null; _ = new Part(1, p => h = new T(p)); return h!; }";
+
+    /// <summary>A part that lets `this` out before it has finished changing: the holder is built and checked in between.</summary>
+    private static void AddLeaks(Dictionary<string, Asked> rows)
+    {
+        foreach (var kind in new[] { "class", "record" })
+        {
+            rows.Add($"a {kind} part whose constructor lets it out", new(
+                $"public sealed {kind} Box {{ public Box(int n, Action<Box> seen) {{ N = n; seen(this); N = -1; }} public int N {{ get; }} }}\n" + HoldsBox,
+                "T", "Leaked()", "`t` keeps the `[Invariant]` rules of `T`", Caught));
+            rows.Add($"a {kind} part with a rule whose constructor lets it out", new(
+                $"public sealed partial {kind} Part {{ public Part(int n, Action<Part> seen) {{ N = n; seen(this); N = -1; }} public int N {{ get; }} " +
+                PartRule + Holds("Part"), "T", "Leaked()", "`t.X` keeps the `[Invariant]` rules of `Part`", CaughtPart));
+        }
+
+        rows.Add("a record whose copy constructor lets the clone out", new(
+            "public sealed partial record Part { public static Action<Part>? Hook; public Part() { N = 1; } private Part(Part other) { N = other.N; Hook?.Invoke(this); } " +
+            "public int N { get; init; } " + PartRule + Holds("Part"), "T", "Leaked()", "`t.X` keeps the `[Invariant]` rules of `Part`",
+            "static T Leaked() { T? h = null; Part.Hook = p => h = new T(p); _ = new Part() with { N = -1 }; return h!; }"));
+        rows.Add("a class whose init accessor lets it out", new(
+            "public sealed partial class Part { public static Action<Part>? Hook; public Part() { N = 1; } public int Trigger { init => Hook?.Invoke(this); } " +
+            "public int N { get; init; } " + PartRule + Holds("Part"), "T", "Leaked()", "`t.X` keeps the `[Invariant]` rules of `Part`",
+            "static T Leaked() { T? h = null; Part.Hook = p => h = new T(p); _ = new Part { Trigger = 0, N = -1 }; return h!; }"));
+    }
+
+    private static readonly Dictionary<string, Asked> StillAsked = WithLeaks(Plainly());
+
+    private static Dictionary<string, Asked> WithLeaks(Dictionary<string, Asked> rows)
+    {
+        AddLeaks(rows);
+        return rows;
+    }
+
+    private static Dictionary<string, Asked> Plainly() => new(StringComparer.Ordinal)
     {
         ["null of the place"] = new(Holds("int"), "T", "null!", "`t` is not null"),
         ["default of a ruled struct, its rule"] = new(
@@ -296,7 +455,7 @@ public partial class RuntimeEntryGuardTests
         ["a part's IsValid that reads a mutable static"] = new(
             "public static class Limits { public static int Floor; }\n[TypeAlias<int>(\"Above the floor.\")] public readonly partial record struct Part " +
             "{ public static bool IsValid(int v) => v > Limits.Floor; }\n" + Holds("Part"),
-            "T", "Raise(new T(new Part(1)))", "`t.X` meets `Part.IsValid`"),
+            "T", "Raise(new T(new Part(1)))", "`t.X` meets `Part.IsValid`", Raise),
         ["a type argument"] = new(
             "/*walk*/[Verifiable] public sealed partial record T<TItem> { public T(TItem item) { Item = item; VerifiableEntry.Built(this); } public TItem Item { get; } " + Rule,
             "T<Pos>", "new T<Pos>(default)", "`t.Item` meets `Pos.IsValid`"),
@@ -315,7 +474,7 @@ public partial class RuntimeEntryGuardTests
         ["a part's rule that reads a mutable static"] = new(
             "public static class Limits { public static int Floor; }\n[Verifiable] public sealed record Part(int N) " +
             "{ [Invariant(\"Above the floor.\")] public bool Above => N > Limits.Floor; }\n" + Holds("Part"),
-            "T", "Raise(new T(new Part(1)))", "`t.X` keeps the `[Invariant]` rules of `Part`"),
+            "T", "Raise(new T(new Part(1)))", "`t.X` keeps the `[Invariant]` rules of `Part`", Raise),
     };
 
     public static TheoryData<string> StillAskedNames()
@@ -336,7 +495,7 @@ public partial class RuntimeEntryGuardTests
         asked.Prelude +
         $"[Verifiable] public static partial class Target {{ public static int Run({asked.Type} t) {{ VerifiableEntry.Run(t); return 1; }} }}\n" +
         $"[Unverifiable] public static class Probe {{ public static int Run() => Target.Run({asked.Argument});" +
-        (asked.Argument.StartsWith("Raise", StringComparison.Ordinal) ? " static T Raise(T t) { Limits.Floor = 5; return t; }" : string.Empty) + " }\n";
+        " " + asked.Helpers + " }\n";
 
     [Theory]
     [MemberData(nameof(StillAskedNames))]
@@ -372,11 +531,70 @@ public partial class RuntimeEntryGuardTests
         Assert.Contains(diagnostics, d => string.Equals(d.Id, "VER009", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("`Part.Above`", StringComparison.Ordinal));
     }
 
+    public static TheoryData<string, string, bool> Lettings() => new()
+    {
+        { "a method of its own", "public Box(int n) { N = n; Show(); N = -1; } private void Show() => Seen?.Invoke(this); public int N { get; }", true },
+        { "a virtual method of its base", "public Box(int n) { N = n; _ = ToString(); } public int N { get; }", true },
+        { "a static", "public static Box? Last; public Box(int n) { Last = this; N = n; } public int N { get; }", true },
+        { "a lambda", "public static Func<int>? Read; public Box(int n) { Read = () => N; N = n; } public int N { get; }", true },
+        { "an event", "public static event Action? Done; public Box(int n) { Done += Show; N = n; } private void Show() { } public int N { get; }", true },
+        { "a set accessor", "public Box(int n) => N = n; public int N { get; init; } public int Trigger { set => Seen?.Invoke(this); }", true },
+        { "a constructor with no body to read", "[System.Runtime.InteropServices.DllImport(\"x\")] public extern Box(int n); public int N { get; }", true },
+        { "fields and auto-properties only", "private readonly int _n; public Box(int n) { _n = n; this.M = n; } public int M { get; } public int N => _n; " +
+            "public int Twice { init => _ = value + _n; }", false },
+    };
+
+    /// <summary>
+    /// Content that can change keeps the walk. It refuses only where the rule reads the member (decisions 0005: other members
+    /// stay free).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Lettings))]
+    public void Covered_APartThatLetsThisOut_IsContentThatCanChange(string name, string box, bool lets)
+    {
+        foreach (var read in new[] { true, false })
+        {
+            var source = "using System; using Verifiable.Contracts;\n" +
+                "public sealed class Box { public static Action<Box>? Seen; " + box + " }\n" +
+                "[Verifiable] public sealed partial record T { public T(Box x) { X = x; VerifiableEntry.Built(this); } public Box X { get; } public int N { get; } " +
+                "[Invariant(\"Holds.\")] public bool Holds() => " + (read ? "X.N > 0" : "N == 0") + "; }\n";
+            var compilation = Compile(source);
+
+            var reasons = RuledShape.Of(compilation, compilation.GetTypeByMetadataName("T")!, CancellationToken.None).Reasons
+                .Where(r => r.Kind == ShapeReasonKind.ContentCanChange).ToList();
+
+            Assert.True(reasons.Count == (lets ? 1 : 0), name + ": " + string.Join("; ", reasons.Select(r => r.Text)));
+            Assert.All(reasons, reason => Assert.Equal(read, reason.Refuses));
+            Assert.All(reasons, reason => Assert.Contains("lets `this` out", reason.Text, StringComparison.Ordinal));
+        }
+    }
+
+    /// <summary>The same through a source base class, and through a check run before the constructor has finished.</summary>
+    [Theory]
+    [InlineData("public class Root { public static Root? Last; protected Root() => Last = this; } public sealed class Box : Root { public int N { get; } }")]
+    [InlineData("public sealed partial class Box { public Box() : this(1) { N = -1; } private Box(int n) { N = n; VerifiableEntry.Built(this); } public int N { get; } " +
+        "[Invariant(\"Any.\")] public bool Any() => true; }")]
+    public void Covered_APartLetOutByItsBaseOrBeforeItIsFinished(string box)
+    {
+        var compilation = Compile("using Verifiable.Contracts;\n" + box + "\n" + HoldsBox.Replace(Mark, string.Empty, StringComparison.Ordinal));
+
+        var reasons = RuledShape.Of(compilation, compilation.GetTypeByMetadataName("T")!, CancellationToken.None).Reasons;
+
+        Assert.Contains(reasons, r => r.Kind == ShapeReasonKind.ContentCanChange && r.Text.Contains("lets `this` out", StringComparison.Ordinal));
+    }
+
     /// <summary>Another generator, which the guard generator does not see, completes the type of a part.</summary>
     [Theory]
     [InlineData("public sealed partial record Part(int N);", "public sealed partial record Part { public int Twice() => N * 2; }", "new Part(1)")]
     [InlineData("public sealed partial record Part(int N);", "public sealed partial record Part { public readonly int Loose; }", "new Part(1)")]
     public async Task Covered_AGeneratedPart_TheViews(string written, string generated, string value)
+    {
+        var diagnostics = await WithGenerator(written, generated, value);
+
+        Assert.DoesNotContain(diagnostics, d => string.Equals(d.Id, "VER009", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("cannot be trusted", StringComparison.Ordinal));
+    }
+
+    private static async Task<ImmutableArray<Diagnostic>> WithGenerator(string written, string generated, string value)
     {
         var source = Walking(Program(new(written + "\n" + Holds("Part"), "T", "new T(" + value + ")", string.Empty)), everything: false);
         var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: [Symbol]);
@@ -390,9 +608,18 @@ public partial class RuntimeEntryGuardTests
             optionsProvider: AnalyzerTestHarness.GeneratorOptions(NoProperties));
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out _);
 
-        var diagnostics = await updated.WithAnalyzers([new EntryGuardAnalyzer()], Options()).GetAllDiagnosticsAsync();
+        return await updated.WithAnalyzers([new EntryGuardAnalyzer()], Options()).GetAllDiagnosticsAsync();
+    }
 
-        Assert.DoesNotContain(diagnostics, d => string.Equals(d.Id, "VER009", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("cannot be trusted", StringComparison.Ordinal));
+    [Fact]
+    public async Task Covered_AFieldAnotherGeneratorAddsIsNamed()
+    {
+        var diagnostics = await WithGenerator("public sealed partial record Part(int N);", "public sealed partial record Part { public int Loose; }", "new Part(1)");
+
+        var message = Assert.Single(diagnostics, d => string.Equals(d.Id, "VER009", StringComparison.Ordinal) &&
+            d.GetMessage(CultureInfo.InvariantCulture).Contains("cannot be trusted", StringComparison.Ordinal)).GetMessage(CultureInfo.InvariantCulture);
+        Assert.True(message.Contains("`Part.Loose`", StringComparison.Ordinal), message);
+        Assert.Contains("`readonly`", message, StringComparison.Ordinal);
     }
 
     private sealed class Adds(string source) : IIncrementalGenerator

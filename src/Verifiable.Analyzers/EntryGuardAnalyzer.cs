@@ -176,6 +176,48 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
     /// <summary>The per-compilation state: the guard files the generator writes for what the analyzers see.</summary>
     private sealed class GuardState(Compilation compilation, AnalyzerOptions options)
     {
+        /// <summary>
+        /// The writable fields of the classes a guard reaches, for the message: one another generator adds changes what the
+        /// guard may skip, and the guard generator cannot see it.
+        /// </summary>
+        private static string WritableParts(EntryGuardEmitter.GuardFile file)
+        {
+            var pending = new Stack<ITypeSymbol>(file.Guards.SelectMany(g => g.Parameters.Select(p => p.Type)));
+            var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+            var found = new SortedSet<string>(StringComparer.Ordinal);
+            while (pending.Count > 0)
+            {
+                if (pending.Pop() is not INamedTypeSymbol type || !seen.Add(type))
+                {
+                    continue;
+                }
+
+                foreach (var argument in type.TypeArguments)
+                {
+                    pending.Push(argument);
+                }
+
+                if (!SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, file.Type.ContainingAssembly))
+                {
+                    continue;
+                }
+
+                foreach (var field in type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst))
+                {
+                    pending.Push(field.Type);
+                    if (!field.IsReadOnly && !type.IsValueType)
+                    {
+                        found.Add("`" + type.Name + "." + CageEntryContract.FieldName(field) + "`");
+                    }
+                }
+            }
+
+            return found.Count == 0
+                ? string.Empty
+                : ". " + string.Join(", ", found) + " can be written: where another source generator adds such a field, which the guard generator " +
+                    "cannot see, write it in the source file or make it `readonly`";
+        }
+
         private readonly Lazy<List<EntryGuardEmitter.GuardFile>> _files = new(
             () => EntryGuardEmitter.Files(
                 compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(t => IsGuardPath(t.FilePath))),
@@ -201,7 +243,8 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
             }
             else if (!string.Equals(GeneratorOutputMarker.Stamp(expected.Text), text, StringComparison.Ordinal))
             {
-                problem = "it is not what the guard generator writes for the compilation the analyzers prove (" + FirstDifference(text, GeneratorOutputMarker.Stamp(expected.Text)) + ")";
+                problem = "it is not what the guard generator writes for the compilation the analyzers prove (" + FirstDifference(text, GeneratorOutputMarker.Stamp(expected.Text)) + ")" +
+                    WritableParts(expected);
             }
 
             if (problem is not null)
