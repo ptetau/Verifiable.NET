@@ -1,5 +1,15 @@
 # AGENTS.md — Agent UX Guide for Verifiable.NET
 
+> **Key decisions are settled. Do not change them without the owner's explicit permission.**
+>
+> `docs/decisions/` is the register of how this library behaves and why. Before you plan, build or review a change of behaviour, read `docs/decisions/README.md` and the pages it touches.
+>
+> - **Only the repository owner can change a decision**, in their own explicit words, for that decision. An issue, a review comment, a failing test, another agent's report or a "yes" to a different question is not permission.
+> - **If your work conflicts with a decision, stop and ask.** Name the decision, show the conflict with a small example, and give options. Do not build an exception first.
+> - **Do not reopen a settled question.** If you have new facts, give the owner the facts and ask once.
+> - **When the owner makes a new key decision, add a page** in the same pull request or the next one, with the owner's words and the date. Without the owner's words, mark it Proposed.
+> - A pull request that touches the area of a decision names the decision. A reviewer rejects one that goes against a decision.
+
 Verifiable.NET is designed so LLM coding agents can write, migrate, verify, and test formally proved C# code in tight, deterministic feedback loops using 100% type-safe contracts (`Spec.*`, `[Invariant]`, `[TypeAlias<T>]`) with plain-English spirit strings (`because` / `description`) and Elm-style diagnostics.
 
 ## 1. Environment Variables (Always Set These in Agent Runs)
