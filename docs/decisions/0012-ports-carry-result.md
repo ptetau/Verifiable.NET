@@ -30,4 +30,4 @@ More generated code, which needs its own tests ([0009](0009-no-blind-trust.md)).
 
 ## Status
 
-Not built yet. It must be done before 0002 is switched on.
+Partly built. A port carries a `Result` as `RawResult<TValue, TError>` ([#419](https://github.com/ptetau/Verifiable.NET/issues/419)), and a parameter type that a port sees it cannot carry is `VER210`. Missing: a value that the port does not see being lost is lost without a message ([#363](https://github.com/ptetau/Verifiable.NET/issues/363)). No getter body is read, and an inherited or explicit interface property is not looked at. The cases are listed in the [guide](../guides/inbound-ports.md#supported-wire-types).
