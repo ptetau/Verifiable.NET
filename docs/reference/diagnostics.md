@@ -626,7 +626,7 @@ A type in the project derives from a generated effects union. The shell's `Handl
 
 **Port parameter cannot be carried. Error.**
 
-An `[InboundPort]` method takes a parameter that a port cannot carry: it would lose part of the input, or pass it on unchecked. The message names the part, such as `p.Rows[]`, and what to write instead. No port is written for that method.
+An `[InboundPort]` method takes a parameter that a port cannot carry: it would lose part of the input, or pass it on unchecked. This rule does not see every such case; see the [limits](../guides/inbound-ports.md#supported-wire-types). The message names the part, such as `p.Rows[]`, and what to write instead. No port is written for that method.
 
 | The part is | Write |
 | --- | --- |

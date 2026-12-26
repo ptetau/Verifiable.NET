@@ -12,9 +12,9 @@ namespace Verifiable.Generators;
 #endif
 
 /// <summary>
-/// A port builds a fresh object through the public constructor and setters, so private state is not input. Input is lost
-/// only when the type shows a stored value that the raw form has no place for: an auto-property, a public field, or a
-/// property that hands out a field. A referenced type has no bodies to read, so there the last is not seen.
+/// A port builds a fresh object through the public constructor and setters, so private state is not input. It reports an
+/// auto-property or public field that the raw form has no place for and no constructor parameter makes: symbols tell
+/// that for certain. What a getter computes or hands out of a private field is not looked at.
 /// </summary>
 internal static class PortShownMembers
 {
@@ -37,9 +37,7 @@ internal static class PortShownMembers
     private static string? WhyShown(ISymbol member, IMethodSymbol chosen, Compilation compilation)
     {
         var isAuto = member is IPropertySymbol property && IsAuto(property);
-        var held = member is IPropertySymbol computed && !isAuto ? HandedOut(computed, chosen, compilation) : null;
-        var stored = member is IFieldSymbol || isAuto ? member : held;
-        if (stored is null || (held is null && IsFromAParameter(stored, chosen, compilation)))
+        if ((member is not IFieldSymbol && !isAuto) || IsFromAParameter(member, chosen, compilation))
         {
             return null;
         }
@@ -49,19 +47,14 @@ internal static class PortShownMembers
             return $"`{member.ContainingType.Name}.{member.Name}` of a referenced assembly has no place in the raw form: declare a record of your own with the parts you need, and take that";
         }
 
-        return Advice(member, held, compilation);
+        return Advice(member, compilation);
     }
 
     /// <summary>The code to write instead, which a port carries (decision 0003).</summary>
-    private static string Advice(ISymbol member, IFieldSymbol? held, Compilation compilation)
+    private static string Advice(ISymbol member, Compilation compilation)
     {
         var owner = member.ContainingType.Name;
         var parameter = char.ToLowerInvariant(member.Name[0]) + member.Name.Substring(1);
-        if (held is not null)
-        {
-            return $"give the constructor a parameter `{parameter}` that it stores in `{owner}.{held.Name}`";
-        }
-
         var type = PortTypeRules.Writable(member is IFieldSymbol field ? field.Type : ((IPropertySymbol)member).Type, compilation);
         var nodes = member.ContainingType.DeclaringSyntaxReferences.SelectMany(static r => r.GetSyntax().DescendantNodes()).Where(n => Writes(n, member, compilation, deep: false)).ToList();
         var later = nodes.Exists(static n => n.FirstAncestorOrSelf<ConstructorDeclarationSyntax>() is null);
@@ -88,61 +81,11 @@ internal static class PortShownMembers
             Verifiable.Shared.CheckedCodeRules.FrameworkName(a.AttributeClass), "System.Runtime.CompilerServices.CompilerGeneratedAttribute", StringComparison.Ordinal)) ?? false);
 
     /// <summary>
-    /// A field the getter shows and no constructor parameter makes: one it returns, or, for a collection, any collection
-    /// field it reads. A field it fills from another member is a cache.
-    /// </summary>
-    private static IFieldSymbol? HandedOut(IPropertySymbol property, IMethodSymbol chosen, Compilation compilation)
-    {
-        foreach (var declaration in Declarations(property, compilation).OfType<PropertyDeclarationSyntax>())
-        {
-            var getter = declaration.AccessorList?.Accessors.FirstOrDefault(static a => a.IsKind(SyntaxKind.GetAccessorDeclaration));
-            SyntaxNode body = declaration.ExpressionBody ?? (SyntaxNode)getter!;
-            var returned = body.DescendantNodes().OfType<ReturnStatementSyntax>().Select(static r => r.Expression).ToList();
-            returned.Add(declaration.ExpressionBody?.Expression ?? getter?.ExpressionBody?.Expression);
-            var read = IsCollection(property.Type)
-                ? body.DescendantNodes().OfType<SimpleNameSyntax>().Select(n => Symbol(n, compilation) as IFieldSymbol).Where(static f => f is not null && IsCollection(f.Type))
-                : [];
-            var shown = read.Concat(returned.Select(e => e is null ? null : Held(e, compilation))).FirstOrDefault(f =>
-                f is { IsStatic: false, IsConst: false } && PortTypeRules.SelfAndBases(property.ContainingType).Contains(f.ContainingType, SymbolEqualityComparer.Default) &&
-                !IsCache(body, f, compilation) && !IsFromAParameter(f, chosen, compilation));
-            if (shown is not null)
-            {
-                return shown;
-            }
-        }
-
-        return null;
-    }
-
-    private static IFieldSymbol? Held(ExpressionSyntax value, Compilation compilation) => value switch
-    {
-        ParenthesizedExpressionSyntax inner => Held(inner.Expression, compilation),
-        CastExpressionSyntax cast => Held(cast.Expression, compilation),
-        PostfixUnaryExpressionSyntax sure => Held(sure.Operand, compilation),
-        BinaryExpressionSyntax { RawKind: (int)SyntaxKind.CoalesceExpression } or => Held(or.Left, compilation),
-        AssignmentExpressionSyntax filled => Held(filled.Left, compilation),
-        IdentifierNameSyntax or MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } => Symbol(value, compilation) as IFieldSymbol,
-        _ => null,
-    };
-
-    private static bool IsCollection(ITypeSymbol type) =>
-        type.SpecialType != SpecialType.System_String &&
-        (type.SpecialType == SpecialType.System_Collections_IEnumerable || type.AllInterfaces.Any(static i => i.SpecialType == SpecialType.System_Collections_IEnumerable));
-
-    /// <summary>Whether what the getter writes into the field is read from another member of the object.</summary>
-    private static bool IsCache(SyntaxNode body, IFieldSymbol field, Compilation compilation) =>
-        body.DescendantNodesAndSelf().Where(n => Writes(n, field, compilation, deep: false))
-            .Select(static n => n is AssignmentExpressionSyntax assignment ? (SyntaxNode)assignment.Right : n.Parent!)
-            .SelectMany(static value => value.DescendantNodesAndSelf().OfType<SimpleNameSyntax>())
-            .Any(n => Symbol(n, compilation) is { IsStatic: false, Kind: SymbolKind.Field or SymbolKind.Property or SymbolKind.Method } other &&
-                      !SymbolEqualityComparer.Default.Equals(other, field) &&
-                      PortTypeRules.SelfAndBases(field.ContainingType).Contains(other.ContainingType, SymbolEqualityComparer.Default));
-
-    /// <summary>
     /// Whether what is stored is given a value made from a parameter of the chosen constructor: by an initializer, or by
-    /// that constructor or one it calls, which the parameter reaches through the arguments.
+    /// that constructor or one it calls, which the parameter reaches through the arguments. With
+    /// <paramref name="unread"/>, a constructor that takes such an argument and cannot be read counts too.
     /// </summary>
-    private static bool IsFromAParameter(ISymbol stored, IMethodSymbol chosen, Compilation compilation)
+    public static bool IsFromAParameter(ISymbol stored, IMethodSymbol chosen, Compilation compilation, bool unread = false)
     {
         var inputs = new List<ISymbol>(chosen.Parameters.Select(static p => p.OriginalDefinition));
         var values = Declarations(stored, compilation).Select(static d => d switch
@@ -160,11 +103,20 @@ internal static class PortShownMembers
             constructor = call is null ? null : Symbol(call, compilation) as IMethodSymbol;
             if (constructor is not null)
             {
-                inputs.AddRange(Reached(constructor, passed!, inputs, compilation));
+                var reached = Reached(constructor, passed!, inputs, compilation);
+                if (unread && reached.Count > 0 && !Declarations(constructor, compilation).Any())
+                {
+                    return true;
+                }
+
+                inputs.AddRange(reached);
             }
         }
 
-        return values.Exists(value => value is not null && Mentions(value, inputs, compilation));
+        // A positional record property is declared by the parameter that gives it its value.
+        return values.Exists(value => value is not null && Mentions(value, inputs, compilation)) ||
+               Declarations(stored, compilation).OfType<ParameterSyntax>()
+                   .Any(p => inputs.Contains(ModelFor(compilation, p.SyntaxTree).GetDeclaredSymbol(p)!, SymbolEqualityComparer.Default));
     }
 
     /// <summary>Notes what the constructor assigns to what is stored, and gives the constructor it calls.</summary>
@@ -192,7 +144,7 @@ internal static class PortShownMembers
     private static List<ISymbol> Reached(IMethodSymbol called, ArgumentListSyntax passed, List<ISymbol> inputs, Compilation compilation) =>
         called.Parameters
             .Where((p, i) => passed.Arguments
-                .Where((a, j) => a.NameColon is { } named ? string.Equals(named.Name.Identifier.ValueText, p.Name, StringComparison.Ordinal) : i == j)
+                .Where((a, j) => a.NameColon is { } named ? string.Equals(named.Name.Identifier.ValueText, p.Name, StringComparison.Ordinal) : i == j || (p.IsParams && j > i))
                 .Any(a => Mentions(a.Expression, inputs, compilation)))
             .Select(static p => (ISymbol)p.OriginalDefinition)
             .ToList();

@@ -171,7 +171,7 @@ internal static class RuleCatalog
             "Add the effect to the [Effects] interface instead; the generator makes its case.",
             null, null),
         ["VER210"] = new(
-            "A port is the way into proved code, so what it takes must arrive whole and checked. For a type it cannot carry it would lose part of the input, or pass it on unchecked, without a word.",
+            "A port is the way into proved code, so what it takes must arrive whole and checked. For a type it sees it cannot carry, it would lose part of the input, or pass it on unchecked.",
             "Take a type a port carries: a primitive, an enum, a string, a type alias, a Result, an immutable collection, a closed record union, or a record whose public constructor and settable properties hold all of it. The message names the part and what to write instead.",
             "[Verifiable]\npublic static class Api\n{\n    [InboundPort]\n    public static int Count(int[] rows) => rows.Length;\n}",
             "[Verifiable]\npublic static class Api\n{\n    [InboundPort]\n    public static int Count(ImmutableArray<int> rows) => rows.Length;\n}"),

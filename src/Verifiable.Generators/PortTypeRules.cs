@@ -11,8 +11,8 @@ namespace Verifiable.Generators;
 #endif
 
 /// <summary>
-/// Which types an <c>[InboundPort]</c> port carries. A port never drops part of its input, or passes it unchecked,
-/// without a message (docs/decisions/0012): every other type is VER210, with what to write instead.
+/// Which types an <c>[InboundPort]</c> port carries (docs/decisions/0012). A type it sees it cannot carry is VER210, with
+/// what to write instead; the guide says what it does not see.
 /// </summary>
 internal static class PortTypeRules
 {

@@ -79,26 +79,17 @@ For a record parameter such as `TodoBoard`, the generator also writes a wire DTO
 
 `[Ghost]` fields and properties are left out of the generated raw DTOs.
 
-A port never drops part of its input without a message. A parameter it cannot carry, such as an array, a `List<T>`, `object`, an interface or another .NET type, is [`VER210`](../reference/diagnostics.md#ver210), which says what to write instead.
+A parameter a port cannot carry, such as an array, a `List<T>`, `object`, an interface or another .NET type, is [`VER210`](../reference/diagnostics.md#ver210), which says what to write instead. It does not see every way input can be lost: read the limits below.
 
-A port builds a fresh object through your public constructor and public setters. Private state is not input: a lock, a cache, a lazy value or any other private field starts anew, as your constructor and initializers make it. Input is lost only when your type **shows** a value that the raw form has no place for.
+A port builds a fresh object through your public constructor and public setters. Private state is not input: a lock, a cache, a lazy value or any other private field starts anew, as your constructor and initializers make it.
 
-The raw form has a member for each parameter of the public constructor with the most parameters, and for each public `set` or `init` property. A public member with one of those names is fine. A public member without one is `VER210` when it is:
+The raw form has a member for each parameter of the public constructor with the most parameters, and for each public `set` or `init` property. A base type's property that the constructor, or one it calls, makes from a parameter is left out: a second value for it would undo the first. A public member with a name in the raw form is fine. A public auto-property (`{ get; }`, `{ get; private set; }`, `{ get; private init; }`) or public field without one is `VER210`, unless what it stores is given a value made from a parameter of that constructor, by an initializer or by the constructor or one it calls with `this(...)` or `base(...)` (`Key = id`, `Twice { get; } = N * 2`). A constant, such as `At = DateTime.UnixEpoch`, is not made from one.
 
-- an auto-property (`{ get; }`, `{ get; private set; }`, `{ get; private init; }`);
-- a public field;
-- a property of a collection type whose getter reads a collection field (`Items => _items`, `_items.ToImmutable()`, `_lines.Values`, `_items ??= new()`);
-- any other property that returns a field itself, also through brackets, a cast, `!` or `?? x` (`Name => _name ?? ""`).
+**Limits.** A port does not report these, and the value is lost:
 
-A field that the getter fills from another member of the object is a cache (`_sorted ??= Items.Sort()`); filling it with `new()`, `[]` or a constant is not.
-
-None of these is `VER210` when what is stored is given a value made from a parameter of that constructor, by an initializer or by the constructor or one it calls with `this(...)` or `base(...)` (`Key = id`, `Twice { get; } = N * 2`): the input arrives. A constant, such as `At = DateTime.UnixEpoch`, is not made from one.
-
-Every other computed property is free: `Full => First + Last`, `Count => _items.Count`, `Text => _lazy.Value`.
-
-**Limit:** an explicit interface property is not looked at, and a property that is not a collection and computes from a field, such as `Text => _text.ToString()`, is taken to compute something new, so what either shows can be lost.
-
-A type of a referenced assembly or project has no bodies to read. Its auto-properties and public fields are held to the rule; a property that returns a private field is not seen, so what it shows can be lost. Declare such a type in the project of the port.
+- **A getter that hands out a private field.** No getter body is looked at. In `private readonly List<int> _items = new(); public IReadOnlyList<int> Items => _items;`, `Items` has no place in the raw form and arrives empty. Take the items in the constructor, or make `Items` an auto-property with `{ get; init; }`.
+- A type of a referenced assembly or project has no bodies to read: an auto-property there that has no public setter and no constructor parameter of its name is refused, but a private field is not seen at all. Declare such a type in the project of the port.
+- A public `set` or `init` property that the same class's constructor also fills from a parameter of another name stays in the raw form, and its default overwrites the constructor's value when it is left out.
 
 A .NET value such as `Index` gets its raw class in the .NET namespace (`System.RawIndex`). Two assemblies that each have such a port, one referencing the other, give the warning `CS0436`, and a third that names the class gets `CS0433`.
 
