@@ -206,6 +206,34 @@ public class RuledFormFixTests
         Assert.DoesNotContain(" with {", Text(after), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("[MapTo(typeof(Dto))]", "", "a.ToDto()")]
+    [InlineData("", "[Verifiable] public static partial class M { [MapTo] public static partial Dto Map(A a); }", "M.Map(a)")]
+    public async Task AMappedStruct_GetsTheFix_AndMapsAsBefore(string onType, string mapping, string call)
+    {
+        var after = await AssertFixKeeps(One(
+            $$"""
+            public record Dto(int Low, int High);
+            [Verifiable] {{onType}} public readonly record struct A(int Low, int High) { [Invariant("Low.")] public bool Ok() => Low >= 0; }
+            {{mapping}}
+            """,
+            $"var a = new A(1, 2); o.Add({call});"));
+
+        Assert.Contains("public A(int low, int high)", Text(after), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheAddedUsing_IsInOrder()
+    {
+        var after = await AssertFixKeeps(
+        [
+            new("App", "Types.cs", "using System;\nusing Verifiable.Contracts;\n[Verifiable] public readonly record struct A(int Low) { [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }"),
+            new("App", "Probe.cs", "public static class Probe { public static string Run() => new A(1).ToString(); }"),
+        ]);
+
+        Assert.StartsWith("using System;\nusing System.Text.Json.Serialization;\nusing Verifiable.Contracts;\n", Text(after).ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
     private const string Plain = "[Verifiable] public readonly record struct A(int Low, int High) { [Invariant(\"Low.\")] public bool Ok() => Low >= 0; }";
 
     [Theory]

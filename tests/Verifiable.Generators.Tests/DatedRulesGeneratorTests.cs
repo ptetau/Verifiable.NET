@@ -52,6 +52,39 @@ public class DatedRulesGeneratorTests
 
         """;
 
+    /// <summary>
+    /// #366: dated versions return a type in the explicit constructor form, beside a value table, which holds constants
+    /// only and so builds no such type.
+    /// </summary>
+    [Fact]
+    public void DatedRules_BuildATypeInTheExplicitConstructorForm()
+    {
+        var generated = Compiles(Header + """
+            public sealed record Quote
+            {
+                public Quote(int amount) => Amount = amount;
+                public int Amount { get; }
+            }
+
+            [Verifiable]
+            public static partial class Fees
+            {
+                [EffectiveFrom("2026-07-01", Rule = "Cleaning")]
+                public static Quote CleaningV2(int stay) => new Quote(200);
+
+                [EffectiveFrom("2026-01-01", Rule = "Cleaning")]
+                public static Quote CleaningV1(int stay) => new Quote(100);
+            }
+
+            [ValueTable("2026-01-01", 100)]
+            public static partial class BaseFee
+            {
+            }
+            """);
+
+        Assert.Contains("Cleaning(", generated, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Dispatcher_RequiresACoveredDate_AndEachVersionsContractInItsRange()
     {

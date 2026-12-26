@@ -73,8 +73,19 @@ Each field can look valid on its own while together they break a rule. Put `[Inv
 
 ```csharp
 [Verifiable]
-public readonly record struct Ledger(int TotalDebits, int TotalCredits)
+public readonly partial record struct Ledger
 {
+    [JsonConstructor]
+    public Ledger(int totalDebits, int totalCredits)
+    {
+        TotalDebits = totalDebits;
+        TotalCredits = totalCredits;
+        VerifiableEntry.Built(this);
+    }
+
+    public int TotalDebits { get; }
+    public int TotalCredits { get; }
+
     [Invariant("Across the ledger, total debits always equal total credits.")]
     public bool IsBalanced() => TotalDebits == TotalCredits;
 }
@@ -91,6 +102,8 @@ public static class LedgerEngine
     }
 }
 ```
+
+<a id="construction-check"></a>**The form of a type with a rule.** Write an explicit constructor that ends with `VerifiableEntry.Built(this);`, get-only properties, and `partial`. The generator writes `Built`: it checks the parts and the rules each time a value is built, in every build, also when code that is not verified builds it, and throws an `ArgumentOutOfRangeException` when one fails. So no property the rule reads can be set afterwards, and `with` cannot change one: build a new value (`new Ledger(ledger.TotalDebits, 0)`), or add a method such as `WithTotalCredits`. The [`VER010`](../reference/diagnostics.md#ver010) quick fix writes this from a positional record. `[JsonConstructor]` makes System.Text.Json read a struct through the constructor.
 
 `Post` has no `Spec.Ensures`. The invariant is checked at the `return` anyway, because the returned value is a `Ledger`. Change one `+ amount` to `+ 1` and the build fails with a `VER102` `TypeInvariant`.
 

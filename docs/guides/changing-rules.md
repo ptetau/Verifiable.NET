@@ -96,16 +96,40 @@ For clause IDs on tables, versions and migrations, see [Spec traceability](spec-
 `[MapTo]` handles one-to-one projections. Splitting a type, or merging two, needs a mapping that cannot silently drop a case.
 
 ```csharp
-public sealed record OldStay(int Nights, int Guests, string Notes)
+[Verifiable]
+public sealed partial record OldStay
 {
+    public OldStay(int nights, int guests, string notes)
+    {
+        Nights = nights;
+        Guests = guests;
+        Notes = notes;
+        VerifiableEntry.Built(this);
+    }
+
+    public int Nights { get; }
+    public int Guests { get; }
+    public string Notes { get; }
+
     [Invariant("Old stays were 1 to 30 nights with 1 to 8 guests.")]
     public bool IsValid => Nights >= 1 && Nights <= 30 && Guests >= 1 && Guests <= 8;
 }
 
 public sealed record OldGuest(string Name, int Age);
 
-public sealed record NewStay(int Nights, int Guests)
+[Verifiable]
+public sealed partial record NewStay
 {
+    public NewStay(int nights, int guests)
+    {
+        Nights = nights;
+        Guests = guests;
+        VerifiableEntry.Built(this);
+    }
+
+    public int Nights { get; }
+    public int Guests { get; }
+
     [Invariant("Stays are now 1 to 14 nights.")]
     public bool IsValid => Nights >= 1 && Nights <= 14 && Guests >= 1;
 }

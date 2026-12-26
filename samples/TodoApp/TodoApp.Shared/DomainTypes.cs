@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using Verifiable.Contracts;
 
 [assembly: Verifiable]
@@ -51,13 +52,30 @@ public readonly record struct TodoItem(
     UnixTimestamp CreatedAt,
     UnixTimestamp UpdatedAt);
 
-public readonly record struct TodoBoard(
-    TodoId NextId,
-    ImmutableDictionary<TodoId, TodoItem> Items,
-    NonNegativeInt ActiveCount,
-    NonNegativeInt CompletedCount,
-    NonNegativeInt DeletedCount)
+public readonly partial record struct TodoBoard
 {
+    [JsonConstructor]
+    public TodoBoard(
+        TodoId nextId,
+        ImmutableDictionary<TodoId, TodoItem> items,
+        NonNegativeInt activeCount,
+        NonNegativeInt completedCount,
+        NonNegativeInt deletedCount)
+    {
+        NextId = nextId;
+        Items = items;
+        ActiveCount = activeCount;
+        CompletedCount = completedCount;
+        DeletedCount = deletedCount;
+        VerifiableEntry.Built(this);
+    }
+
+    public TodoId NextId { get; }
+    public ImmutableDictionary<TodoId, TodoItem> Items { get; }
+    public NonNegativeInt ActiveCount { get; }
+    public NonNegativeInt CompletedCount { get; }
+    public NonNegativeInt DeletedCount { get; }
+
     [Invariant("Total stored items must equal the sum of active, completed, and deleted counts and match NextId - 1.")]
     public bool IsConsistent() =>
         Items.Count == ActiveCount + CompletedCount + DeletedCount

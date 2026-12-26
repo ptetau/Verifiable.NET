@@ -32,7 +32,7 @@ internal static class RuleCatalog
     {
         ["VER001"] = new(
             "A proof is about values. Mutable fields and shared mutable objects let other code change what the proof relied on, so it would no longer mean what it says.",
-            "Make the type immutable: a readonly record struct or record with init-only members, and `with` expressions for changes.",
+            "Make the type immutable: a readonly record struct or record with init-only members, and `with` expressions for changes. A type with an [Invariant] rule has an explicit constructor instead (VER010).",
             "[Verifiable]\npublic class Counter\n{\n    public int Count;\n    public void Increment() => Count++;\n}",
             "[Verifiable]\npublic readonly record struct Counter(int Count)\n{\n    public Counter Increment()\n    {\n        Spec.Requires(Count >= 0 && Count < 1000, \"Counters stay small.\");\n        return this with { Count = Count + 1 };\n    }\n}"),
         ["VER002"] = new(
