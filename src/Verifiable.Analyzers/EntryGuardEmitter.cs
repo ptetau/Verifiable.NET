@@ -606,7 +606,7 @@ internal static partial class EntryGuardEmitter
             checker.Nameable = IsNameable(type);
             var shape = CageEntryContract.Describe(type, key.Settings);
             var covered = Covered(type);
-            checker.Own.AddRange(shape.Own.Where(f => !(f == CageEntryFact.Invariant && (key.OmitInvariant || covered is not null)) && !WasRead(f, type, key.Read)));
+            checker.Own.AddRange(shape.Own.Where(f => !(f == CageEntryFact.Invariant && (key.OmitInvariant || RulesAreDropped(type))) && !WasRead(f, type, key.Read)));
             foreach (var part in shape.Parts)
             {
                 var read = ReadOfPart(part, key.Read, covered);

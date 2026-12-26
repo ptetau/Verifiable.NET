@@ -304,7 +304,7 @@ internal static partial class RuledShape
 
     private static bool HasABody(SyntaxNode declaration) => declaration switch
     {
-        MethodDeclarationSyntax m => m.Body is not null || m.ExpressionBody is not null,
+        BaseMethodDeclarationSyntax m => m.Body is not null || m.ExpressionBody is not null,
         AccessorDeclarationSyntax a => a.Body is not null || a.ExpressionBody is not null,
         ArrowExpressionClauseSyntax => true,
         _ => false,

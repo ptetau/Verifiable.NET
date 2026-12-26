@@ -83,6 +83,10 @@ internal static partial class EntryGuardEmitter
             // A member of that name may take the check's place.
             type.GetMembers(BuiltName).All(m => m.Locations.All(l => VerifiableSymbolHelpers.IsEntryGuardOutput(l.SourceTree)));
 
+        /// <summary>Whether the rules of a covered class still hold of a value it built (<see cref="RuledShape.RulesStillHold"/>).</summary>
+        private bool RulesAreDropped(ITypeSymbol type) =>
+            Covered(type) is not null && RuledShape.RulesStillHold(compilation, (INamedTypeSymbol)type, CancellationToken.None);
+
         private bool IsOfThisAssembly(ITypeSymbol type) =>
             SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly);
 
@@ -134,11 +138,7 @@ internal static partial class EntryGuardEmitter
             }
 
             // An `init` accessor with a body may write a `readonly` field.
-            return field.IsReadOnly && !type.GetMembers().OfType<IPropertySymbol>().Any(HasAnInitBody);
+            return field.IsReadOnly && !type.GetMembers().OfType<IPropertySymbol>().Any(RuledShape.HasAnInitBody);
         }
-
-        private static bool HasAnInitBody(IPropertySymbol property) =>
-            property.SetMethod is { IsInitOnly: true } init &&
-            init.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is AccessorDeclarationSyntax { Body: not null } or AccessorDeclarationSyntax { ExpressionBody: not null });
     }
 }

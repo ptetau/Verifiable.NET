@@ -473,6 +473,34 @@ public partial class RuntimeEntryGuardTests
         }
     }
 
+    /// <summary>
+    /// The caller's own code gets hold of a part before it is finished, so nothing written in the part shows it: a rule that
+    /// reads a member an initializer can still set is run again at entry.
+    /// </summary>
+    private static void AddCallers(Dictionary<string, Asked> rows)
+    {
+        const string part = "public sealed record Part { public int N { get; init; } = 1; }\n";
+        const string ext = "public static class Ext { public static Action<Part>? Hook; extension(Part part) { public int Seen { set => Hook?.Invoke(part); } } }\n";
+        const string through = "static T Leaked() { T? h = null; Ext.Hook = p => h ??= new T(p); ";
+        const string message = "`t` keeps the `[Invariant]` rules of `T`";
+        rows.Add("a caller's extension setter in an initializer", new(
+            part + ext + HoldsPart, "T", "Leaked()", message, through + "_ = new Part { Seen = 0, N = -1 }; return h!; }"));
+        rows.Add("a caller's extension setter in a with", new(
+            part + ext + HoldsPart, "T", "Leaked()", message, through + "_ = new Part() with { Seen = 0, N = -1 }; return h!; }"));
+        rows.Add("a caller's JSON resolver hook", new(
+            part + HoldsPart, "T", "Leaked()", message,
+            "static T Leaked() { T? h = null; var o = new System.Text.Json.JsonSerializerOptions { TypeInfoResolver = " +
+            "new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver { Modifiers = { ti => { if (ti.Type == typeof(Part)) " +
+            "ti.OnDeserializing = x => h = new T((Part)x); } } } }; _ = System.Text.Json.JsonSerializer.Deserialize<Part>(\"{\\\"N\\\":-1}\", o); return h!; }"));
+        rows.Add("a caller's extension setter, the rule on the part", new(
+            "public sealed record Part { public int N { get; init; } = 1; [Verifiable] [Invariant(\"Above zero.\")] public bool Above() => N > 0; }\n" + ext + Holds("Part"),
+            "T", "Leaked()", "`t.X` keeps the `[Invariant]` rules of `Part`", through + "_ = new Part { Seen = 0, N = -1 }; return h!; }"));
+        rows.Add("a rule that compares the whole part", new(
+            "public sealed record Part { public static readonly Part Bad = new(-1); public Part() { } private Part(int n) { N = n; } public int N { get; init; } = 1; }\n" + ext + "/*walk*/[Verifiable] public sealed partial record T { public T(Part x) { X = x; VerifiableEntry.Built(this); } public Part X { get; } " +
+            "[Invariant(\"Above zero.\")] public bool Above() => X != Part.Bad; }\n",
+            "T", "Leaked()", message, through + "_ = new Part { Seen = 0, N = -1 }; return h!; }"));
+    }
+
     private const string HoldsPart = "/*walk*/[Verifiable] public sealed partial record T { public T(Part x) { X = x; VerifiableEntry.Built(this); } public Part X { get; } " +
         "[Invariant(\"Above zero.\")] public bool Above() => X.N > 0; }\n";
 
@@ -483,6 +511,7 @@ public partial class RuntimeEntryGuardTests
         AddLeaks(rows);
         AddReached(rows);
         AddCalls(rows);
+        AddCallers(rows);
         return rows;
     }
 
@@ -621,6 +650,7 @@ public partial class RuntimeEntryGuardTests
         { "a classic extension method", "public Box(int n) { N = n; this.Show(); } public int N { get; init; } } public static class Ext { public static void Show(this Box b) { } ", true },
         { "a partial method in two parts", "public Box(int n) { N = n; Check(); } private partial void Check(); public int N { get; init; } } public sealed partial class Box { private partial void Check() { } ", false },
         { "a partial method that leaks in its other part", "public Box(int n) { N = n; Check(); } private partial void Check(); public int N { get; init; } } public sealed partial class Box { private partial void Check() => Seen?.Invoke(this); ", true },
+        { "a partial constructor with a body", "public partial Box(int n); public partial Box(int n) { N = n; } public int N { get; }", false },
         { "a field-backed accessor", "public Box(int n) { N = n; _ = N; } public int N { get; init => field = value; }", false },
         { "an indexer given this by its handler", "public Box(int n) { N = n; _ = this[$\"x\"]; } public int this[[System.Runtime.CompilerServices.InterpolatedStringHandlerArgument(\"\")] Spy message] => 0; public int N { get; init; } } " +
             "[System.Runtime.CompilerServices.InterpolatedStringHandler] public ref struct Spy { public Spy(int literal, int formatted, Box box) => Box.Seen?.Invoke(box); public void AppendLiteral(string s) { } ", true },
@@ -884,6 +914,22 @@ public partial class RuntimeEntryGuardTests
             .Replace("if (!w.Enter(", "global::Probe.Steps++; if (!w.Enter(", StringComparison.Ordinal);
         var tree = CSharpSyntaxTree.ParseText(SourceText.From(counted, System.Text.Encoding.UTF8), (CSharpParseOptions)guard.Options, guard.FilePath);
         return Load(Emit(compilation.ReplaceSyntaxTree(guard, tree)))();
+    }
+
+    /// <summary>A part's member that only a constructor sets cannot change after the rule that read it.</summary>
+    [Theory]
+    [InlineData("{ get; }", false)]
+    [InlineData("{ get; init; }", true)]
+    public void Covered_ARuleReadingAPartsMember_IsDroppedWhereOnlyAConstructorSetsIt(string accessors, bool asked)
+    {
+        var source = "using Verifiable.Contracts;\npublic sealed class Part { public Part() { N = 1; } public int N " + accessors + " }\n" +
+            "[Verifiable] public sealed partial record T { public T(Part x) { X = x; VerifiableEntry.Built(this); } public Part X { get; } " +
+            "[Invariant(\"Above zero.\")] public bool Above() => X.N > 0; }\n" +
+            "[Verifiable] public static partial class Target { public static int Run(T t) { VerifiableEntry.Run(t); return 1; } }\n";
+
+        var guard = string.Concat(GuardFiles(Compile(source, Symbol)).Where(f => f.Contains("Target" + EntryGuardEmitter.HintSuffix, StringComparison.Ordinal)));
+
+        Assert.True(guard.Contains("v.Above()", StringComparison.Ordinal) == asked, guard);
     }
 
     [Theory]
