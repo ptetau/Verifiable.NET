@@ -85,9 +85,13 @@ A port builds a fresh object through your public constructor and public setters.
 
 The raw form has a member for each parameter of the public constructor with the most parameters, and for each public `set` or `init` property. A public member with one of those names is fine. A public member without one is `VER210` when it is:
 
-- an auto-property (`{ get; }`, `{ get; private set; }`, `{ get; private init; }`), also with an initializer or a constant from the constructor;
+- an auto-property (`{ get; }`, `{ get; private set; }`, `{ get; private init; }`);
 - a public field;
-- a property that returns a field, or a copy or view of a collection field (`Items => _items`, `_items.ToImmutable()`, `_items.AsReadOnly()`), unless the getter fills the field (a cache), or the constructor or an initializer gives the field a value made from a constructor parameter.
+- a property that returns a field, or a copy or view of a collection field (`Items => _items`, `_items.ToImmutable()`, `_items.AsReadOnly()`), unless the getter fills the field (a cache).
+
+None of these is `VER210` when that constructor, or an initializer, gives what is stored a value made from a constructor parameter (`Key = id`, `Twice { get; } = N * 2`): the input arrives. A constant, such as `At = DateTime.UnixEpoch`, is not made from one.
+
+**Limit:** only a field that a getter returns directly, or copies with `To...`, `As...`, `CreateRange`, `new` or `[.. ]`, is seen. A getter that hands it to a method of your own (`=> Copy(_items)`), picks it with a conditional or indexes it is taken to compute something new, so what it shows can be lost.
 
 Every other computed property is free: `Full => First + Last`, `Count => _items.Count`, `Text => _lazy.Value`.
 

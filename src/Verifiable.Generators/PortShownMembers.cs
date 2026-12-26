@@ -38,7 +38,8 @@ internal static class PortShownMembers
     {
         var isAuto = member is IPropertySymbol property && IsAuto(property);
         var held = member is IPropertySymbol computed && !isAuto ? HandedOut(computed, compilation) : null;
-        if (member is not IFieldSymbol && !isAuto && (held is null || IsFromAParameter(held, chosen, compilation)))
+        var stored = member is IFieldSymbol || isAuto ? member : held;
+        if (stored is null || IsFromAParameter(stored, chosen, compilation))
         {
             return null;
         }
@@ -126,13 +127,18 @@ internal static class PortShownMembers
     private static bool IsCopyName(string name) =>
         (name.StartsWith("To", StringComparison.Ordinal) && !string.Equals(name, "ToString", StringComparison.Ordinal)) || name.StartsWith("As", StringComparison.Ordinal) || string.Equals(name, "CreateRange", StringComparison.Ordinal);
 
-    /// <summary>Whether the chosen constructor or an initializer gives the field a value made from a constructor parameter.</summary>
-    private static bool IsFromAParameter(IFieldSymbol field, IMethodSymbol chosen, Compilation compilation)
+    /// <summary>Whether the chosen constructor or an initializer gives what is stored a value made from a constructor parameter.</summary>
+    private static bool IsFromAParameter(ISymbol stored, IMethodSymbol chosen, Compilation compilation)
     {
         var assigned = Declarations(chosen, compilation).SelectMany(static d => d is ConstructorDeclarationSyntax c ? c.DescendantNodes().OfType<AssignmentExpressionSyntax>() : [])
-            .Where(a => Writes(a, field, compilation))
+            .Where(a => Writes(a, stored, compilation))
             .Select(static a => a.Right);
-        var initial = Declarations(field, compilation).OfType<VariableDeclaratorSyntax>().Select(static v => v.Initializer?.Value);
+        var initial = Declarations(stored, compilation).Select(static d => d switch
+        {
+            VariableDeclaratorSyntax variable => variable.Initializer?.Value,
+            PropertyDeclarationSyntax property => property.Initializer?.Value,
+            _ => null,
+        });
         return assigned.Concat(initial).Any(value => value is not null && value.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
             .Any(n => Symbol(n, compilation) is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } }));
     }

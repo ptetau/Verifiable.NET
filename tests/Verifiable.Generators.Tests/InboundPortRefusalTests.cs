@@ -164,6 +164,11 @@ public class InboundPortRefusalTests
     [InlineData("invariant", "public sealed class T { public int Id { get; init; } [Invariant(\"Holds.\")] public bool Ok { get; } = true; }", """{"Id":1}""")]
     [InlineData("a value made from a private value", "public sealed class T { private readonly DateTime _stamp = DateTime.UnixEpoch; public int Id { get; init; } public DateTime Utc => _stamp.ToUniversalTime(); }", """{"Id":1}""")]
     [InlineData("a hidden member does not count", "public class P { public virtual string Kind { get; } = \"p\"; public int Code; } public sealed class T : P { public override string Kind => \"t\"; public new int Code => 0; public int Id { get; init; } }", """{"Id":1}""")]
+    [InlineData("property assigned under another name", "public sealed class T { public T(int id) { Key = id; } public int Key { get; } }", """{"Id":1}""")]
+    [InlineData("private set assigned from a parameter", "public sealed class T { public T(int amount) { Balance = amount; } public int Balance { get; private set; } public void Add() => Balance++; }", """{"Amount":1}""")]
+    [InlineData("public field assigned from a parameter", "public sealed class T { public readonly int Code; public T(int number) { Code = number; } }", """{"Number":1}""")]
+    [InlineData("property initialised from a parameter", "public sealed record T(int N) { public int Twice { get; } = N * 2; }", """{"N":1}""")]
+    [InlineData("field initialised", "public sealed class T(int n) { public readonly int Code = n; }", """{"N":1}""")]
     public void PrivateState_IsNotInput(string branch, string declarations, string json) => Assert.NotNull(AssertCarried("T", declarations, json) ?? branch);
 
     [Fact]
@@ -181,7 +186,7 @@ public class InboundPortRefusalTests
     [InlineData("private init", "public sealed record T(string Id) { public int Version { get; private init; } public T Bump() => this with { Version = Version + 1 }; }", "T.Version")]
     [InlineData("another constructor", "public sealed class T { public T(string id) { Id = id; } private T(string id, int closed) : this(id) { Closed = closed; } public string Id { get; } public int Closed { get; } public T Close(int at) => new(Id, at); }", "T.Closed")]
     [InlineData("constant from the constructor", "public sealed class T { public T(int id) { Id = id; At = DateTime.UnixEpoch; } public int Id { get; } public DateTime At { get; } }", "T.At")]
-    [InlineData("initializer", "public sealed record T(int N) { public int Twice { get; } = N * 2; }", "T.Twice")]
+    [InlineData("constant initializer", "public sealed record T(int N) { public int Twice { get; } = 2; }", "T.Twice")]
     [InlineData("list", "public sealed class T { private readonly List<int> _items = new(); public IReadOnlyList<int> Items => _items; }", "T._items")]
     [InlineData("builder", "public sealed class T { private readonly ImmutableList<int>.Builder _items = ImmutableList.CreateBuilder<int>(); public ImmutableList<int>.Builder Items => _items; }", "T._items")]
     [InlineData("copy", "public sealed class T { private readonly ImmutableList<int>.Builder _items = ImmutableList.CreateBuilder<int>(); public ImmutableList<int> Items => _items.ToImmutable(); }", "T._items")]
