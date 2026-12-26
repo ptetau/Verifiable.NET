@@ -634,7 +634,7 @@ An `[InboundPort]` method takes a parameter that a port cannot carry: it would l
 | `List<T>`, `IEnumerable<T>` and the like, `Dictionary<K, V>`, `HashSet<T>` | `ImmutableList<T>`, `ImmutableDictionary<K, V>`, `ImmutableHashSet<T>` |
 | `object`, `dynamic`, a pointer, a type parameter | A concrete type |
 | An interface, a delegate, an abstract class, a tuple, another .NET type | A record of your own, or a closed record union |
-| A stored member that is not [set, stored or fixed](../guides/inbound-ports.md#supported-wire-types) | As the message says: a `{ get; init; }` property, a constructor parameter, or a computed `=>` member |
+| A public value that the raw form [has no place for](../guides/inbound-ports.md#supported-wire-types) | As the message says: a `{ get; init; }` property, a constructor parameter, or a computed `=>` member |
 | `SortedSet<T>`, `SortedDictionary<K, V>` | `ImmutableSortedSet<T>`, `ImmutableSortedDictionary<K, V>` |
 | A `ref` or `out` parameter | The value itself, and return the new one |
 

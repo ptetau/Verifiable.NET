@@ -162,6 +162,8 @@ public class InboundPortRefusalTests
     [InlineData("a string made from a list", "public sealed class T { private readonly List<int> _items = new(); public int Id { get; init; } public string Text => _items.ToString()!; }", """{"Id":1}""")]
     [InlineData("ghost", "public sealed class T { public int Id { get; init; } [Ghost] public int Seen { get; private set; } }", """{"Id":1}""")]
     [InlineData("invariant", "public sealed class T { public int Id { get; init; } [Invariant(\"Holds.\")] public bool Ok { get; } = true; }", """{"Id":1}""")]
+    [InlineData("a value made from a private value", "public sealed class T { private readonly DateTime _stamp = DateTime.UnixEpoch; public int Id { get; init; } public DateTime Utc => _stamp.ToUniversalTime(); }", """{"Id":1}""")]
+    [InlineData("a hidden member does not count", "public class P { public virtual string Kind { get; } = \"p\"; public int Code; } public sealed class T : P { public override string Kind => \"t\"; public new int Code => 0; public int Id { get; init; } }", """{"Id":1}""")]
     public void PrivateState_IsNotInput(string branch, string declarations, string json) => Assert.NotNull(AssertCarried("T", declarations, json) ?? branch);
 
     [Fact]

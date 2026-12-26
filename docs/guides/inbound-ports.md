@@ -81,13 +81,17 @@ For a record parameter such as `TodoBoard`, the generator also writes a wire DTO
 
 A port never drops part of its input without a message. A parameter it cannot carry, such as an array, a `List<T>`, `object`, an interface or another .NET type, is [`VER210`](../reference/diagnostics.md#ver210), which says what to write instead.
 
-For a type of your own, a gate must know where each stored value comes from. Each field, the type's own and its base types', is carried only if one of these holds:
+A port builds a fresh object through your public constructor and public setters. Private state is not input: a lock, a cache, a lazy value or any other private field starts anew, as your constructor and initializers make it. Input is lost only when your type **shows** a value that the raw form has no place for.
 
-- **Set:** it is the store of an auto-property with a public `set` or `init` that the raw form fills. A base property that a `new` one hides is not filled by it.
-- **Stored:** the constructor the gate calls (the public one with the most parameters) puts a parameter in it as it came: a positional record property, a captured primary-constructor parameter, or an assignment or initializer whose value is the parameter (brackets, casts, `!` and `??` allowed). `: this(...)` and `: base(...)` are followed.
-- **Fixed:** it is `readonly` or get-only and not a public field, no other constructor writes it, it has no non-public `set` or `init`, and its type holds nothing to change: a number, `string`, an enum, a type alias, a type of the tables above, or a nullable of these, with type arguments of these kinds too.
+The raw form has a member for each parameter of the public constructor with the most parameters, and for each public `set` or `init` property. A public member with one of those names is fine. A public member without one is `VER210` when it is:
 
-Anything else is `VER210`, which names the member. A name alone says nothing: `_value` is not fed by a parameter called `value` unless the constructor assigns it. A referenced assembly has no constructor bodies to read, so there a stored value needs a public `set` or `init`, or a constructor parameter of its name and type. It shows no private field, so a value that a type keeps only in one is not seen: declare such a type in the project of the port.
+- an auto-property (`{ get; }`, `{ get; private set; }`, `{ get; private init; }`), also with an initializer or a constant from the constructor;
+- a public field;
+- a property that returns a field, or a copy or view of a collection field (`Items => _items`, `_items.ToImmutable()`, `_items.AsReadOnly()`), unless the getter fills the field (a cache), or the constructor or an initializer gives the field a value made from a constructor parameter.
+
+Every other computed property is free: `Full => First + Last`, `Count => _items.Count`, `Text => _lazy.Value`.
+
+A type of a referenced assembly or project has no bodies to read. Its auto-properties and public fields are held to the rule; a property that returns a private field is not seen, so what it shows can be lost. Declare such a type in the project of the port.
 
 A .NET value such as `Index` gets its raw class in the .NET namespace (`System.RawIndex`). Two assemblies that each have such a port, one referencing the other, give the warning `CS0436`, and a third that names the class gets `CS0433`.
 
