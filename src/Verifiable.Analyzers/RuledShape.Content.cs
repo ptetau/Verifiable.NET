@@ -202,6 +202,13 @@ internal static partial class RuledShape
             return held;
         }
 
+        // Of a class only: a struct's `this` is a copy.
+        if (!type.IsValueType && WhereItselfIsLetOut(compilation, type, CancellationToken.None) is { } where)
+        {
+            return $"{shown} lets `this` out before it has finished (in `{where}`), so it can still change in other hands: " +
+                "until then, pass `this` to nothing but its own fields, properties and methods that do the same";
+        }
+
         for (var cur = type; cur is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) }; cur = cur.BaseType)
         {
             // A base of another assembly is answered whole: its private state is not seen from here.
@@ -248,12 +255,6 @@ internal static partial class RuledShape
         if (shared && HoldsHiddenState(type))
         {
             return $"{shown} holds state that can change";
-        }
-
-        if (shared && LetsItselfOut(compilation, type, CancellationToken.None))
-        {
-            return $"{shown} lets `this` out before it has finished, so it can still change in other hands: in its constructors " +
-                "and `init` and `set` accessors use `this` only for fields and auto-properties";
         }
 
         foreach (var field in type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst))

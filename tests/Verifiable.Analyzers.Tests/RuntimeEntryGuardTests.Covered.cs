@@ -421,11 +421,39 @@ public partial class RuntimeEntryGuardTests
             "static T Leaked() { T? h = null; Part.Hook = p => h = new T(p); _ = new Part { Trigger = 0, N = -1 }; return h!; }"));
     }
 
+    /// <summary>Members other than a constructor or a setter that run before an initializer or a serializer has finished.</summary>
+    private static void AddReached(Dictionary<string, Asked> rows)
+    {
+        const string part = "public sealed class Part : System.Text.Json.Serialization.IJsonOnDeserializing { public static Action<Part>? Hook; public Part() { N = 1; } " +
+            "public int N { get; init; } ";
+        const string hook = "static T Leaked() { T? h = null; Part.Hook = p => h = new T(p); ";
+        foreach (var (name, member, make) in new[]
+        {
+            ("getter", "public System.Collections.Immutable.ImmutableList<int> Tap { get { Hook?.Invoke(this); return System.Collections.Immutable.ImmutableList<int>.Empty; } } ",
+                "_ = new Part { Tap = { 0 }, N = -1 };"),
+            ("indexer getter", "public System.Collections.Immutable.ImmutableList<int> this[int i] { get { Hook?.Invoke(this); return System.Collections.Immutable.ImmutableList<int>.Empty; } } ",
+                "_ = new Part { [0] = { 0 }, N = -1 };"),
+            ("JSON callback", "void System.Text.Json.Serialization.IJsonOnDeserializing.OnDeserializing() => Hook?.Invoke(this); ",
+                "_ = System.Text.Json.JsonSerializer.Deserialize<Part>(\"{\\\"N\\\":-1}\");"),
+        })
+        {
+            var declared = member.Contains("OnDeserializing", StringComparison.Ordinal)
+                ? part + member
+                : part.Replace(" : System.Text.Json.Serialization.IJsonOnDeserializing", string.Empty, StringComparison.Ordinal) + member;
+            rows.Add($"a part whose {name} lets it out", new(
+                declared + "}\n" + HoldsPart, "T", "Leaked()", "`t` keeps the `[Invariant]` rules of `T`", hook + make + " return h!; }"));
+        }
+    }
+
+    private const string HoldsPart = "/*walk*/[Verifiable] public sealed partial record T { public T(Part x) { X = x; VerifiableEntry.Built(this); } public Part X { get; } " +
+        "[Invariant(\"Above zero.\")] public bool Above() => X.N > 0; }\n";
+
     private static readonly Dictionary<string, Asked> StillAsked = WithLeaks(Plainly());
 
     private static Dictionary<string, Asked> WithLeaks(Dictionary<string, Asked> rows)
     {
         AddLeaks(rows);
+        AddReached(rows);
         return rows;
     }
 
@@ -540,6 +568,19 @@ public partial class RuntimeEntryGuardTests
         { "an event", "public static event Action? Done; public Box(int n) { Done += Show; N = n; } private void Show() { } public int N { get; }", true },
         { "a set accessor", "public Box(int n) => N = n; public int N { get; init; } public int Trigger { set => Seen?.Invoke(this); }", true },
         { "a constructor with no body to read", "[System.Runtime.InteropServices.DllImport(\"x\")] public extern Box(int n); public int N { get; }", true },
+        { "a helper two calls deep", "public Box(int n) { N = n; One(); N = -1; } private void One() => Two(); private void Two() => Seen?.Invoke(this); public int N { get; }", true },
+        { "an override in a sealed class, which is followed", "public Box(int n) { Show(); N = n; } public override string ToString() { Show(); return \"\"; } private void Show() => _ = ToString(); public int N { get; init; }", false },
+        { "a getter, with an init beside it", "public Box(int n) => N = n; public int Tap { get { Seen?.Invoke(this); return 0; } } public int N { get; init; }", true },
+        { "an indexer getter", "public Box(int n) => N = n; public int this[int i] { get { Seen?.Invoke(this); return i; } } public int N { get; init; }", true },
+        { "a getter with nothing to change after it", "public Box(int n) => N = n; public int Tap { get { Seen?.Invoke(this); return 0; } } public int N { get; }", false },
+        { "a harmless helper", "public Box(int n) { N = n; Check(); } private void Check() { if (N < 0) throw new ArgumentException(); } public int N { get; init; }", false },
+        { "a computed getter", "public Box(int n) { N = n; _ = Full; } public int Full => N + M; public int M { get; init; } public int N { get; init; }", false },
+        { "a getter that calls a getter", "public Box(int n) => N = n; public int Full => Twice + 1; public int Twice => N * 2; public int N { get; init; }", false },
+        { "a cycle", "public Box(int n) { N = n; Down(3); } private void Down(int k) { if (k > 0) Up(k); } private void Up(int k) => Down(k - 1); public int N { get; init; }", false },
+        { "a local function that is called", "public Box(int n) { N = n; int Read() => N; _ = Read(); } public int N { get; init; }", false },
+        { "a local function handed on", "public static Func<int>? Kept; public Box(int n) { N = n; int Read() => N; Kept = Read; } public int N { get; init; }", true },
+        { "a member of its own in the guard's place", "private static class VerifiableEntry { public static void Go(Box b) => Seen?.Invoke(b); } " +
+            "public Box(int n) { VerifiableEntry.Go(this); N = n; } public int N { get; init; }", true },
         { "fields and auto-properties only", "private readonly int _n; public Box(int n) { _n = n; this.M = n; } public int M { get; } public int N => _n; " +
             "public int Twice { init => _ = value + _n; }", false },
     };
@@ -569,11 +610,27 @@ public partial class RuntimeEntryGuardTests
         }
     }
 
+    [Theory]
+    [InlineData("public sealed class Box : System.Text.Json.Serialization.IJsonOnDeserializing {0} void System.Text.Json.Serialization.IJsonOnDeserializing.OnDeserializing() => Seen?.Invoke(this); }")]
+    [InlineData("public sealed class Box : System.Text.Json.Serialization.IJsonOnDeserialized {0} public void OnDeserialized() => Seen?.Invoke(this); }")]
+    [InlineData("public sealed class Box {0} [System.Runtime.Serialization.OnDeserializing] private void Early(System.Runtime.Serialization.StreamingContext c) => Seen?.Invoke(this); }")]
+    [InlineData("public sealed class Box {0} [System.Runtime.Serialization.OnDeserialized] private void Late(System.Runtime.Serialization.StreamingContext c) => Seen?.Invoke(this); }")]
+    public void Covered_ASerializerCallbackThatLetsThisOut_IsContentThatCanChange(string box)
+    {
+        var declared = box.Replace("{0}", "{ public static System.Action<Box>? Seen; public int N { get; init; }", StringComparison.Ordinal);
+        var compilation = Compile("using Verifiable.Contracts;\n" + declared + "\n" + HoldsBox.Replace(Mark, string.Empty, StringComparison.Ordinal));
+
+        var reasons = RuledShape.Of(compilation, compilation.GetTypeByMetadataName("T")!, CancellationToken.None).Reasons;
+
+        Assert.Contains(reasons, r => r.Kind == ShapeReasonKind.ContentCanChange && r.Text.Contains("lets `this` out", StringComparison.Ordinal));
+    }
+
     /// <summary>The same through a source base class, and through a check run before the constructor has finished.</summary>
     [Theory]
     [InlineData("public class Root { public static Root? Last; protected Root() => Last = this; } public sealed class Box : Root { public int N { get; } }")]
     [InlineData("public sealed partial class Box { public Box() : this(1) { N = -1; } private Box(int n) { N = n; VerifiableEntry.Built(this); } public int N { get; } " +
         "[Invariant(\"Any.\")] public bool Any() => true; }")]
+    [InlineData("public class Root { protected Root() => Check(); public virtual void Check() { } } public sealed class Box : Root { public int N { get; init; } }")]
     public void Covered_APartLetOutByItsBaseOrBeforeItIsFinished(string box)
     {
         var compilation = Compile("using Verifiable.Contracts;\n" + box + "\n" + HoldsBox.Replace(Mark, string.Empty, StringComparison.Ordinal));
@@ -611,6 +668,30 @@ public partial class RuntimeEntryGuardTests
         return updated.WithAnalyzers([new EntryGuardAnalyzer()], Options()).GetAllDiagnosticsAsync();
     }
 
+    /// <summary>A member another generator adds and a part's constructor calls is followed where it can be seen.</summary>
+    [Fact]
+    public async Task Covered_AHarmlessMemberAnotherGeneratorAdds_IsNoDifference()
+    {
+        var diagnostics = await WithGenerator(
+            "public sealed partial class Part { public Part(int n) { N = n; Init(); } public int N { get; } }",
+            "public sealed partial class Part { private void Init() { _ = N; } }", "new Part(1)");
+
+        Assert.DoesNotContain(diagnostics, d => string.Equals(d.Id, "VER009", StringComparison.Ordinal) &&
+            d.GetMessage(CultureInfo.InvariantCulture).Contains("cannot be trusted", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Covered_AMemberAnotherGeneratorAddsThatLetsThisOutIsNamed()
+    {
+        var diagnostics = await WithGenerator(
+            "public sealed partial class Part { public Part(int n) { N = n; Init(); } public int N { get; } }",
+            "public sealed partial class Part { public static object? Last; private void Init() => Last = this; }", "new Part(1)");
+
+        var message = Assert.Single(diagnostics, d => string.Equals(d.Id, "VER009", StringComparison.Ordinal) &&
+            d.GetMessage(CultureInfo.InvariantCulture).Contains("cannot be trusted", StringComparison.Ordinal)).GetMessage(CultureInfo.InvariantCulture);
+        Assert.True(message.Contains("`Part.Init`", StringComparison.Ordinal), message);
+    }
+
     [Fact]
     public async Task Covered_AFieldAnotherGeneratorAddsIsNamed()
     {
@@ -619,7 +700,7 @@ public partial class RuntimeEntryGuardTests
         var message = Assert.Single(diagnostics, d => string.Equals(d.Id, "VER009", StringComparison.Ordinal) &&
             d.GetMessage(CultureInfo.InvariantCulture).Contains("cannot be trusted", StringComparison.Ordinal)).GetMessage(CultureInfo.InvariantCulture);
         Assert.True(message.Contains("`Part.Loose`", StringComparison.Ordinal), message);
-        Assert.Contains("`readonly`", message, StringComparison.Ordinal);
+        Assert.Contains("write it in the source file", message, StringComparison.Ordinal);
     }
 
     private sealed class Adds(string source) : IIncrementalGenerator
