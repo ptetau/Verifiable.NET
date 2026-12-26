@@ -841,8 +841,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         var initMembers = ImmutableArray.CreateBuilder<DomainMemberModel>();
         foreach (var p in inputProps)
         {
-            // A base's property that the constructor fills from the input is not asked for again: its default would undo it.
-            if (matchedPropNames.Contains(p.Name) || IsMadeByTheBase(p, symbol, bestCtor, walk.Compilation))
+            if (matchedPropNames.Contains(p.Name))
             {
                 continue;
             }
@@ -906,10 +905,6 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         var name = GetQualifiedShortName(symbol);
         return TypeRefHelper.SanitizeHintName(string.IsNullOrEmpty(ns) ? name : $"{ns}.{name}") + ".Gate.g.cs";
     }
-
-    private static bool IsMadeByTheBase(IPropertySymbol property, INamedTypeSymbol type, IMethodSymbol? chosen, Compilation compilation) =>
-        chosen is not null && !SymbolEqualityComparer.Default.Equals(property.ContainingType, type) &&
-        PortShownMembers.IsFromAParameter(property, chosen, compilation, unread: true);
 
     private static ImmutableArray<UnionCaseModel> BuildUnionCases(
         ImmutableArray<INamedTypeSymbol> unionCases,

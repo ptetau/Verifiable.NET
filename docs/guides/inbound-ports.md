@@ -74,7 +74,7 @@ For a record parameter such as `TodoBoard`, the generator also writes a wire DTO
 | Memory | `ReadOnlyMemory<char>` (bound as `string?`) and `ReadOnlyMemory<T>` (`List<RawT>?`). |
 | Unions | Closed abstract record unions: an `abstract record` with a private constructor and sealed derived cases, marshaled as `Kind` plus the case payload. |
 | Results | `Result<T, TError>` with any types of this table inside, marshaled as [`RawResult`](#result-parameters). |
-| Records, classes and structs | A type of your own whose public constructor and public settable properties, inherited ones included, hold all of it. |
+| Records, classes and structs | A type of your own whose public constructor and own public settable properties hold all of it. |
 | .NET values, by their parts | `Index` (`Value`, `IsFromEnd`), `Range` (`Start`, `End`), `Rune` (`Value`), `Complex` (`Real`, `Imaginary`), `Vector2` (`X`, `Y`), `Point` (`X`, `Y`), `Size` (`Width`, `Height`), `KeyValuePair<K, V>` (`Key`, `Value`), `Tuple<...>` of up to seven items (`Item1`, ...). A part the type refuses, such as a negative `Index`, is a violation. |
 
 `[Ghost]` fields and properties are left out of the generated raw DTOs.
@@ -83,11 +83,13 @@ A parameter a port cannot carry, such as an array, a `List<T>`, `object`, an int
 
 A port builds a fresh object through your public constructor and public setters. Private state is not input: a lock, a cache, a lazy value or any other private field starts anew, as your constructor and initializers make it.
 
-The raw form has a member for each parameter of the public constructor with the most parameters, and for each public `set` or `init` property. A base type's property that the constructor, or one it calls, makes from a parameter is left out: a second value for it would undo the first. A public member with a name in the raw form is fine. A public auto-property (`{ get; }`, `{ get; private set; }`, `{ get; private init; }`) or public field without one is `VER210`, unless what it stores is given a value made from a parameter of that constructor, by an initializer or by the constructor or one it calls with `this(...)` or `base(...)` (`Key = id`, `Twice { get; } = N * 2`). A constant, such as `At = DateTime.UnixEpoch`, is not made from one.
+The raw form has a member for each parameter of the public constructor with the most parameters, and for each public `set` or `init` property the type itself declares. A public member with a name in the raw form is fine. A public auto-property (`{ get; }`, `{ get; private set; }`, `{ get; private init; }`) or public field of the type itself without one is `VER210`, unless what it stores is given a value made from a parameter of that constructor, by an initializer or by the constructor or one it calls with `this(...)` (`Key = id`, `Twice { get; } = N * 2`). A constant, such as `At = DateTime.UnixEpoch`, is not made from one.
 
 **Limits.** A port does not report these, and the value is lost:
 
 - **A getter that hands out a private field.** No getter body is looked at. In `private readonly List<int> _items = new(); public IReadOnlyList<int> Items => _items;`, `Items` has no place in the raw form and arrives empty. Take the items in the constructor, or make `Items` an auto-property with `{ get; init; }`.
+- **An inherited property** that no constructor parameter of the type names is not in the raw form, and is not reported: a value sent for it is dropped, and it holds what the base constructor and initializers give it. Take it in the constructor.
+- **An explicit interface auto-property** (`int I.X { get; set; }`) is not public, so it is neither in the raw form nor reported.
 - A type of a referenced assembly or project has no bodies to read: an auto-property there that has no public setter and no constructor parameter of its name is refused, but a private field is not seen at all. Declare such a type in the project of the port.
 - A public `set` or `init` property that the same class's constructor also fills from a parameter of another name stays in the raw form, and its default overwrites the constructor's value when it is left out.
 

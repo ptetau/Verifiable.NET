@@ -45,13 +45,10 @@ internal static class PortTypeRules
     public static bool IsCopyConstructor(INamedTypeSymbol type, IMethodSymbol ctor) =>
         ctor.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, type);
 
-    /// <summary>The public instance properties of a type, its base types' included: the port's input.</summary>
+    /// <summary>The type's own public instance properties: with the constructor's parameters, the port's input.</summary>
     public static List<IPropertySymbol> PublicProperties(INamedTypeSymbol type) =>
-        SelfAndBases(type)
-            .SelectMany(static t => t.GetMembers().OfType<IPropertySymbol>())
+        type.GetMembers().OfType<IPropertySymbol>()
             .Where(static p => !p.IsStatic && !p.IsIndexer && p.DeclaredAccessibility == Accessibility.Public && !string.Equals(p.Name, "EqualityContract", StringComparison.Ordinal))
-            .GroupBy(static p => p.Name, StringComparer.Ordinal)
-            .Select(static g => g.First())
             .ToList();
 
     /// <summary>

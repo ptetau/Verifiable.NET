@@ -23,11 +23,8 @@ internal static class PortShownMembers
     {
         var places = new HashSet<string>(chosen.Parameters.Select(static p => p.Name), StringComparer.OrdinalIgnoreCase);
         places.UnionWith(PortTypeRules.PublicProperties(type).Where(static p => IsPublic(p.SetMethod)).Select(static p => p.Name));
-        return PortTypeRules.SelfAndBases(type)
-            .SelectMany(static t => t.GetMembers())
+        return type.GetMembers()
             .Where(static m => !m.IsStatic && m.DeclaredAccessibility == Accessibility.Public && m is IPropertySymbol { IsIndexer: false } or IFieldSymbol { IsConst: false })
-            .GroupBy(static m => m.Name, StringComparer.Ordinal)
-            .Select(static g => g.First())
             .Where(m => !places.Contains(m.Name) && !string.Equals(m.Name, "EqualityContract", StringComparison.Ordinal) &&
                         !TypeRefHelper.HasGhostAttribute(m) && !TypeRefHelper.HasInvariantAttribute(m))
             .Select(m => WhyShown(m, chosen, compilation))
@@ -82,10 +79,9 @@ internal static class PortShownMembers
 
     /// <summary>
     /// Whether what is stored is given a value made from a parameter of the chosen constructor: by an initializer, or by
-    /// that constructor or one it calls, which the parameter reaches through the arguments. With
-    /// <paramref name="unread"/>, a constructor that takes such an argument and cannot be read counts too.
+    /// that constructor or one it calls with <c>this(...)</c>, which the parameter reaches through the arguments.
     /// </summary>
-    public static bool IsFromAParameter(ISymbol stored, IMethodSymbol chosen, Compilation compilation, bool unread = false)
+    private static bool IsFromAParameter(ISymbol stored, IMethodSymbol chosen, Compilation compilation)
     {
         var inputs = new List<ISymbol>(chosen.Parameters.Select(static p => p.OriginalDefinition));
         var values = Declarations(stored, compilation).Select(static d => d switch
@@ -103,41 +99,25 @@ internal static class PortShownMembers
             constructor = call is null ? null : Symbol(call, compilation) as IMethodSymbol;
             if (constructor is not null)
             {
-                var reached = Reached(constructor, passed!, inputs, compilation);
-                if (unread && reached.Count > 0 && !Declarations(constructor, compilation).Any())
-                {
-                    return true;
-                }
-
-                inputs.AddRange(reached);
+                inputs.AddRange(Reached(constructor, passed!, inputs, compilation));
             }
         }
 
-        // A positional record property is declared by the parameter that gives it its value.
-        return values.Exists(value => value is not null && Mentions(value, inputs, compilation)) ||
-               Declarations(stored, compilation).OfType<ParameterSyntax>()
-                   .Any(p => inputs.Contains(ModelFor(compilation, p.SyntaxTree).GetDeclaredSymbol(p)!, SymbolEqualityComparer.Default));
+        return values.Exists(value => value is not null && Mentions(value, inputs, compilation));
     }
 
-    /// <summary>Notes what the constructor assigns to what is stored, and gives the constructor it calls.</summary>
+    /// <summary>Notes what the constructor assigns to what is stored, and gives the constructor it calls with <c>this(...)</c>.</summary>
     private static (SyntaxNode? Call, ArgumentListSyntax? Passed) Read(IMethodSymbol constructor, ISymbol stored, List<ExpressionSyntax?> values, Compilation compilation)
     {
-        foreach (var declaration in Declarations(constructor, compilation))
+        var written = Declarations(constructor, compilation).OfType<ConstructorDeclarationSyntax>().FirstOrDefault();
+        if (written is null)
         {
-            if (declaration is ConstructorDeclarationSyntax written)
-            {
-                values.AddRange(written.DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(a => Writes(a, stored, compilation)).Select(static a => a.Right));
-                return (written.Initializer, written.Initializer?.ArgumentList);
-            }
-
-            if (declaration is TypeDeclarationSyntax primary)
-            {
-                var basis = primary.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault();
-                return (basis, basis?.ArgumentList);
-            }
+            return (null, null);
         }
 
-        return (null, null);
+        values.AddRange(written.DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(a => Writes(a, stored, compilation)).Select(static a => a.Right));
+        var chained = written.Initializer is { RawKind: (int)SyntaxKind.ThisConstructorInitializer } initializer ? initializer : null;
+        return (chained, chained?.ArgumentList);
     }
 
     /// <summary>The parameters of a called constructor whose arguments mention an input.</summary>
