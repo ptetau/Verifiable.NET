@@ -102,6 +102,9 @@ internal sealed partial class CfgSsaLowerer
     private readonly bool _nonDefaultImmutableArrays;
     private readonly SmtTypeSystem _types;
     private readonly StructuralModel _structure;
+
+    /// <summary>More than zero while a helper's body is lowered as the definition of its result.</summary>
+    private int _definingHelper;
     private readonly bool _requireNoOverflow;
     private readonly ContractExpressionTranslator _translator;
 
