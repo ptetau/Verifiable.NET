@@ -716,12 +716,12 @@ public partial class RuntimeEntryGuardTests
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null), parseOptions: parse,
             optionsProvider: AnalyzerTestHarness.GeneratorOptions(NoProperties));
-        driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var generated);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var generated);
         var analyzers = typeof(EntryGuardAnalyzer).Assembly.GetTypes()
             .Where(t => !t.IsAbstract && typeof(DiagnosticAnalyzer).IsAssignableFrom(t) && t.GetConstructor(Type.EmptyTypes) is not null)
             .Select(t => (DiagnosticAnalyzer)Activator.CreateInstance(t)!)
             .ToImmutableArray();
-        var analyzed = await updated.WithAnalyzers(analyzers, Options()).GetAllDiagnosticsAsync();
+        var analyzed = await updated.WithAnalyzers(analyzers, Options()).GetAllDiagnosticsAsync().ConfigureAwait(false);
         return generated.AddRange(analyzed);
     }
 

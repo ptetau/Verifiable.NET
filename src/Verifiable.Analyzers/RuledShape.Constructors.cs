@@ -215,8 +215,10 @@ internal static partial class RuledShape
     }
 
     /// <summary>A property the compiler writes whole: an auto-property, or a positional record's.</summary>
-    private static bool IsStoredOnly(IPropertySymbol property) =>
-        IsAutoProperty(property) || property is { IsVirtual: false, IsOverride: false, DeclaringSyntaxReferences.IsEmpty: false } &&
+    private static bool IsStoredOnly(IPropertySymbol property) => IsAutoProperty(property) || IsPositional(property);
+
+    private static bool IsPositional(IPropertySymbol property) =>
+        property is { IsVirtual: false, IsOverride: false, DeclaringSyntaxReferences.IsEmpty: false } &&
         property.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ParameterSyntax);
 
     /// <summary>An interpolated-string handler may be given the receiver, which no argument shows.</summary>
