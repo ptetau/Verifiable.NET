@@ -652,11 +652,15 @@ internal sealed partial class CfgSsaLowerer
                 CrossAssemblyContractCache.BindStubParameters(calleeEnv.Vars, ctor, req.StubMethod, args);
             }
         }
-        var bodyGamma = CheckMethodRequires(ctor, specs, calleeEnv, gamma, objCreate.Syntax.GetLocation()).Aggregate(gamma, CombineAnd);
+        // In a helper's definition the precondition is the helper's to show, where it is proved: it is not asked of the caller again.
+        var bodyGamma = _definingHelper > 0
+            ? gamma
+            : CheckMethodRequires(ctor, specs, calleeEnv, gamma, objCreate.Syntax.GetLocation()).Aggregate(gamma, CombineAnd);
 
         var model = _compilation.GetSemanticModel(decl.SyntaxTree);
         // Keyed by slot accessor, as LowerStoredConstruction reads it: two slots may share a member name (#249).
         var assigned = new Dictionary<string, SmtTypedTerm>(StringComparer.Ordinal);
+        var askedBefore = _obligations.Count;
         foreach (var statement in statements)
         {
             var op = model.GetOperation(statement);
@@ -679,6 +683,11 @@ internal sealed partial class CfgSsaLowerer
             {
                 throw new ContractLoweringException(StructuralModel.HandWrittenAccessorInConstructorReason(target.Member, objCreate.Type!));
             }
+            // A definition is read without effects, as the helper's own body is: a value that stores or takes a local is not one.
+            if (_definingHelper > 0 && !IsDefinitionalValue(assign.Value))
+            {
+                throw new ContractLoweringException(refusal);
+            }
             assigned[field.AccessorName] = _translator.ConvertTo(LowerExpression(assign.Value, bodyGamma, calleeEnv, emitObligations, inlineDepth + 1), field.Type);
         }
 
@@ -691,8 +700,16 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
+        if (_definingHelper > 0)
+        {
+            // What the constructor's own code must show (a call it makes) is shown where it is proved, not by each caller.
+            _obligations.RemoveRange(askedBefore, _obligations.Count - askedBefore);
+        }
         return assigned;
     }
+
+    private bool IsDefinitionalValue(IOperation value) =>
+        CanUseHelperBody(value) && !value.DescendantsAndSelf().Any(d => d is IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out });
 
     /// <summary>
     /// Why the parameterless base constructor that a constructor without <c>: base(...)</c> calls is not known to leave

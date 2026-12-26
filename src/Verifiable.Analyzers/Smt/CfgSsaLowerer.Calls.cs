@@ -844,6 +844,7 @@ internal sealed partial class CfgSsaLowerer
                 CrossAssemblyContractCache.BindStubParameters(calleeEnv.Vars, method, bodyStubMethod, args);
             }
 
+            _definingHelper++;
             try
             {
                 // The helper's own check refuses this, and a method that is not checked is an error there (#250).
@@ -854,6 +855,10 @@ internal sealed partial class CfgSsaLowerer
             {
                 // Non-definitional calls retain their usual modular interpretation: no definition of the result.
                 definition = null;
+            }
+            finally
+            {
+                _definingHelper--;
             }
         }
 
@@ -957,7 +962,17 @@ internal sealed partial class CfgSsaLowerer
             op is IUnaryOperation { OperatorMethod: { } unary } && !IsBuiltInValueOperator(unary) ||
             op is IObjectCreationOperation obj &&
                 CalendarArithmetic.Classify(obj.Type) == CalendarTypeKind.None &&
-                !_structure.IsProjection(obj));
+                !_structure.IsProjection(obj) && !IsFollowedConstruction(obj));
+
+    /// <summary>
+    /// A <see langword="new"/> in a helper's body whose constructor <see cref="LowerSourceConstructor"/> may follow (#366): one
+    /// written here, proved, under the arithmetic of this method. What it cannot follow it refuses, and the helper then defines nothing.
+    /// </summary>
+    private bool IsFollowedConstruction(IObjectCreationOperation obj) =>
+        obj is { Initializer: null, Constructor: { } ctor } && VerifiableSymbolHelpers.IsProved(ctor) &&
+        UsesBitVectors(ctor) == _types.UseBitVec && RequiresNoOverflow(ctor) == _requireNoOverflow &&
+        ctor.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax decl &&
+        _compilation.ContainsSyntaxTree(decl.SyntaxTree);
 
     private static bool IsObjectOrWithInitializerAssignment(IAssignmentOperation assign) =>
         assign is ISimpleAssignmentOperation && assign.Parent is IObjectOrCollectionInitializerOperation;
