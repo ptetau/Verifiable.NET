@@ -37,12 +37,6 @@ internal static partial class RuledShape
         /// <summary>Whether the value itself is handed to code that is not followed, which may read all of it.</summary>
         public bool All { get; set; }
 
-        /// <summary>Every instance member the rule reads, of its own type and of any part, at any depth.</summary>
-        public HashSet<ISymbol> AtAnyDepth { get; } = [with(SymbolEqualityComparer.Default)];
-
-        /// <summary>Whether the rule calls a member the compiler wrote, such as a record's <c>==</c>, which reads every member.</summary>
-        public bool Whole { get; set; }
-
         /// <summary>Whether the rule may read <paramref name="member"/>: it names it, or takes the whole value.</summary>
         public bool Reads(ISymbol member) => All || Names(member);
 
@@ -65,8 +59,7 @@ internal static partial class RuledShape
     /// <summary>
     /// Whether a rule of <paramref name="type"/>, of this compilation, that held of a value still holds of it while its
     /// content cannot change: what the rules answer follows from the value alone, and the <c>IsValid</c> of an alias is
-    /// proved, judged the same in a generator's view (<c>StandsForTheCheck</c>). And nothing it reads can be set but by a
-    /// constructor: a member with a setter can be written by a caller that gets hold of an unfinished part.
+    /// proved, judged the same in a generator's view (<c>StandsForTheCheck</c>).
     /// </summary>
     internal static bool RulesStillHold(Compilation compilation, INamedTypeSymbol type, CancellationToken cancellationToken)
     {
@@ -80,26 +73,10 @@ internal static partial class RuledShape
             return false;
         }
 
-        var reads = Read(compilation, definition, cancellationToken, isValid);
         var reasons = new List<ShapeReason>();
-        AddReadReasons(reads, reasons);
-        return reasons.Count == 0 && !reads.All && !reads.Whole && reads.AtAnyDepth.All(m => IsSetOnce(compilation, m));
+        AddReadReasons(Read(compilation, definition, cancellationToken, isValid), reasons);
+        return reasons.Count == 0;
     }
-
-    private static bool IsSetOnce(Compilation compilation, ISymbol member) =>
-        ConstructionSets.IsTrusted(member.ContainingType, compilation) ||
-        // The generated `Value` of an alias, which a generator's view does not have.
-        IsAlias(member.ContainingType) && IsAliasValue(member) || member switch
-        {
-            IPropertySymbol property => property.SetMethod is null,
-            IFieldSymbol field => field.IsReadOnly && !field.ContainingType.GetMembers().OfType<IPropertySymbol>().Any(HasAnInitBody),
-            _ => true,
-        };
-
-    /// <summary>An init-only setter with a body may write a field that only constructors otherwise write.</summary>
-    internal static bool HasAnInitBody(IPropertySymbol property) =>
-        property.SetMethod is { IsInitOnly: true } init &&
-        init.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is AccessorDeclarationSyntax { Body: not null } or AccessorDeclarationSyntax { ExpressionBody: not null });
 
     private static RuleReads Read(Compilation compilation, INamedTypeSymbol type, CancellationToken cancellationToken,
         IEnumerable<IMethodSymbol>? alsoRun = null)
@@ -176,7 +153,6 @@ internal static partial class RuledShape
             return true;
         }
 
-        reads.Whole |= definition is { IsImplicitlyDeclared: true, MethodKind: MethodKind.Ordinary or MethodKind.UserDefinedOperator };
         return definition.IsImplicitlyDeclared || CheckedCodeRules.IsTrivialCompilerWritten(definition) || OnlyStoresItsValues(definition);
     }
 
@@ -318,13 +294,9 @@ internal static partial class RuledShape
         {
             reads.MutableStatics.Add(member.OriginalDefinition);
         }
-        else if (!member.IsStatic)
+        else if (!member.IsStatic && IsOfType(reads.Type, member.ContainingType))
         {
-            reads.AtAnyDepth.Add(member.OriginalDefinition);
-            if (IsOfType(reads.Type, member.ContainingType))
-            {
-                reads.Members.Add(member.OriginalDefinition);
-            }
+            reads.Members.Add(member.OriginalDefinition);
         }
     }
 

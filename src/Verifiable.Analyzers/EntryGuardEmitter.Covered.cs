@@ -5,6 +5,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Verifiable.Analyzers.Smt;
+using Verifiable.Shared;
 
 namespace Verifiable.Analyzers;
 
@@ -32,6 +33,8 @@ internal static partial class EntryGuardEmitter
 
     private sealed partial class GuardWriter
     {
+        private readonly Dictionary<ITypeSymbol, bool> _fixed = [with(SymbolEqualityComparer.Default)];
+
         private readonly Dictionary<ITypeSymbol, Dictionary<IFieldSymbol, BuiltRead>?> _covered = [with(SymbolEqualityComparer.IncludeNullability)];
 
         private static bool WasRead(CageEntryFact fact, ITypeSymbol type, BuiltRead read) => fact switch
@@ -83,9 +86,57 @@ internal static partial class EntryGuardEmitter
             // A member of that name may take the check's place.
             type.GetMembers(BuiltName).All(m => m.Locations.All(l => VerifiableSymbolHelpers.IsEntryGuardOutput(l.SourceTree)));
 
-        /// <summary>Whether the rules of a covered class still hold of a value it built (<see cref="RuledShape.RulesStillHold"/>).</summary>
-        private bool RulesAreDropped(ITypeSymbol type) =>
-            Covered(type) is not null && RuledShape.RulesStillHold(compilation, (INamedTypeSymbol)type, CancellationToken.None);
+        private bool RulesAreDropped(ITypeSymbol type) => Covered(type) is not null && CannotBeWritten(type);
+
+        /// <summary>
+        /// Whether nothing a value of <paramref name="type"/> can reach can be written after its construction. Only then may
+        /// its rules be dropped: a caller that gets hold of an unfinished part can write what is left open, and a rule may
+        /// read it without naming it.
+        /// </summary>
+        private bool CannotBeWritten(ITypeSymbol type)
+        {
+            if (!_fixed.TryGetValue(type, out var found))
+            {
+                found = IsFixed(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+                _fixed.Add(type, found);
+            }
+
+            return found;
+        }
+
+        private bool IsFixed(ITypeSymbol type, HashSet<ITypeSymbol> visited)
+        {
+            // `Nullable<T>` is not declared `readonly`, and holds no more than its value.
+            if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
+            {
+                type = nullable.TypeArguments[0];
+            }
+
+            if (type.TypeKind == TypeKind.Enum || type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_String or SpecialType.System_DateTime)
+            {
+                return true;
+            }
+
+            if (type is not INamedTypeSymbol named || !visited.Add(named))
+            {
+                return type is INamedTypeSymbol;
+            }
+
+            if (SmtTypeSystem.TryGetConstrainedUnderlying(named, out var underlying))
+            {
+                return IsFixed(underlying!, visited);
+            }
+
+            if (ConstructionSets.IsTrusted(named, compilation))
+            {
+                return (CheckedCodeRules.IsContracts(named) || RuledShape.IsUnchangeableFrameworkType(named)) &&
+                    named.TypeArguments.All(a => IsFixed(a, visited));
+            }
+
+            return IsOfThisAssembly(named) && (named.IsSealed || named.IsValueType) && named.TypeKind is TypeKind.Class or TypeKind.Struct &&
+                (named.BaseType is not { SpecialType: SpecialType.None } parent || IsOfThisAssembly(parent)) &&
+                StorageAnalysis.InstanceFields(named).All(f => IsSetByConstructorsOnly(f.ContainingType, f) && IsFixed(f.Type, visited));
+        }
 
         private bool IsOfThisAssembly(ITypeSymbol type) =>
             SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly);
@@ -118,7 +169,7 @@ internal static partial class EntryGuardEmitter
         private BuiltRead RulesRead(BuiltPart part)
         {
             if (!part.Rules || part.Type is not INamedTypeSymbol named || !IsOfThisAssembly(named) ||
-                !RuledShape.RulesStillHold(compilation, named, CancellationToken.None))
+                !RuledShape.RulesStillHold(compilation, named, CancellationToken.None) || !CannotBeWritten(named))
             {
                 return BuiltRead.None;
             }
@@ -138,7 +189,11 @@ internal static partial class EntryGuardEmitter
             }
 
             // An `init` accessor with a body may write a `readonly` field.
-            return field.IsReadOnly && !type.GetMembers().OfType<IPropertySymbol>().Any(RuledShape.HasAnInitBody);
+            return field.IsReadOnly && !type.GetMembers().OfType<IPropertySymbol>().Any(HasAnInitBody);
         }
+
+        private static bool HasAnInitBody(IPropertySymbol property) =>
+            property.SetMethod is { IsInitOnly: true } init &&
+            init.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is AccessorDeclarationSyntax { Body: not null } or AccessorDeclarationSyntax { ExpressionBody: not null });
     }
 }

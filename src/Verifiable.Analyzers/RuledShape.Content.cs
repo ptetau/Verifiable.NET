@@ -178,7 +178,7 @@ internal static partial class RuledShape
     /// The .NET types that hold what they were given and no more: the immutable and frozen collections, and the <see langword="readonly"/> structs
     /// and tuples of <c>System</c> (its views of memory are listed before this). A nested one, such as an enumerator, holds a cursor.
     /// </summary>
-    private static bool IsUnchangeableFrameworkType(INamedTypeSymbol type)
+    internal static bool IsUnchangeableFrameworkType(INamedTypeSymbol type)
     {
         if (type.ContainingType is not null)
         {

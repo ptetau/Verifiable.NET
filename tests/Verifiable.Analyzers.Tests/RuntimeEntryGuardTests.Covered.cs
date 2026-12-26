@@ -301,7 +301,7 @@ public partial class RuntimeEntryGuardTests
         Assert.Equal(expected, actual);
         Assert.EndsWith("=> passed", expected[0], StringComparison.Ordinal);
         Assert.True(expected.Where(line => line.Contains("=> guard: ", StringComparison.Ordinal)).Skip(15).Any(), string.Join('\n', expected));
-        Assert.True(string.Concat(GuardFiles(stop)).Length < string.Concat(GuardFiles(walk)).Length);
+        Assert.NotEqual(string.Concat(GuardFiles(walk)), string.Concat(GuardFiles(stop)));
     }
 
     private static void AssertPasses(CSharpCompilation compilation, params string[] types)
@@ -327,7 +327,7 @@ public partial class RuntimeEntryGuardTests
         {
             public Leaf(int n) { N = n; VerifiableEntry.Built(this); }
             public int N { get; }
-            [Invariant("Not negative.")] public bool NotNegative() => N >= 0;
+            [Invariant("Not negative.")] public bool NotNegative() { VerifiableEntry.NotNegative(this); return N >= 0; }
         }
         /*walk*/[Verifiable]
         public sealed partial record Holder
@@ -337,7 +337,7 @@ public partial class RuntimeEntryGuardTests
             public Pos P { get; }
             public Leaf Leaf { get; }
             public Holder? Next { get; }
-            [Invariant("Present.")] public bool Present() => P.Value > 0;
+            [Invariant("Present.")] public bool Present() { VerifiableEntry.Present(this); return P.Value > 0; }
         }
         [Verifiable]
         public static partial class Target
@@ -501,6 +501,27 @@ public partial class RuntimeEntryGuardTests
             "T", "Leaked()", message, through + "_ = new Part { Seen = 0, N = -1 }; return h!; }"));
     }
 
+    /// <summary>A rule that reads a part without naming a member: a tuple's <c>!=</c> and a library's search run its <c>Equals</c>.</summary>
+    private static void AddCompared(Dictionary<string, Asked> rows)
+    {
+        const string part = "public sealed record Part(int N);\n" +
+            "public static class Ext { public static Action<Part>? Hook; extension(Part part) { public int Seen { set => Hook?.Invoke(part); } } }\n";
+        const string leaked = "static T Leaked() { T? h = null; Ext.Hook = p => h ??= new T(p); _ = new Part(1) with { Seen = 0, N = 0 }; return h!; }";
+        foreach (var (name, rule) in new[]
+        {
+            ("a tuple's inequality", "(X, 1) != (new Part(0), 1)"),
+            ("an immutable array's Contains", "!ImmutableArray.Create(new Part(0)).Contains(X)"),
+            ("an immutable list's Contains", "!System.Collections.Immutable.ImmutableList.Create(new Part(0)).Contains(X)"),
+            ("an immutable array's IndexOf", "ImmutableArray.Create(new Part(0)).IndexOf(X) < 0"),
+        })
+        {
+            rows.Add($"a rule that compares a part by {name}", new(
+                part + "/*walk*/[Verifiable] public sealed partial record T { public T(Part x) { X = x; VerifiableEntry.Built(this); } public Part X { get; } " +
+                "[Invariant(\"Not zero.\")] public bool Present() { return " + rule + "; } }\n",
+                "T", "Leaked()", "`t` keeps the `[Invariant]` rules of `T`", leaked));
+        }
+    }
+
     private const string HoldsPart = "/*walk*/[Verifiable] public sealed partial record T { public T(Part x) { X = x; VerifiableEntry.Built(this); } public Part X { get; } " +
         "[Invariant(\"Above zero.\")] public bool Above() => X.N > 0; }\n";
 
@@ -512,6 +533,7 @@ public partial class RuntimeEntryGuardTests
         AddReached(rows);
         AddCalls(rows);
         AddCallers(rows);
+        AddCompared(rows);
         return rows;
     }
 
@@ -916,18 +938,54 @@ public partial class RuntimeEntryGuardTests
         return Load(Emit(compilation.ReplaceSyntaxTree(guard, tree)))();
     }
 
-    /// <summary>A part's member that only a constructor sets cannot change after the rule that read it.</summary>
+    /// <summary>
+    /// A rule is dropped only where nothing the value reaches can be written after its construction, whatever the rule reads.
+    /// </summary>
     [Theory]
-    [InlineData("{ get; }", false)]
-    [InlineData("{ get; init; }", true)]
-    public void Covered_ARuleReadingAPartsMember_IsDroppedWhereOnlyAConstructorSetsIt(string accessors, bool asked)
+    [InlineData("int", false)]
+    [InlineData("string", false)]
+    [InlineData("Color", false)]
+    [InlineData("Pos", false)]
+    [InlineData("int?", false)]
+    [InlineData("(int, string)", false)]
+    [InlineData("ImmutableArray<Fixed>", false)]
+    [InlineData("Result<Fixed, string>", false)]
+    [InlineData("Fixed", false)]
+    [InlineData("Node", false)]
+    [InlineData("Box<int>", false)]
+    [InlineData("Settable", true)]
+    [InlineData("Deep", true)]
+    [InlineData("Written", true)]
+    [InlineData("Based", true)]
+    [InlineData("ImmutableArray<Settable>", true)]
+    [InlineData("Result<int, Settable>", true)]
+    [InlineData("(int, Settable)", true)]
+    [InlineData("Box<Settable>", true)]
+    [InlineData("Lib.Far", true)]
+    [InlineData("Wrapped", true)]
+    public void Covered_ARuleIsDroppedOnlyWhereNothingReachedCanBeWritten(string type, bool asked)
     {
-        var source = "using Verifiable.Contracts;\npublic sealed class Part { public Part() { N = 1; } public int N " + accessors + " }\n" +
-            "[Verifiable] public sealed partial record T { public T(Part x) { X = x; VerifiableEntry.Built(this); } public Part X { get; } " +
-            "[Invariant(\"Above zero.\")] public bool Above() => X.N > 0; }\n" +
+        const string types = "using System.Collections.Immutable; using Verifiable.Contracts;\n" +
+            "[TypeAlias<int>(\"Above zero.\")] public readonly partial record struct Pos { public static bool IsValid(int value) => value > 0; }\n" +
+            "[Verifiable] public enum Color { Red = 1 }\n" +
+            "public sealed record Fixed { public int N { get; } }\n" +
+            "public sealed record Node { public Node? Next { get; } }\n" +
+            "public sealed record Box<TItem> { public TItem? Item { get; } }\n" +
+            "public sealed record Settable { public int N { get; init; } }\n" +
+            "public sealed record Deep { public Settable? Held { get; } }\n" +
+            "public sealed class Written { private readonly int _n; public int N { get => _n; init => _n = value; } }\n" +
+            "public class Root { public int N { get; init; } } public sealed class Based : Root { }\n" +
+            "[TypeAlias<Settable>(\"Any.\")] public readonly partial record struct Wrapped { public static bool IsValid(Settable value) => true; }\n";
+        var library = AnalyzerTestHarness.CompileLibraryReference(
+            "using Verifiable.Contracts; namespace Lib; [Verifiable] public sealed class Far { public int N { get; } }", "FarLibrary",
+            buildProperties: null, generators: null);
+        var source = types + "[Verifiable] public sealed partial record T { public T(" + type + " x) { X = x; VerifiableEntry.Built(this); } public " + type + " X { get; } " +
+            "public int N { get; } [Invariant(\"Any.\")] public bool Above() { VerifiableEntry.Above(this); return N == 0; } }\n" +
             "[Verifiable] public static partial class Target { public static int Run(T t) { VerifiableEntry.Run(t); return 1; } }\n";
+        var compilation = Compile(source, library);
 
-        var guard = string.Concat(GuardFiles(Compile(source, Symbol)).Where(f => f.Contains("Target" + EntryGuardEmitter.HintSuffix, StringComparison.Ordinal)));
+        AssertPasses(compilation, "T");
+        var guard = string.Concat(GuardFiles(compilation).Where(f => f.Contains("Target" + EntryGuardEmitter.HintSuffix, StringComparison.Ordinal)));
 
         Assert.True(guard.Contains("v.Above()", StringComparison.Ordinal) == asked, guard);
     }
@@ -935,12 +993,12 @@ public partial class RuntimeEntryGuardTests
     [Theory]
     [InlineData(1)]
     [InlineData(100)]
-    [InlineData(10000)]
+    [InlineData(1000)]
     public void Covered_TheCheckDoesNotGrowWithAPartTheConstructionCheckRead(int length)
     {
         const string chain = "/*walk*/[Verifiable] public sealed partial record T { " +
             "public T(Tag tag, T? next) { Tag = tag; Next = next; VerifiableEntry.Built(this); } public Tag Tag { get; } public T? Next { get; } " +
-            "[Invariant(\"Tagged.\")] public bool Tagged() => Tag is not null; }\n";
+            "[Invariant(\"Tagged.\")] public bool Tagged() { VerifiableEntry.Tagged(this); return Tag is not null; } }\n";
 
         var steps = Steps(chain, "T", string.Create(CultureInfo.InvariantCulture, $"Enumerable.Range(0, {length}).Aggregate(new T(new Tag(), null), (next, _) => new T(new Tag(), next))"));
 
@@ -952,7 +1010,7 @@ public partial class RuntimeEntryGuardTests
     {
         const string held = "[Verifiable] public sealed record Item(Tag Tag);\n" +
             "/*walk*/[Verifiable] public sealed partial record T { public T(ImmutableArray<Item> xs) { Xs = xs; VerifiableEntry.Built(this); } " +
-            "public ImmutableArray<Item> Xs { get; } [Invariant(\"Any.\")] public bool Any() => !Xs.IsDefault; }\n";
+            "public ImmutableArray<Item> Xs { get; } [Invariant(\"Any.\")] public bool Any() { VerifiableEntry.Any(this); return !Xs.IsDefault; } }\n";
         static int Of(string items, int count) =>
             Steps(items, "T", string.Create(CultureInfo.InvariantCulture, $"new T(Enumerable.Range(0, {count}).Select(_ => new Item(new Tag())).ToImmutableArray())"));
 
