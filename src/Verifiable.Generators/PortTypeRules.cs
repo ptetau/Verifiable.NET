@@ -188,7 +188,7 @@ internal static class PortTypeRules
         var constructor = ChosenConstructor(type);
         return constructor is null
             ? $"give `{type.Name}` a public constructor that takes all it holds (a positional record)"
-            : PortStoredMembers.WhyLeftOut(type, constructor, compilation);
+            : PortShownMembers.WhyLeftOut(type, constructor, compilation);
     }
 
     /// <summary>The constructor a gate calls: the public one with the most parameters.</summary>

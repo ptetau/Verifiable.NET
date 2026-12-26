@@ -45,6 +45,7 @@ public class InboundPortRefusalTests
         using System;
         using System.Collections.Generic;
         using System.Collections.Immutable;
+        using System.Linq;
         using Verifiable.Contracts;
 
         namespace Domain;
@@ -130,103 +131,114 @@ public class InboundPortRefusalTests
 
     [Theory]
     [InlineData("public sealed record T(int N) { public int Twice => N * 2; }", """{"N":1}""")]
-    [InlineData("public sealed record T(int N) { public int Twice { get; } = N * 2; }", """{"N":1}""")]
     [InlineData("public sealed class T { private readonly string _name; public T(string label) { _name = label; } public string Name => _name; }", """{"Label":"a"}""")]
     [InlineData("public sealed class T { public T(int balance) { Balance = balance; } public int Balance { get; private set; } }", """{"Balance":1}""")]
-    [InlineData("public sealed class T { public ImmutableList<int> Fixed { get; } = ImmutableList<int>.Empty; public int Id { get; set; } }", """{"Id":1}""")]
     public void StateThatNothingCanChange_OrThatTheRawFormFeeds_IsCarried(string declarations, string json) => AssertCarried("T", declarations, json);
 
-    // ---- where each stored value comes from: SET, STORED or FIXED. The name of each case says the branch it holds ----
+    // ---- private state is not input: a port builds a fresh object through the public constructor and setters ----
 
-    /// <summary>STORED: the chosen constructor puts its parameter in the member.</summary>
     [Theory]
-    [InlineData("capture", "public sealed class T(int amount) { public int Amount => amount; }", """{"Amount":3}""", 3)]
-    [InlineData("capture in a struct", "public readonly struct T(int amount) { public int Amount => amount; }", """{"Amount":3}""", 3)]
-    [InlineData("positional record", "public sealed record T(int Amount);", """{"Amount":3}""", 3)]
-    [InlineData("initializer", "public sealed class T(int seed) { public int Amount { get; private set; } = seed; }", """{"Seed":3}""", 3)]
-    [InlineData("assignment", "public sealed class T { public T(int a) { Amount = a; } public int Amount { get; private set; } }", """{"A":3}""", 3)]
-    [InlineData("field assignment", "public sealed class T { private int _x; public T(int a) { this._x = a; } public int Amount => _x; }", """{"A":3}""", 3)]
-    [InlineData("parentheses, cast, ! and ??", "public sealed class T { public T(int? a) { Amount = (int)((a ?? 0)!); } public int Amount { get; private set; } }", """{"A":3}""", 3)]
-    [InlineData("tuple assignment", "public sealed class T { public T(int a, int b) { (Amount, Other) = (a, b); } public int Amount { get; private set; } public int Other { get; private set; } }", """{"A":3,"B":4}""", 3)]
-    [InlineData("this(...)", "public sealed class T { private T(int x) { Amount = x; } public T(int a, int b) : this(a) { Other = b; } public int Amount { get; private set; } public int Other { get; private set; } }", """{"A":3,"B":4}""", 3)]
-    [InlineData("base(...)", "public class P { protected P(int x) { Amount = x; } public int Amount { get; private set; } } public sealed class T : P { public T(int a) : base(a) { } }", """{"A":3}""", 3)]
-    [InlineData("primary base", "public class P(int x) { public int Amount { get; private set; } = x; } public sealed class T(int a) : P(a);", """{"A":3}""", 3)]
-    [InlineData("named arguments", "public sealed class T { private T(int x, int y, bool z) { Amount = x; } public T(int a, int b) : this(y: a + b, x: a, z: true) { } public int Amount { get; private set; } }", """{"A":3,"B":4}""", 3)]
-    public void AValueTheConstructorStores_IsCarried(string branch, string declarations, string json, int expected)
+    [InlineData("full property", "public sealed class T { private int _count; public int Count { get => _count; set => _count = value; } }", """{"Count":3}""")]
+    [InlineData("guarded init", "public sealed class T { private int _age; public int Age { get => _age; init => _age = value < 0 ? throw new ArgumentException() : value; } }", """{"Age":3}""")]
+    [InlineData("lock", "public sealed class T { private readonly object _gate = new(); public int Id { get; init; } public void X() { lock (_gate) { } } }", """{"Id":1}""")]
+    [InlineData("Lazy", "public sealed record T(int Id) { private readonly Lazy<string> _text = new(() => \"x\"); public string Text => _text.Value; }", """{"Id":1}""")]
+    [InlineData("dictionary memo", "public sealed class T { private readonly Dictionary<int, int> _memo = new(); public T(int id) { Id = id; } public int Id { get; } public int Seen => _memo.Count; }", """{"Id":1}""")]
+    [InlineData("hash cache", "public sealed class T { private int? _hash; public int Id { get; init; } public int Hash => _hash ??= Id * 31; }", """{"Id":1}""")]
+    [InlineData("cache written in a getter body", "public sealed class T { private List<int>? _all; public int Id { get; init; } public List<int> All { get { _all ??= new() { Id }; return _all; } } }", """{"Id":1}""")]
+    [InlineData("override", "public class P { public virtual string Name { get; set; } = \"\"; } public sealed class T : P { public override string Name { get; set; } = \"\"; }", """{"Name":"a"}""")]
+    [InlineData("trimmed", "public sealed class T { public T(string name) { Name = name.Trim(); } public string Name { get; set; } }", """{"Name":" a "}""")]
+    [InlineData("helper", "public sealed class T { public T(int size) { Init(size); } public int Size { get; private set; } private void Init(int s) => Size = s; }", """{"Size":2}""")]
+    [InlineData("base.Code", "public class P { public string Code { get; protected set; } = \"\"; } public sealed class T : P { public T(string code) { base.Code = code; } }", """{"Code":"c"}""")]
+    [InlineData("normalised", "public sealed class T { private string _code; public T(string code) { _code = code.ToUpperInvariant(); } public string Code => _code; public void Set(string c) => _code = c; }", """{"Code":"a"}""")]
+    [InlineData("field assigned from a parameter", "public sealed class T { private readonly string _name; public T(string label) { _name = label; } public string Name => _name; }", """{"Label":"a"}""")]
+    [InlineData("field initialised from a parameter", "public sealed class T(int seed) { private int _n = seed + 1; public int N => _n; public void Add() => _n++; }", """{"Seed":1}""")]
+    [InlineData("capture", "public sealed class T(decimal amount) { public decimal Amount => amount; }", """{"Amount":3}""")]
+    [InlineData("events", "public sealed class T { public event System.Action? Changed; public int Id { get; init; } public void Raise() => Changed?.Invoke(); }", """{"Id":1}""")]
+    [InlineData("mutable object", "public sealed class C { public int N { get; set; } } public sealed class T { private readonly C _c = new(); public int Id { get; init; } public int Count => _c.N; }", """{"Id":1}""")]
+    [InlineData("StringBuilder", "public sealed class T { private readonly System.Text.StringBuilder _text = new(); public int Id { get; init; } public string Text => _text.ToString(); }", """{"Id":1}""")]
+    [InlineData("struct with a list", "public struct B { public List<int> L; } public sealed class T { private readonly B _bag = new() { L = new() }; public int Id { get; init; } public int Count => _bag.L.Count; }", """{"Id":1}""")]
+    [InlineData("a field nothing shows", "public sealed class T { public T(string key) { Key = key; } public string Key { get; } private string? _value; public void Set(string v) => _value = v; public bool Has => _value is not null; }", """{"Key":"k"}""")]
+    [InlineData("hidden base property", "public class P { public string Name { get; private set; } = \"\"; public void Rename(string n) => Name = n; } public sealed class T : P { public new string Name { get; init; } = \"\"; }", """{"Name":"a"}""")]
+    [InlineData("a string made from a list", "public sealed class T { private readonly List<int> _items = new(); public int Id { get; init; } public string Text => _items.ToString()!; }", """{"Id":1}""")]
+    [InlineData("ghost", "public sealed class T { public int Id { get; init; } [Ghost] public int Seen { get; private set; } }", """{"Id":1}""")]
+    [InlineData("invariant", "public sealed class T { public int Id { get; init; } [Invariant(\"Holds.\")] public bool Ok { get; } = true; }", """{"Id":1}""")]
+    public void PrivateState_IsNotInput(string branch, string declarations, string json) => Assert.NotNull(AssertCarried("T", declarations, json) ?? branch);
+
+    [Fact]
+    public void AGuardStillRuns()
     {
-        dynamic carried = AssertCarried("T", declarations, json);
-        Assert.True((int)carried.Amount == expected, branch);
+        var (output, _, _) = Compile(Program("T", "public sealed class T { private decimal _amount; public T(decimal amount) { Amount = amount; } public decimal Amount { get => _amount; private set { if (value < 0) throw new ArgumentException(); _amount = value; } } }"));
+        var port = Load(output).GetType("Domain.EnginePort")!.GetMethod("Read")!;
+        var raw = JsonSerializer.Deserialize("""{"Amount":-5}""", port.GetParameters()[0].ParameterType);
+        Assert.IsType<ArgumentException>(Assert.Throws<TargetInvocationException>(() => port.Invoke(null, [raw])).InnerException);
     }
 
-    /// <summary>FIXED and SET.</summary>
-    [Theory]
-    [InlineData("listed type, readonly", "public sealed class T { private readonly string _a = \"x\"; public int Id { get; init; } public string A => _a; }")]
-    [InlineData("listed type arguments", "public sealed class T { public ImmutableDictionary<string, int?> A { get; } = ImmutableDictionary<string, int?>.Empty; public int Id { get; init; } }")]
-    [InlineData("auto-property the raw form sets", "public sealed class T { public int Id { get; set; } }")]
-    [InlineData("hidden property that is not stored", "public class P { public string Id2 => \"\"; } public sealed class T : P { public int Id { get; init; } public new string Id2 { get; init; } = \"\"; }")]
-    [InlineData("nullable of a listed type", "public sealed class T { private readonly int? _a; public int Id { get; init; } public int? A => _a; }")]
-    [InlineData("constrained alias", "[TypeAlias<int>(\"Positive.\")] public readonly partial record struct N { public static bool IsValid(int v) => v > 0; } public sealed class T { private readonly N _a = N.From(1); public int Id { get; init; } public N A => _a; }")]
-    public void AFixedOrASetValue_IsCarried(string branch, string declarations)
-    {
-        var (_, diagnostics, errors) = Compile(Program("T", declarations));
-        Assert.True(diagnostics.IsEmpty && errors.Length == 0, branch + string.Join('\n', diagnostics));
-    }
+    // ---- input is lost when the type shows a value that the raw form has no place for ----
 
     [Theory]
-    [InlineData("non-public init", "public sealed record T(string Id) { public int Version { get; private init; } public T Bump() => this with { Version = Version + 1 }; }", "T.Version")]
-    [InlineData("another constructor writes it", "public sealed class T { public T(string id) { Id = id; } private T(string id, int closed) : this(id) { Closed = closed; } public string Id { get; } public int Closed { get; } public T Close(int at) => new(Id, at); }", "T.Closed")]
-    [InlineData("builder", "public sealed class T { private readonly ImmutableList<int>.Builder _items = ImmutableList.CreateBuilder<int>(); public int Id { get; init; } public int Count => _items.Count; }", "T._items")]
-    [InlineData("mutable object", "public sealed class C { public int N { get; set; } } public sealed class T { private readonly C _c = new(); public int Id { get; init; } public int Count => _c.N; }", "T._c")]
-    [InlineData("StringBuilder", "public sealed class T { private readonly System.Text.StringBuilder _text = new(); public int Id { get; init; } public string Text => _text.ToString(); }", "T._text")]
-    [InlineData("struct with a list", "public struct B { public List<int> L; } public sealed class T { private readonly B _bag = new() { L = new() }; public int Id { get; init; } public int Count => _bag.L.Count; }", "T._bag")]
-    [InlineData("listed type, unlisted argument", "public sealed class C { public int N { get; set; } } public sealed class T { public ImmutableList<C> All { get; } = ImmutableList<C>.Empty; public int Id { get; init; } }", "T.All")]
-    [InlineData("a name is not a source", "public sealed class T { public T(string value) { Key = value; } public string Key { get; } private string? _value; public void Set(string v) => _value = v; public string? Current => _value; }", "T._value")]
-    [InlineData("hidden base property", "public class P { public string Name { get; private set; } = \"\"; public void Rename(string n) => Name = n; public string BaseName => Name; } public sealed class T : P { public new string Name { get; init; } = \"\"; }", "P.Name")]
-    [InlineData("overwritten", "public sealed class T { public T(int a) { A = a; A = 0; } public int A { get; private set; } }", "T.A")]
-    [InlineData("computed argument to this(...)", "public sealed class T { private T(int x) { Amount = x; } public T(int a, int b) : this(a + b) { } public int Amount { get; private set; } }", "T.Amount")]
-    [InlineData("field behind a full property", "public sealed class T { private int _count; public int Count { get => _count; set => _count = value; } }", "T._count")]
-    [InlineData("a parameter the raw form does not set the property with", "public sealed class T { public T(int x) { } public int X { get; set; } }", "T.X")]
-    [InlineData("another constructor passes it by out", "public sealed class T { private readonly int _x; public T(int id) { Id = id; } private T(string s) : this(0) { int.TryParse(s, out _x); } public int Id { get; } public int X => _x; }", "T._x")]
-    public void AValueThatDoesNotComeFromTheRawForm_IsVER210(string branch, string declarations, string member)
+    [InlineData("private init", "public sealed record T(string Id) { public int Version { get; private init; } public T Bump() => this with { Version = Version + 1 }; }", "T.Version")]
+    [InlineData("another constructor", "public sealed class T { public T(string id) { Id = id; } private T(string id, int closed) : this(id) { Closed = closed; } public string Id { get; } public int Closed { get; } public T Close(int at) => new(Id, at); }", "T.Closed")]
+    [InlineData("constant from the constructor", "public sealed class T { public T(int id) { Id = id; At = DateTime.UnixEpoch; } public int Id { get; } public DateTime At { get; } }", "T.At")]
+    [InlineData("initializer", "public sealed record T(int N) { public int Twice { get; } = N * 2; }", "T.Twice")]
+    [InlineData("list", "public sealed class T { private readonly List<int> _items = new(); public IReadOnlyList<int> Items => _items; }", "T._items")]
+    [InlineData("builder", "public sealed class T { private readonly ImmutableList<int>.Builder _items = ImmutableList.CreateBuilder<int>(); public ImmutableList<int>.Builder Items => _items; }", "T._items")]
+    [InlineData("copy", "public sealed class T { private readonly ImmutableList<int>.Builder _items = ImmutableList.CreateBuilder<int>(); public ImmutableList<int> Items => _items.ToImmutable(); }", "T._items")]
+    [InlineData("view", "public sealed class T { private readonly List<int> _items = new(); public object Items { get { return this._items.AsReadOnly(); } } }", "T._items")]
+    [InlineData("copy by constructor", "public sealed class T { private readonly List<int> _items = new(); public IReadOnlyList<int> Items => new List<int>(_items); }", "T._items")]
+    [InlineData("copy by spread", "public sealed class T { private readonly List<int> _items = new(); public int[] Items => [.. _items]; }", "T._items")]
+    [InlineData("public field", "public sealed class T { public int Count; }", "T.Count")]
+    [InlineData("parentheses, cast and !", "public sealed class T { private readonly List<int>? _items = new(); public object Items => (object)(_items!); }", "T._items")]
+    [InlineData("assigned from a parameter by another constructor", "public sealed class T { private readonly List<int> _items; public T() { _items = new(); } private T(List<int> x) : this() { _items = x; } public List<int> Items => _items; }", "T._items")]
+    [InlineData("a parameter that is not a constructor's", "public sealed class T { private readonly List<int> _items; public T() { _items = System.Linq.Enumerable.Range(0, 3).Select(x => x).ToList(); } public List<int> Items => _items; }", "T._items")]
+    public void AShownValueWithNoPlaceInTheRawForm_IsVER210(string branch, string declarations, string member)
     {
         var (_, diagnostics, _) = Compile(Program("T", declarations));
         Assert.True(diagnostics is [{ Id: "VER210" }] && diagnostics[0].GetMessage(CultureInfo.InvariantCulture).Contains(member, StringComparison.Ordinal), branch + ": " + string.Join('\n', diagnostics));
     }
 
-    /// <summary>The advice compiles, and is carried, where the obvious property is not the way out.</summary>
+    /// <summary>Each advice compiles, and the value then arrives through JSON (0003).</summary>
     [Theory]
-    [InlineData("public sealed class T(int amount) { public T(int a, int b) : this(a + b) { } public int Get => amount; }",
-        "pass `amount` on unchanged", "public sealed class T(int amount) { public int Get => amount; }")]
-    [InlineData("public sealed class T { private int _retries; public int Id { get; init; } public int Retries => _retries; public void Set(int r) => _retries = r; }",
-        "parameter of type `int` and store it in `T._retries`",
-        "public sealed class T { private int _retries; public T(int retries) { _retries = retries; } public int Id { get; init; } public int Retries => _retries; public void Set(int r) => _retries = r; }")]
-    [InlineData("public sealed class T(int n) { public int N => n; public List<int> Squares { get; } = new() { n * n }; }",
-        "computed when read, `public ImmutableList<int> Squares => ...;`",
-        "public sealed class T(int n) { public int N => n; public ImmutableList<int> Squares => ImmutableList.Create(n * n); }")]
-    public void TheAdviceForAStoredMember_IsCarried(string refused, string advice, string rewritten)
-    {
-        var message = Assert.Single(Compile(Program("T", refused)).Generator).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(advice, message, StringComparison.Ordinal);
-        Assert.DoesNotContain(">P", message, StringComparison.Ordinal);
-        var (output, diagnostics, errors) = Compile(Program("T", rewritten));
-        Assert.True(diagnostics.IsEmpty && errors.Length == 0, string.Join('\n', diagnostics) + string.Join('\n', errors.Select(static e => e.ToString())));
-        Assert.NotNull(output.GetTypeByMetadataName("Domain.EnginePort"));
-    }
-
-    /// <summary>VER210 names the member and what to make of it: the code it asks for is carried (0003).</summary>
-    [Theory]
-    [InlineData("public string Currency { get; set; } = \"\"; public decimal Amount { get; private set; }", "public string Currency { get; set; } = \"\"; ASKED")]
-    [InlineData("public int Id { get; init; } private int _retries; public int Twice => _retries * 2; public void Set(int r) => _retries = r;", "public int Id { get; init; } ASKED public int Twice => Retries * 2;")]
-    [InlineData("public int Id { get; init; } public readonly HashSet<int> Codes = new();", "public int Id { get; init; } ASKED")]
-    [InlineData("public int Id { get; init; } private readonly List<int> _items = new(); public IReadOnlyList<int> Entries => _items;", "public int Id { get; init; } ASKED public IReadOnlyList<int> Entries => Items;")]
-    public void TheMemberTheMessageAsksFor_IsCarried(string refused, string rewritten)
+    [InlineData("public DateTime At { get; }", "`public DateTime At { get; init; }`", "public DateTime At { get; init; }", """{"At":"2026-01-02T00:00:00"}""", "At", "01/02/2026 00:00:00")]
+    [InlineData("public int N { get; private set; } public void Bump() => N++;", "a parameter `n`", "public T(int n) { N = n; } public int N { get; private set; } public void Bump() => N++;", """{"N":7}""", "N", "7")]
+    [InlineData("public int Id { get; init; } public int Twice { get; }", "`public int Twice => ...;`", "public int Id { get; init; } public int Twice => Id * 2;", """{"Id":4}""", "Twice", "8")]
+    [InlineData("public int Count;", "`public int Count { get; init; }`", "public int Count { get; init; }", """{"Count":7}""", "Count", "7")]
+    [InlineData("public int Count; public void Bump() => Count++;", "`public int Count { get; set; }`", "public int Count { get; set; } public void Bump() => Count++;", """{"Count":7}""", "Count", "7")]
+    [InlineData("private int _retries; public int Retries => _retries; public void Set(int r) => _retries = r;", "a parameter `retries` that it stores in `T._retries`",
+        "private int _retries; public T(int retries) { _retries = retries; } public int Retries => _retries; public void Set(int r) => _retries = r;", """{"Retries":7}""", "Retries", "7")]
+    public void EachAdvice_Compiles_AndCarriesTheValue(string refused, string advice, string rewritten, string json, string member, string expected)
     {
         var message = Assert.Single(Compile(Program("T", "public sealed class T { " + refused + " }")).Generator).GetMessage(CultureInfo.InvariantCulture);
-        var asked = message.Split("the property `", StringSplitOptions.None)[1].Split('`')[0];
-        var declarations = "public sealed class T { " + rewritten.Replace("ASKED", asked, StringComparison.Ordinal) + " }";
-        var (output, diagnostics, errors) = Compile(Program("T", declarations));
-        Assert.True(diagnostics.IsEmpty && errors.Length == 0, declarations + string.Join('\n', diagnostics) + string.Join('\n', errors.Select(static e => e.ToString())));
+        Assert.Contains(advice, message, StringComparison.Ordinal);
+        object carried = AssertCarried("T", "public sealed class T { " + rewritten + " }", json);
+        Assert.Equal(expected, Convert.ToString(carried.GetType().GetProperty(member)!.GetValue(carried), CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData("public sealed class Dom { public Dom(int a) { A = a; } public int A { get; } }", """{"A":1}""", "")]
+    [InlineData("public class Base(int n) { public int N => n; } public sealed class Dom : Base { public Dom(int n) : base(n) { } }", """{"N":1}""", "")]
+    [InlineData("public sealed class Dom { private readonly System.Collections.Generic.List<int> _items = new(); public System.Collections.Generic.IReadOnlyList<int> Items => _items; }", "{}", "")]
+    [InlineData("public sealed class Dom { public int At { get; } }", "", "Dom.At")]
+    [InlineData("public sealed class Dom { public int At; }", "", "Dom.At")]
+    public void ACompilationReference_IsAReferencedType(string declaration, string json, string left)
+    {
+        var references = AppDomain.CurrentDomain.GetAssemblies()
+            .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
+            .Select(a => MetadataReference.CreateFromFile(a.Location));
+        var library = CSharpCompilation.Create("Lib" + Guid.NewGuid().ToString("N"), [CSharpSyntaxTree.ParseText("namespace Lib; " + declaration)], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var (output, diagnostics, errors) = Compile(Program("Lib.Dom"), library.ToMetadataReference());
+        Assert.Empty(errors);
+        if (left.Length > 0)
+        {
+            var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
+            Assert.Contains(left, message, StringComparison.Ordinal);
+            Assert.Contains("declare a record of your own", message, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Empty(diagnostics);
         Assert.NotNull(output.GetTypeByMetadataName("Domain.EnginePort"));
+        Assert.NotEmpty(json);
     }
 
     [Theory]
@@ -254,7 +266,6 @@ public class InboundPortRefusalTests
     [InlineData("public sealed class Money { public string Currency { get; set; } = \"\"; public decimal Amount { get; } }", "Money.Amount")]
     [InlineData("public sealed class Money { public string Currency { get; set; } = \"\"; public readonly int Code; }", "Money.Code")]
     [InlineData("public sealed record Money(string Currency) { public int Upper => Currency.Length; }", "")]
-    [InlineData("public sealed class Money { public Money(string amount) { Amount = 0; } public int Amount { get; } }", "Money.Amount")]
     public void ATypeOfAReferencedAssembly_IsHeldToTheSameRule(string declaration, string left)
     {
         // A reference assembly, as a project reference gives: no private members, so no private setter either.
