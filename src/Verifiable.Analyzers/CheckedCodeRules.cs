@@ -509,7 +509,7 @@ internal static class CheckedCodeRules
         property.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ParameterSyntax);
 
     /// <summary>An auto-property's declaration: accessors, none with a body, and no expression body.</summary>
-    private static bool IsAutoPropertyDeclaration(PropertyDeclarationSyntax declaration)
+    internal static bool IsAutoPropertyDeclaration(PropertyDeclarationSyntax declaration)
     {
         if (declaration.ExpressionBody is not null || declaration.AccessorList is null)
         {

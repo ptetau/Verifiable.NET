@@ -35,15 +35,18 @@ public sealed class RuledFormCodeFixProvider : CodeFixProvider
         }
 
         var changed = await RuledFormRewrite.RunAsync(context.Document.Project, type, context.CancellationToken).ConfigureAwait(false);
-        if (changed is null)
+        if (changed is not { } fix)
         {
             return;
         }
 
         context.RegisterCodeFix(
             CodeAction.Create(
-                title: "Check the rule in an explicit constructor",
-                createChangedSolution: _ => Task.FromResult(changed),
+                // Projects outside this solution are not read, so a class of theirs that derives from it is not seen.
+                title: fix.Sealed
+                    ? "Check the rule in an explicit constructor, and seal the class (a class of another solution that derives from it stops compiling)"
+                    : "Check the rule in an explicit constructor",
+                createChangedSolution: _ => Task.FromResult(fix.Changed),
                 equivalenceKey: nameof(RuledFormCodeFixProvider)),
             context.Diagnostics);
     }

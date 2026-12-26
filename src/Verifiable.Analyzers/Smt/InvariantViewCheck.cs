@@ -29,10 +29,6 @@ internal static class InvariantViewCheck
 {
     private const int MaxDepth = 8;
 
-    /// <summary>The framework views of memory other than arrays.</summary>
-    private static readonly ImmutableHashSet<string> ViewNames = ImmutableHashSet.Create(
-        StringComparer.Ordinal, "System.ReadOnlyMemory<T>", "System.Memory<T>", "System.ReadOnlySpan<T>", "System.Span<T>", "System.ArraySegment<T>");
-
     /// <summary>Whether this build checks <paramref name="symbol"/>, declared in its own source: it asks no other assembly's record.</summary>
     internal static bool ProvedByThisBuild(ISymbol symbol, IAssemblySymbol assembly) =>
         TrustContext.ForBuild(assembly, isRecorded: static (_, _) => false).Classify(symbol) switch
@@ -87,7 +83,7 @@ internal static class InvariantViewCheck
                 continue;
             }
 
-            foreach (var body in Bodies(compilation, current.OriginalDefinition, cancellationToken))
+            foreach (var body in StorageAnalysis.Bodies(compilation, current.OriginalDefinition, cancellationToken))
             {
                 foreach (var operation in body.DescendantsAndSelf())
                 {
@@ -102,97 +98,18 @@ internal static class InvariantViewCheck
         return null;
     }
 
-    /// <summary>Whether <paramref name="syntax"/> is code that is written: a method, an accessor with a body, an arrow clause or a local function.</summary>
-    private static bool IsWrittenCode(SyntaxNode syntax) => syntax switch
-    {
-        BaseMethodDeclarationSyntax => true,
-        AccessorDeclarationSyntax accessor => accessor.Body is not null || accessor.ExpressionBody is not null,
-        ArrowExpressionClauseSyntax => true,
-        LocalFunctionStatementSyntax => true,
-        _ => false,
-    };
-
-    /// <summary>The operation trees of <paramref name="method"/>'s declarations in this compilation.</summary>
-    private static IEnumerable<IOperation> Bodies(Compilation compilation, IMethodSymbol method, CancellationToken cancellationToken)
-    {
-        foreach (var syntax in Declarations(method, cancellationToken))
-        {
-            // Code that is written: an auto-property's accessor or a record's positional parameter only stores a value.
-            if (!IsWrittenCode(syntax) || !compilation.ContainsSyntaxTree(syntax.SyntaxTree))
-            {
-                continue;
-            }
-
-            if (compilation.GetSemanticModel(syntax.SyntaxTree).GetOperation(syntax, cancellationToken) is { } operation)
-            {
-                yield return operation;
-            }
-        }
-    }
-
-    /// <summary>
-    /// The declarations of <paramref name="method"/>: its own, and those of the part that implements it when it is a partial
-    /// method or an accessor of a partial property, where its code is written.
-    /// </summary>
-    private static IEnumerable<SyntaxNode> Declarations(IMethodSymbol method, CancellationToken cancellationToken)
-    {
-        var parts = method.PartialImplementationPart is { } implementation ? new[] { method, implementation } : new[] { method };
-        foreach (var reference in parts.SelectMany(p => p.DeclaringSyntaxReferences))
-        {
-            var syntax = reference.GetSyntax(cancellationToken);
-            yield return syntax;
-            if (syntax is AccessorDeclarationSyntax { Body: null, ExpressionBody: null } accessor &&
-                accessor.Parent?.Parent is BasePropertyDeclarationSyntax property && property.Modifiers.Any(SyntaxKind.PartialKeyword))
-            {
-                foreach (var implemented in ImplementingAccessors(method.ContainingType, property, accessor.Kind(), cancellationToken))
-                {
-                    yield return implemented;
-                }
-            }
-        }
-    }
-
-    /// <summary>The code of the accessor of kind <paramref name="kind"/> in the other declarations of the partial property <paramref name="property"/>.</summary>
-    private static IEnumerable<SyntaxNode> ImplementingAccessors(INamedTypeSymbol type, BasePropertyDeclarationSyntax property, SyntaxKind kind, CancellationToken cancellationToken)
-    {
-        var others = type.DeclaringSyntaxReferences
-            .Select(r => r.GetSyntax(cancellationToken))
-            .OfType<TypeDeclarationSyntax>()
-            .SelectMany(t => t.Members.OfType<BasePropertyDeclarationSyntax>())
-            .Where(p => p != property && p.Modifiers.Any(SyntaxKind.PartialKeyword) && SameProperty(p, property));
-        foreach (var other in others)
-        {
-            if (other is PropertyDeclarationSyntax { ExpressionBody: { } arrow } && kind == SyntaxKind.GetAccessorDeclaration)
-            {
-                yield return arrow;
-            }
-
-            foreach (var accessor in other.AccessorList?.Accessors.Where(a => a.IsKind(kind)) ?? [])
-            {
-                yield return accessor;
-            }
-        }
-    }
-
-    private static bool SameProperty(BasePropertyDeclarationSyntax a, BasePropertyDeclarationSyntax b) => (a, b) switch
-    {
-        (PropertyDeclarationSyntax x, PropertyDeclarationSyntax y) => string.Equals(x.Identifier.ValueText, y.Identifier.ValueText, StringComparison.Ordinal),
-        (IndexerDeclarationSyntax, IndexerDeclarationSyntax) => true,
-        _ => false,
-    };
-
     /// <summary>
     /// Whether <paramref name="operation"/> reads a view's items (null when it does not), queueing the source members it
     /// calls in <paramref name="pending"/>.
     /// </summary>
     private static IOperation? ViewRead(Compilation compilation, IOperation operation, Stack<IMethodSymbol> pending)
     {
-        if (operation.Type is { } type && IsView(type) && !IsLengthRead(operation))
+        if (operation.Type is { } type && StorageAnalysis.IsView(type) && !IsLengthRead(operation))
         {
             return operation;
         }
 
-        if (operation is IPropertyReferenceOperation { Instance: { Type: { } viewType } instance } && IsView(viewType) && IsLengthRead(instance))
+        if (operation is IPropertyReferenceOperation { Instance: { Type: { } viewType } instance } && StorageAnalysis.IsView(viewType) && IsLengthRead(instance))
         {
             return null;
         }
@@ -227,17 +144,6 @@ internal static class InvariantViewCheck
         operation.Parent is IPropertyReferenceOperation { Property.Name: "Length" or "IsEmpty" or "Count" or "LongLength" } read &&
         read.Instance == operation;
 
-    /// <summary>A view of memory whose items code that is not proved may change.</summary>
-    internal static bool IsView(ITypeSymbol type)
-    {
-        if (type is IArrayTypeSymbol)
-        {
-            return true;
-        }
-
-        return type is INamedTypeSymbol { IsGenericType: true } named && ViewNames.Contains(Verifiable.Shared.CheckedCodeRules.FrameworkName(named.OriginalDefinition));
-    }
-
     /// <summary>An empty set of the types a walk has seen.</summary>
     private static HashSet<ITypeSymbol> NewVisitedSet()
     {
@@ -254,7 +160,7 @@ internal static class InvariantViewCheck
     /// </summary>
     private static bool HoldsView(Compilation compilation, ITypeSymbol type, int depth, HashSet<ITypeSymbol> visited)
     {
-        if (IsView(type) || depth > MaxDepth)
+        if (StorageAnalysis.IsView(type) || depth > MaxDepth)
         {
             return true;
         }

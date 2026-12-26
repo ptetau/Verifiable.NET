@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.FindSymbols;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Verifiable.CodeFixes;
@@ -29,6 +30,9 @@ internal sealed partial class RuledFormRewrite
     /// <summary>The positional parameters and the names they take.</summary>
     private readonly List<(IParameterSymbol Symbol, string Name)> _parts = [];
 
+    /// <summary>Whether the edits seal the class, which the fix says in its title.</summary>
+    private bool _sealed;
+
     private RuledFormRewrite(Project project, INamedTypeSymbol type, CancellationToken cancel)
     {
         _project = project;
@@ -43,8 +47,11 @@ internal sealed partial class RuledFormRewrite
         }
     }
 
-    /// <summary>The solution with <paramref name="type"/> in the form, or null when that cannot be done safely.</summary>
-    internal static async Task<Solution?> RunAsync(Project project, INamedTypeSymbol type, CancellationToken cancel)
+    /// <summary>
+    /// The solution with <paramref name="type"/> in the form, and whether the class was sealed too, or null when that cannot
+    /// be done safely.
+    /// </summary>
+    internal static async Task<(Solution Changed, bool Sealed)?> RunAsync(Project project, INamedTypeSymbol type, CancellationToken cancel)
     {
         var compilation = await project.GetCompilationAsync(cancel).ConfigureAwait(false);
         if (compilation is null)
@@ -72,14 +79,21 @@ internal sealed partial class RuledFormRewrite
         }
 
         rewrite.AddPartial();
-        if (await rewrite.EditsGeneratedCodeAsync().ConfigureAwait(false))
+        await rewrite.AddSealedAsync().ConfigureAwait(false);
+        if (await rewrite.HasNoEditToOfferAsync().ConfigureAwait(false))
         {
             return null;
         }
 
         var changed = await rewrite.ApplyAsync().ConfigureAwait(false);
-        return await rewrite.CompilesAsBeforeAsync(changed).ConfigureAwait(false) ? changed : null;
+        return await rewrite.CompilesAsBeforeAsync(changed).ConfigureAwait(false) ? (changed, rewrite._sealed) : null;
     }
+
+    /// <summary>
+    /// Whether there is nothing to write (the type is in the form, and <c>VER010</c> reports something this does not
+    /// change), or an edit would land in generated code.
+    /// </summary>
+    private async Task<bool> HasNoEditToOfferAsync() => _edits.Count == 0 || await EditsGeneratedCodeAsync().ConfigureAwait(false);
 
     /// <summary>The <c>[Invariant]</c> members: with a base class refused, the type's own.</summary>
     private IEnumerable<ISymbol> Rules() => _type.GetMembers().Where(m => Has(m, "Invariant"));
@@ -288,6 +302,32 @@ internal sealed partial class RuledFormRewrite
             {
                 Edit(declaration.SyntaxTree, new TextSpan(declaration.Keyword.SpanStart, 0), "partial ");
             }
+        }
+    }
+
+    /// <summary>A record class nothing derives from is sealed, as <c>VER010</c> asks (#366).</summary>
+    private async Task AddSealedAsync()
+    {
+        if (_type is not { TypeKind: TypeKind.Class, IsRecord: true, IsSealed: false, IsAbstract: false } ||
+            (await SymbolFinder.FindDerivedClassesAsync(_type, _project.Solution, cancellationToken: _cancel).ConfigureAwait(false)).Any())
+        {
+            return;
+        }
+
+        _sealed = true;
+
+        // Before `partial`, which C# wants next to the keyword.
+        var declaration = Declarations().First();
+        var partial = declaration.Modifiers.FirstOrDefault(m => m.IsKind(SyntaxKind.PartialKeyword));
+        var at = partial.IsKind(SyntaxKind.PartialKeyword) ? partial.SpanStart : declaration.Keyword.SpanStart;
+        if (!_edits.TryGetValue(_project.Solution.GetDocument(declaration.SyntaxTree)!.Id, out var changes) ||
+            changes.FindIndex(c => c.Span.Start == at && c.Span.IsEmpty) is var found && found < 0)
+        {
+            Edit(declaration.SyntaxTree, new TextSpan(at, 0), "sealed ");
+        }
+        else
+        {
+            changes[found] = new TextChange(changes[found].Span, "sealed " + changes[found].NewText);
         }
     }
 
