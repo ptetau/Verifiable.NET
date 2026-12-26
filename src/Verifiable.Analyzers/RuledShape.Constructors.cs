@@ -239,7 +239,7 @@ internal static partial class RuledShape
     }
 
     private static bool IsOverridable(IMethodSymbol method) =>
-        (method.IsVirtual || method.IsAbstract || method.IsOverride) && !method.IsSealed && !method.ContainingType.IsSealed;
+        method is { IsSealed: false, ContainingType.IsSealed: false } && (method.IsVirtual || method.IsAbstract || method.IsOverride);
 
     private static bool IsWrittenHere(Compilation compilation, IMethodSymbol method) =>
         !method.IsExtern && !method.DeclaringSyntaxReferences.IsEmpty &&
