@@ -657,13 +657,32 @@ internal sealed partial class CfgSsaLowerer
             ? gamma
             : CheckMethodRequires(ctor, specs, calleeEnv, gamma, objCreate.Syntax.GetLocation()).Aggregate(gamma, CombineAnd);
 
-        var model = _compilation.GetSemanticModel(decl.SyntaxTree);
+        var assigned = LowerConstructorStores(objCreate, comp, statements, calleeEnv, bodyGamma, emitObligations, inlineDepth) ??
+            throw new ContractLoweringException(refusal);
+
+        foreach (var field in comp.Fields)
+        {
+            if (!assigned.ContainsKey(field.AccessorName) &&
+                InitializerProjection.HasNonDefaultMemberInitializer((INamedTypeSymbol)objCreate.Type!, field))
+            {
+                throw new ContractLoweringException(refusal);
+            }
+        }
+
+        return assigned;
+    }
+
+    /// <summary>The value each statement of a followed constructor stores, by slot; null when a statement is not a store it follows.</summary>
+    private Dictionary<string, SmtTypedTerm>? LowerConstructorStores(IObjectCreationOperation objCreate, SmtCompositeInfo comp,
+        IReadOnlyList<Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax> statements, BlockEnv calleeEnv, string gamma,
+        bool emitObligations, int inlineDepth)
+    {
+        var askedBefore = _obligations.Count;
         // Keyed by slot accessor, as LowerStoredConstruction reads it: two slots may share a member name (#249).
         var assigned = new Dictionary<string, SmtTypedTerm>(StringComparer.Ordinal);
-        var askedBefore = _obligations.Count;
         foreach (var statement in statements)
         {
-            var op = model.GetOperation(statement);
+            var op = _compilation.GetSemanticModel(statement.SyntaxTree).GetOperation(statement);
             if (op is IInvocationOperation inv && string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
             {
                 continue;
@@ -675,7 +694,7 @@ internal sealed partial class CfgSsaLowerer
                 InitializerProjection.AssignedSlot(comp, objCreate.Type!, target.Member, out _, BaseAccessType(target.Instance)) is not { } field ||
                 assign.Value.DescendantsAndSelf().Any(d => d is IInstanceReferenceOperation))
             {
-                throw new ContractLoweringException(refusal);
+                return null;
             }
             // Assigning a property runs its `set`/`init` accessor: a hand-written one (`set => field = Math.Max(0, value)`)
             // may store something else, so only a field or an auto-property is a plain store.
@@ -686,18 +705,9 @@ internal sealed partial class CfgSsaLowerer
             // A definition is read without effects, as the helper's own body is: a value that stores or takes a local is not one.
             if (_definingHelper > 0 && !IsDefinitionalValue(assign.Value))
             {
-                throw new ContractLoweringException(refusal);
+                return null;
             }
-            assigned[field.AccessorName] = _translator.ConvertTo(LowerExpression(assign.Value, bodyGamma, calleeEnv, emitObligations, inlineDepth + 1), field.Type);
-        }
-
-        foreach (var field in comp.Fields)
-        {
-            if (!assigned.ContainsKey(field.AccessorName) &&
-                InitializerProjection.HasNonDefaultMemberInitializer((INamedTypeSymbol)objCreate.Type!, field))
-            {
-                throw new ContractLoweringException(refusal);
-            }
+            assigned[field.AccessorName] = _translator.ConvertTo(LowerExpression(assign.Value, gamma, calleeEnv, emitObligations, inlineDepth + 1), field.Type);
         }
 
         if (_definingHelper > 0)

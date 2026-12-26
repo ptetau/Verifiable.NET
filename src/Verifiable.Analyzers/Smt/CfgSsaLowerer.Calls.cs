@@ -832,7 +832,7 @@ internal sealed partial class CfgSsaLowerer
         SmtTypedTerm? definition = null;
         if ((!implementationCall || definitional) && !method.ReturnsVoid &&
             !VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.PureAxiomAttr) &&
-            UsesBitVectors(method) == _types.UseBitVec && RequiresNoOverflow(method) == _requireNoOverflow &&
+            HasThisArithmetic(method) &&
             method.ContainingType is not null &&
             (!method.IsVirtual && !method.IsOverride || method.IsSealed || method.ContainingType.IsSealed) &&
             !method.ReturnsByRef && !method.ReturnsByRefReadonly && method.Parameters.All(p => p.RefKind == RefKind.None) &&
@@ -966,13 +966,16 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// A <see langword="new"/> in a helper's body whose constructor <see cref="LowerSourceConstructor"/> may follow (#366): one
-    /// written here, proved, under the arithmetic of this method. What it cannot follow it refuses, and the helper then defines nothing.
+    /// written here, under the arithmetic of this method. What it cannot follow it refuses (unchecked code too), and the helper then
+    /// defines nothing.
     /// </summary>
     private bool IsFollowedConstruction(IObjectCreationOperation obj) =>
-        obj is { Initializer: null, Constructor: { } ctor } && VerifiableSymbolHelpers.IsProved(ctor) &&
-        UsesBitVectors(ctor) == _types.UseBitVec && RequiresNoOverflow(ctor) == _requireNoOverflow &&
+        obj is { Initializer: null, Constructor: { } ctor } && HasThisArithmetic(ctor) &&
         ctor.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is Microsoft.CodeAnalysis.CSharp.Syntax.ConstructorDeclarationSyntax decl &&
         _compilation.ContainsSyntaxTree(decl.SyntaxTree);
+
+    private bool HasThisArithmetic(IMethodSymbol code) =>
+        UsesBitVectors(code) == _types.UseBitVec && RequiresNoOverflow(code) == _requireNoOverflow;
 
     private static bool IsObjectOrWithInitializerAssignment(IAssignmentOperation assign) =>
         assign is ISimpleAssignmentOperation && assign.Parent is IObjectOrCollectionInitializerOperation;

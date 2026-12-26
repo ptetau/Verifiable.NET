@@ -34,8 +34,8 @@ public partial class RuledConstructionTests
     {
         var source = Claim(types, helpers, result, value);
         Assert.Equal(value, Run(source));
-        Assert.Equal("", await Errors(source));
-        Assert.Contains("VER102", await Errors(Claim(types, helpers, result, value + 1)), StringComparison.Ordinal);
+        Assert.Equal("", await Errors(source).ConfigureAwait(false));
+        Assert.Contains("VER102", await Errors(Claim(types, helpers, result, value + 1)).ConfigureAwait(false), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -247,9 +247,9 @@ public partial class RuledConstructionTests
 
         var mine = await Errors(Claim(explicitly, Helper, "Maps.Map().Low", 99));
         var theirs = await Errors(Claim(positional, Helper, "Maps.Map().Low", 99));
-        static string[] Ids(string errors) => [.. errors.Split('\n').Select(e => e.Split(' ')[0]).Where(e => e.StartsWith("VER", StringComparison.Ordinal)).Distinct().Order(StringComparer.Ordinal)];
+        static string[] Ids(string errors) => [.. errors.Split('\n').Select(e => e.Split(' ')[0]).Where(e => e.StartsWith("VER", StringComparison.Ordinal)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 
-        Assert.Contains("VER105", Ids(mine));
+        Assert.Contains("VER105", mine, StringComparison.Ordinal);
         Assert.Equal(Ids(theirs), Ids(mine));
     }
 
