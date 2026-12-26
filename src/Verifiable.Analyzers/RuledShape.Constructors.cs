@@ -15,12 +15,13 @@ internal static partial class RuledShape
 {
     private const string EndWithCheck = "end every constructor with `VerifiableEntry.Built(this);`";
 
-    private static void AddConstructorReasons(Compilation compilation, INamedTypeSymbol type, List<string> reasons, CancellationToken cancellationToken)
+    private static void AddConstructorReasons(Compilation compilation, INamedTypeSymbol type, List<ShapeReason> reasons, CancellationToken cancellationToken)
     {
         var declared = type.InstanceConstructors.Where(c => !c.IsImplicitlyDeclared).ToList();
         if (declared.Count == 0 && !IsAlias(type))
         {
-            reasons.Add($"it declares no constructor: write one and {EndWithCheck}");
+            reasons.Add(new ShapeReason(ShapeReasonKind.NoConstructor,
+                $"it declares no constructor: write one and {EndWithCheck}", Refuses: true));
         }
 
         foreach (var constructor in declared)
@@ -29,7 +30,7 @@ internal static partial class RuledShape
         }
     }
 
-    private static void AddDeclarationsReasons(Compilation compilation, INamedTypeSymbol type, IMethodSymbol constructor, List<string> reasons,
+    private static void AddDeclarationsReasons(Compilation compilation, INamedTypeSymbol type, IMethodSymbol constructor, List<ShapeReason> reasons,
         CancellationToken cancellationToken)
     {
         // Both parts of a partial constructor. An alias's generated constructor runs `IsValid`.
@@ -37,7 +38,8 @@ internal static partial class RuledShape
         var bodies = written.Where(s => s is not ConstructorDeclarationSyntax { Body: null, ExpressionBody: null }).ToList();
         if (written.Count > 0 && bodies.Count == 0)
         {
-            reasons.Add("the body of a constructor cannot be read (`extern`, or a partial one with no implementation): write it in C#");
+            reasons.Add(new ShapeReason(ShapeReasonKind.UnreadableConstructor,
+                "the body of a constructor cannot be read (`extern`, or a partial one with no implementation): write it in C#", Refuses: true));
         }
 
         foreach (var syntax in bodies)
@@ -53,12 +55,13 @@ internal static partial class RuledShape
         (bool)Generated.GetValue(tree, t => GeneratorOutputMarker.HasValidStamp(t.GetText(cancellationToken).ToString()));
 
     private static void AddConstructorReason(Compilation compilation, INamedTypeSymbol type, IMethodSymbol constructor, SyntaxNode syntax,
-        List<string> reasons, CancellationToken cancellationToken)
+        List<ShapeReason> reasons, CancellationToken cancellationToken)
     {
         if (syntax is not ConstructorDeclarationSyntax declaration)
         {
             var form = type.IsRecord ? "it is a positional record" : "it has a primary constructor";
-            reasons.Add($"{form}: declare get-only properties and an explicit constructor, and {EndWithCheck}");
+            reasons.Add(new ShapeReason(ShapeReasonKind.PositionalConstructor,
+                $"{form}: declare get-only properties and an explicit constructor, and {EndWithCheck}", Refuses: true));
             return;
         }
 
@@ -68,7 +71,8 @@ internal static partial class RuledShape
         {
             if (!onlyChains)
             {
-                reasons.Add("a constructor of your own in a type alias can set `Value` past `IsValid`: remove it, or chain `: this(value)` with an empty body");
+                reasons.Add(new ShapeReason(ShapeReasonKind.AliasConstructor,
+                "a constructor of your own in a type alias can set `Value` past `IsValid`: remove it, or chain `: this(value)` with an empty body", Refuses: false));
             }
 
             return;
@@ -79,7 +83,8 @@ internal static partial class RuledShape
         {
             if (!(onlyChains && ConstructionChecks.Of(compilation, constructor, cancellationToken) == ConstructionCheckRun.Chained))
             {
-                reasons.Add($"a constructor does not end with the check: {EndWithCheck}, or chain `: this(...)` to one with an empty body");
+                reasons.Add(new ShapeReason(ShapeReasonKind.NoTrailingCheck,
+                $"a constructor does not end with the check: {EndWithCheck}, or chain `: this(...)` to one with an empty body", Refuses: true));
             }
 
             return;
@@ -88,12 +93,13 @@ internal static partial class RuledShape
         AddBodyReasons(compilation, declaration, reasons, cancellationToken);
     }
 
-    private static void AddBodyReasons(Compilation compilation, ConstructorDeclarationSyntax declaration, List<string> reasons, CancellationToken cancellationToken)
+    private static void AddBodyReasons(Compilation compilation, ConstructorDeclarationSyntax declaration, List<ShapeReason> reasons, CancellationToken cancellationToken)
     {
         var body = declaration.Body!;
         if (body.DescendantNodes(n => n is not (LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax)).OfType<ReturnStatementSyntax>().Any())
         {
-            reasons.Add("a constructor can `return` before the check: remove the `return`");
+            reasons.Add(new ShapeReason(ShapeReasonKind.ReturnBeforeCheck,
+                "a constructor can `return` before the check: remove the `return`", Refuses: true));
         }
 
         var model = compilation.GetSemanticModel(declaration.SyntaxTree);
@@ -102,8 +108,9 @@ internal static partial class RuledShape
             .Where(o => o is not null);
         if (operations.SelectMany(o => o!.DescendantsAndSelf()).OfType<IInstanceReferenceOperation>().Any(LetsThisOut))
         {
-            reasons.Add("a constructor lets `this` out before the check (passed on, captured, or a method or property of its own run): " +
-                "until then, use `this` only for fields and auto-properties");
+            reasons.Add(new ShapeReason(ShapeReasonKind.ThisLetOut,
+                "a constructor lets `this` out before the check (passed on, captured, or a method or property of its own run): " +
+                "until then, use `this` only for fields and auto-properties", Refuses: true));
         }
     }
 

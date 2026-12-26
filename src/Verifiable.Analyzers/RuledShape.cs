@@ -32,10 +32,17 @@ internal static partial class RuledShape
 
     private const string DataContract = "System.Runtime.Serialization.DataContractAttribute";
 
+    private const string Verifiable = "Verifiable.Contracts.VerifiableAttribute";
+
+    private const string Effects = "Verifiable.Contracts.EffectsAttribute";
+
+    private const string Unverifiable = "Verifiable.Contracts.UnverifiableAttribute";
+
+    private const string Candidate = "Verifiable.Contracts.VerifiableCandidateAttribute";
+
     internal static ShapeAnswer Of(Compilation compilation, INamedTypeSymbol type, CancellationToken cancellationToken)
     {
-        var reasons = new List<string>();
-        var walkOnly = new List<string>();
+        var reasons = new List<ShapeReason>();
         // The definition is judged with its type arguments fixed: whoever asks of a constructed type has them judged here.
         if (!SymbolEqualityComparer.Default.Equals(type, type.OriginalDefinition))
         {
@@ -45,31 +52,43 @@ internal static partial class RuledShape
 
         if (SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly))
         {
-            AddSourceReasons(compilation, type, reasons, walkOnly, cancellationToken);
+            AddSourceReasons(compilation, type, reasons, cancellationToken);
         }
         else if (!IsRecorded(type, BuiltRecord))
         {
-            reasons.Add("the build of its library did not record that it has this form, so it cannot be known: in that library, mark it " +
-                "`[Verifiable]`, write the form there until `VER010` says nothing, and build it with this version of Verifiable");
+            reasons.Add(new ShapeReason(ShapeReasonKind.UnrecordedLibrary,
+                "the build of its library did not record that it has this form, so it cannot be known: in that library, mark it " +
+                "`[Verifiable]`, write the form there until `VER010` says nothing, and build it with this version of Verifiable",
+                Refuses: false));
         }
 
         if (IsStructWithoutJsonConstructor(compilation, type))
         {
-            reasons.Add("JSON makes the struct without a constructor: mark a `public` constructor `[JsonConstructor]`");
+            reasons.Add(new ShapeReason(ShapeReasonKind.StructWithoutJsonConstructor,
+                "JSON makes the struct without a constructor: mark a `public` constructor `[JsonConstructor]`", Refuses: true));
         }
 
         if (type.IsSerializable || HasAttribute(type, DataContract))
         {
-            reasons.Add("`[Serializable]` and `[DataContract]` let a serializer fill its fields without a constructor: remove the attribute");
+            reasons.Add(new ShapeReason(ShapeReasonKind.SerializerSkipsConstructors,
+                "`[Serializable]` and `[DataContract]` let a serializer fill its fields without a constructor: remove the attribute",
+                Refuses: false));
         }
 
-        var strict = new CageEntrySettings(ClosedEnums: true, NonDefaultArrays: true);
-        return new ShapeAnswer(
-            [.. reasons.Distinct(StringComparer.Ordinal)],
-            [.. walkOnly],
-            type.IsValueType,
-            type.IsValueType && StorageAnalysis.InstanceFields(type).Any(f => StorageAnalysis.DefaultMayBreakAFact(f.AssociatedSymbol ?? f, f.Type, strict)));
+        return new ShapeAnswer([.. reasons.Distinct()], type.IsValueType, type.IsValueType && DefaultMayBreakAPart(type));
     }
+
+    private static bool DefaultMayBreakAPart(INamedTypeSymbol type)
+    {
+        var strict = new CageEntrySettings(ClosedEnums: true, NonDefaultArrays: true);
+        // An alias's part is asked of its type: a generator's view has no `Value` yet.
+        var alias = StorageAnalysis.TryGetConstrainedUnderlying(type, out var underlying, out _);
+        return alias && StorageAnalysis.DefaultMayBreakAFact(type, underlying!, strict) ||
+            StorageAnalysis.InstanceFields(type).Select(f => f.AssociatedSymbol ?? f)
+                .Any(member => (!alias || !IsAliasValue(member)) && StorageAnalysis.DefaultMayBreakAFact(member, StoredType(member), strict));
+    }
+
+    private static ITypeSymbol StoredType(ISymbol member) => member is IPropertySymbol property ? property.Type : ((IFieldSymbol)member).Type;
 
     /// <summary>Whether the build of the assembly of <paramref name="type"/> recorded <paramref name="record"/> of it.</summary>
     private static bool IsRecorded(INamedTypeSymbol type, string record) =>
@@ -98,35 +117,108 @@ internal static partial class RuledShape
         return StorageAnalysis.GetInvariantMembers(type).Any(rule => TrustClassifier.Classify(rule, context) == TrustClass.ProvedHere);
     }
 
-    private static void AddSourceReasons(Compilation compilation, INamedTypeSymbol type, List<string> reasons, List<string> walkOnly,
-        CancellationToken cancellationToken)
+    /// <summary>
+    /// A type's construction check runs every <c>[Invariant]</c> rule, so one that is not proved keeps the walk, however
+    /// many are proved. An alias's constructor runs only <c>IsValid</c>, so an <c>[Invariant]</c> rule of an alias keeps it.
+    /// </summary>
+    private static void AddRuleReasons(Compilation compilation, INamedTypeSymbol type, List<ShapeReason> reasons)
     {
-        if (!IsAlias(type) && !HasAProvedRule(compilation, type))
+        var alias = StorageAnalysis.TryGetConstrainedUnderlying(type, out var underlying, out _);
+        if (!alias && !HasAProvedRule(compilation, type))
         {
-            reasons.Add("it has no `[Invariant]` rule that this build proves");
+            reasons.Add(new ShapeReason(ShapeReasonKind.NoProvedRule, "it has no `[Invariant]` rule that this build proves", Refuses: false));
+            return;
         }
 
+        var invariants = StorageAnalysis.GetInvariantMembers(type);
+        if (alias && invariants.Count > 0)
+        {
+            reasons.Add(new ShapeReason(ShapeReasonKind.AliasInvariantRule,
+                $"an alias's constructor runs only `IsValid`, never the rule `{invariants[0].Name}`: put its condition in `IsValid`",
+                Refuses: false));
+        }
+
+        var context = TrustContext.ForBuild(compilation.Assembly, isRecorded: static (_, _) => false);
+        var rules = alias ? invariants.Concat(IsValidOf(type, underlying!)) : invariants;
+        foreach (var rule in rules.Where(rule => !StandsForTheCheck(rule, alias ? type : null, context)))
+        {
+            reasons.Add(new ShapeReason(ShapeReasonKind.UnprovedRule,
+                $"the rule `{rule.ContainingType.Name}.{rule.Name}` is not proved, so the construction check does not stand for it: prove it",
+                Refuses: false));
+        }
+    }
+
+    private static IEnumerable<ISymbol> IsValidOf(INamedTypeSymbol alias, ITypeSymbol underlying) =>
+        alias.GetMembers("IsValid").Where(m => m is IMethodSymbol { IsStatic: true, Parameters.Length: 1 } isValid &&
+            SymbolEqualityComparer.Default.Equals(isValid.Parameters[0].Type, underlying));
+
+    /// <summary>
+    /// The generator marks an <paramref name="alias"/> <c>[Verifiable]</c>, which its own view does not show. So in both
+    /// views a rule of an alias is proved unless it has no body or is marked otherwise.
+    /// </summary>
+    private static bool StandsForTheCheck(ISymbol rule, INamedTypeSymbol? alias, TrustContext context)
+    {
+        var trust = TrustClassifier.Classify(rule, context);
+        return trust == TrustClass.ProvedHere ||
+            alias is not null && trust is TrustClass.Unproved or TrustClass.CompilerWritten && IsProvedUnderTheAliasMark(rule, alias);
+    }
+
+    private static bool IsProvedUnderTheAliasMark(ISymbol rule, INamedTypeSymbol alias)
+    {
+        if (TrustClassifier.Resolve(rule) is not { } runs || runs is IMethodSymbol { IsExtern: true } or IMethodSymbol { IsPartialDefinition: true })
+        {
+            return false;
+        }
+
+        // The nearest mark wins: the member's own, then the alias's.
+        for (var cur = runs; cur is not null && !SymbolEqualityComparer.Default.Equals(cur, alias); cur = cur.ContainingSymbol)
+        {
+            if (HasAttribute(cur, Unverifiable) || HasAttribute(cur, Effects))
+            {
+                return false;
+            }
+
+            if (HasAttribute(cur, Verifiable))
+            {
+                return true;
+            }
+
+            if (HasAttribute(cur, Candidate))
+            {
+                return false;
+            }
+        }
+
+        return !HasAttribute(alias, Unverifiable) && !HasAttribute(alias, Effects);
+    }
+
+    private static void AddSourceReasons(Compilation compilation, INamedTypeSymbol type, List<ShapeReason> reasons,
+        CancellationToken cancellationToken)
+    {
+        AddRuleReasons(compilation, type, reasons);
         AddDeclarationReasons(type, reasons);
         AddConstructorReasons(compilation, type, reasons, cancellationToken);
         var reads = Read(compilation, type, cancellationToken);
         AddReadReasons(reads, reasons);
-        AddMemberReasons(type, reads, reasons, walkOnly, cancellationToken);
+        AddMemberReasons(type, reads, reasons, cancellationToken);
         AddWriteReasons(compilation, type, reads, reasons, cancellationToken);
-        AddContentReasons(compilation, type, reasons);
+        AddContentReasons(compilation, type, reads, reasons);
     }
 
-    private static void AddDeclarationReasons(INamedTypeSymbol type, List<string> reasons)
+    private static void AddDeclarationReasons(INamedTypeSymbol type, List<ShapeReason> reasons)
     {
         if (type.GetMembers().OfType<IMethodSymbol>().Any(m => m.MethodKind == MethodKind.Destructor))
         {
-            reasons.Add("its finalizer runs on a value whose check failed, and can keep it: remove the finalizer");
+            reasons.Add(new ShapeReason(ShapeReasonKind.Finalizer,
+                "its finalizer runs on a value whose check failed, and can keep it: remove the finalizer", Refuses: true));
         }
 
         if (type.IsValueType)
         {
             if (!type.IsReadOnly)
             {
-                reasons.Add("the struct can be assigned to as a whole: write `readonly`");
+                reasons.Add(new ShapeReason(ShapeReasonKind.StructNotReadOnly,
+                "the struct can be assigned to as a whole: write `readonly`", Refuses: true));
             }
 
             return;
@@ -134,12 +226,14 @@ internal static partial class RuledShape
 
         if (!type.IsSealed)
         {
-            reasons.Add("a derived class can add to it and change what the rule reads: write `sealed`");
+            reasons.Add(new ShapeReason(ShapeReasonKind.NotSealed,
+                "a derived class can add to it and change what the rule reads: write `sealed`", Refuses: true));
         }
 
         if (type.BaseType is { SpecialType: not SpecialType.System_Object } parent)
         {
-            reasons.Add($"its base class `{parent.Name}` runs code and holds state the check does not cover: move the members into `{type.Name}`");
+            reasons.Add(new ShapeReason(ShapeReasonKind.BaseClass,
+                $"its base class `{parent.Name}` runs code and holds state the check does not cover: move the members into `{type.Name}`", Refuses: true));
         }
     }
 }

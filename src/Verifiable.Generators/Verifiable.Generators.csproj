@@ -37,6 +37,8 @@
     <Compile Include="..\Verifiable.Analyzers\StorageAnalysis.Defaults.cs" Link="Shared\StorageAnalysis.Defaults.cs" />
     <Compile Include="..\Verifiable.Analyzers\StorageAnalysis.Parts.cs" Link="Shared\StorageAnalysis.Parts.cs" />
     <Compile Include="..\Verifiable.Analyzers\ShapeAnswer.cs" Link="Shared\ShapeAnswer.cs" />
+    <Compile Include="..\Verifiable.Analyzers\ShapeReason.cs" Link="Shared\ShapeReason.cs" />
+    <Compile Include="..\Verifiable.Analyzers\ShapeReasonKind.cs" Link="Shared\ShapeReasonKind.cs" />
     <Compile Include="..\Verifiable.Analyzers\RuledShape.cs" Link="Shared\RuledShape.cs" />
     <Compile Include="..\Verifiable.Analyzers\RuledShape.Constructors.cs" Link="Shared\RuledShape.Constructors.cs" />
     <Compile Include="..\Verifiable.Analyzers\RuledShape.Members.cs" Link="Shared\RuledShape.Members.cs" />
