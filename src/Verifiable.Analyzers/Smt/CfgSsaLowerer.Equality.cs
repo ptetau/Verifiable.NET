@@ -652,35 +652,13 @@ internal sealed partial class CfgSsaLowerer
                 CrossAssemblyContractCache.BindStubParameters(calleeEnv.Vars, ctor, req.StubMethod, args);
             }
         }
-        var bodyGamma = CheckMethodRequires(ctor, specs, calleeEnv, gamma, objCreate.Syntax.GetLocation()).Aggregate(gamma, CombineAnd);
+        // In a helper's definition the precondition is the helper's to show, where it is proved: it is not asked of the caller again.
+        var bodyGamma = _definingHelper > 0
+            ? gamma
+            : CheckMethodRequires(ctor, specs, calleeEnv, gamma, objCreate.Syntax.GetLocation()).Aggregate(gamma, CombineAnd);
 
-        var model = _compilation.GetSemanticModel(decl.SyntaxTree);
-        // Keyed by slot accessor, as LowerStoredConstruction reads it: two slots may share a member name (#249).
-        var assigned = new Dictionary<string, SmtTypedTerm>(StringComparer.Ordinal);
-        foreach (var statement in statements)
-        {
-            var op = model.GetOperation(statement);
-            if (op is IInvocationOperation inv && string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
-            {
-                continue;
-            }
-            // A store goes into the slot of the member the compiler bound, never one named like it (#249). For a virtual
-            // property that is the slot of the setter that runs: on the object's type for `X = v`, which may be an
-            // override's backing field, and on the base type for `base.X = v`, which is not dispatched (#251 review).
-            if (op is not ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Instance: IInstanceReferenceOperation } target } assign ||
-                InitializerProjection.AssignedSlot(comp, objCreate.Type!, target.Member, out _, BaseAccessType(target.Instance)) is not { } field ||
-                assign.Value.DescendantsAndSelf().Any(d => d is IInstanceReferenceOperation))
-            {
-                throw new ContractLoweringException(refusal);
-            }
-            // Assigning a property runs its `set`/`init` accessor: a hand-written one (`set => field = Math.Max(0, value)`)
-            // may store something else, so only a field or an auto-property is a plain store.
-            if (!InitializerProjection.IsPureStoredAssignableMember(target.Member, comp, BaseAccessType(target.Instance)))
-            {
-                throw new ContractLoweringException(StructuralModel.HandWrittenAccessorInConstructorReason(target.Member, objCreate.Type!));
-            }
-            assigned[field.AccessorName] = _translator.ConvertTo(LowerExpression(assign.Value, bodyGamma, calleeEnv, emitObligations, inlineDepth + 1), field.Type);
-        }
+        var assigned = LowerConstructorStores(objCreate, comp, statements, calleeEnv, bodyGamma, emitObligations, inlineDepth) ??
+            throw new ContractLoweringException(refusal);
 
         foreach (var field in comp.Fields)
         {
@@ -693,6 +671,49 @@ internal sealed partial class CfgSsaLowerer
 
         return assigned;
     }
+
+    /// <summary>The value each statement of a followed constructor stores, by slot; null when a statement is not a store it follows.</summary>
+    private Dictionary<string, SmtTypedTerm>? LowerConstructorStores(IObjectCreationOperation objCreate, SmtCompositeInfo comp,
+        IReadOnlyList<Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax> statements, BlockEnv calleeEnv, string gamma,
+        bool emitObligations, int inlineDepth)
+    {
+        // Keyed by slot accessor, as LowerStoredConstruction reads it: two slots may share a member name (#249).
+        var assigned = new Dictionary<string, SmtTypedTerm>(StringComparer.Ordinal);
+        foreach (var statement in statements)
+        {
+            var op = _compilation.GetSemanticModel(statement.SyntaxTree).GetOperation(statement);
+            if (op is IInvocationOperation inv && string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(inv.TargetMethod.ContainingType), VerifiableSymbolHelpers.SpecTypeName, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            // A store goes into the slot of the member the compiler bound, never one named like it (#249). For a virtual
+            // property that is the slot of the setter that runs: on the object's type for `X = v`, which may be an
+            // override's backing field, and on the base type for `base.X = v`, which is not dispatched (#251 review).
+            if (op is not ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Instance: IInstanceReferenceOperation } target } assign ||
+                InitializerProjection.AssignedSlot(comp, objCreate.Type!, target.Member, out _, BaseAccessType(target.Instance)) is not { } field ||
+                assign.Value.DescendantsAndSelf().Any(d => d is IInstanceReferenceOperation))
+            {
+                return null;
+            }
+            // Assigning a property runs its `set`/`init` accessor: a hand-written one (`set => field = Math.Max(0, value)`)
+            // may store something else, so only a field or an auto-property is a plain store.
+            if (!InitializerProjection.IsPureStoredAssignableMember(target.Member, comp, BaseAccessType(target.Instance)))
+            {
+                throw new ContractLoweringException(StructuralModel.HandWrittenAccessorInConstructorReason(target.Member, objCreate.Type!));
+            }
+            // A definition is read without effects, as the helper's own body is: a value that stores or takes a local is not one.
+            if (_definingHelper > 0 && !IsDefinitionalValue(assign.Value))
+            {
+                return null;
+            }
+            assigned[field.AccessorName] = _translator.ConvertTo(LowerExpression(assign.Value, gamma, calleeEnv, emitObligations, inlineDepth + 1), field.Type);
+        }
+
+        return assigned;
+    }
+
+    private bool IsDefinitionalValue(IOperation value) =>
+        CanUseHelperBody(value) && !value.DescendantsAndSelf().Any(d => d is IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out });
 
     /// <summary>
     /// Why the parameterless base constructor that a constructor without <c>: base(...)</c> calls is not known to leave
