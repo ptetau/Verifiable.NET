@@ -479,7 +479,6 @@ public sealed class MapToGenerator : IIncrementalGenerator
         }
 
         var sourceMembers = CollectReadableSourceMembers(sourceType, compilation.Assembly);
-        var sides = new Sides(compilation, sourceType, sourceMembers, targetType);
         var targetWritableMembers = CollectWritableTargetMembers(targetType, compilation.Assembly);
 
         var accessibleCtors = targetType.InstanceConstructors
@@ -489,11 +488,9 @@ public sealed class MapToGenerator : IIncrementalGenerator
         var hasParameterlessCtor = accessibleCtors.Any(c => c.Parameters.Length == 0);
         var positionalCtor = SelectBestPositionalConstructor(targetType, accessibleCtors, sourceMembers);
 
-        // Prefer positional constructor for positional records or whenever no parameterless constructor exists. A
-        // constructor that stores its parameters (#366) is used only where the initializer cannot set every part.
-        var storing = StoresWhatNoInitializerCan(sides, positionalCtor, hasParameterlessCtor, targetWritableMembers);
+        // Prefer positional constructor for positional records or whenever no parameterless constructor exists.
         var usePositional = positionalCtor is not null &&
-            (!hasParameterlessCtor || storing || IsRecordPositionalConstructor(targetType, positionalCtor));
+            (!hasParameterlessCtor || IsRecordPositionalConstructor(targetType, positionalCtor));
 
         var ctorArgs = new List<string>();
         var coveredNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -503,7 +500,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
             touched.Add(positionalCtor!);
             foreach (var p in positionalCtor!.Parameters)
             {
-                if (!TryMatchParameter(sides, p, storing, out var matched, out errorReason, out fixHint))
+                if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, p.Name, p.Type, targetType, out var matched, out errorReason, out fixHint))
                 {
                     return false;
                 }
@@ -529,7 +526,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
             foreach (var p in candidate.Parameters)
             {
-                if (!TryMatchSourceMember(sides, p.Name, p.Type, out _, out errorReason, out fixHint))
+                if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, p.Name, p.Type, targetType, out _, out errorReason, out fixHint))
                 {
                     return false;
                 }
@@ -547,12 +544,12 @@ public sealed class MapToGenerator : IIncrementalGenerator
         var initAssignments = new List<string>();
         foreach (var tm in targetWritableMembers)
         {
-            if (IsAlreadySet(coveredNames, tm, storing))
+            if (coveredNames.Contains(tm.Name))
             {
                 continue;
             }
 
-            if (!TryMatchSourceMember(sides, tm.Name, tm.Type, out var matched, out errorReason, out fixHint))
+            if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, tm.Name, tm.Type, targetType, out var matched, out errorReason, out fixHint))
             {
                 return false;
             }
@@ -594,19 +591,17 @@ public sealed class MapToGenerator : IIncrementalGenerator
         return true;
     }
 
-    /// <summary>The two types of one projection, and the members it may read.</summary>
-    private sealed record Sides(
-        Compilation Compilation, INamedTypeSymbol Source, Dictionary<string, SourceMember> Members, INamedTypeSymbol Target);
-
     private static bool TryMatchSourceMember(
-        Sides sides,
+        Compilation compilation,
+        INamedTypeSymbol sourceType,
+        Dictionary<string, SourceMember> sourceMembers,
         string targetMemberName,
         ITypeSymbol targetMemberType,
+        INamedTypeSymbol targetType,
         out SourceMember? matched,
         out string? errorReason,
         out string? fixHint)
     {
-        var (compilation, sourceType, sourceMembers, targetType) = sides;
         matched = null;
         errorReason = null;
         fixHint = null;
@@ -1122,101 +1117,6 @@ public sealed class MapToGenerator : IIncrementalGenerator
             targetType.GetMembers(p.Name).OfType<IPropertySymbol>().Any(prop =>
                 !prop.IsStatic && SymbolEqualityComparer.Default.Equals(prop.Type, p.Type)));
     }
-
-    /// <summary>
-    /// Whether <paramref name="ctor"/>, beside a parameterless one, stores each parameter in its property
-    /// (<see cref="StoresEveryMappedPart"/>) and one of those properties is one no object initializer can set.
-    /// </summary>
-    private static bool StoresWhatNoInitializerCan(Sides sides, IMethodSymbol? ctor, bool besideParameterless, List<TargetMember> writable) =>
-        besideParameterless && ctor is not null &&
-        StoresEveryMappedPart(sides.Target, ctor, sides.Members) &&
-        ctor.Parameters.Any(p => !writable.Exists(w => w.Name == PropertyFor(sides.Target, p)!.Name));
-
-    /// <summary>
-    /// Whether the initializer leaves <paramref name="member"/> out: the constructor sets it. C# still asks the initializer
-    /// for a required member that a storing constructor has set.
-    /// </summary>
-    private static bool IsAlreadySet(HashSet<string> covered, TargetMember member, bool storing) =>
-        covered.Contains(member.Name) && !(storing && member.IsRequired);
-
-    /// <summary>
-    /// The source member of <paramref name="parameter"/>. Where the constructor is used for what it stores, the source
-    /// must also suit the property, which may refuse a null that the parameter takes.
-    /// </summary>
-    private static bool TryMatchParameter(
-        Sides sides, IParameterSymbol parameter, bool storing, out SourceMember? matched, out string? errorReason, out string? fixHint) =>
-        TryMatchSourceMember(sides, parameter.Name, parameter.Type, out matched, out errorReason, out fixHint) &&
-        (!storing || TryMatchSourceMember(sides, parameter.Name, PropertyFor(sides.Target, parameter)!.Type, out matched, out errorReason, out fixHint));
-
-    /// <summary>
-    /// Whether <paramref name="ctor"/>, written in this compilation, stores each parameter as it is in the auto property of
-    /// its name, and every parameter has a source member. It chains to no constructor, and its body holds only such
-    /// assignments (#366): anything else could change what is stored. A target has no rule, so no construction check is
-    /// generated for it, and a call that looks like one is not.
-    /// </summary>
-    private static bool StoresEveryMappedPart(INamedTypeSymbol targetType, IMethodSymbol ctor, Dictionary<string, SourceMember> sourceMembers)
-    {
-        if (ctor.DeclaringSyntaxReferences.Length != 1 ||
-            ctor.DeclaringSyntaxReferences[0].GetSyntax() is not ConstructorDeclarationSyntax { Initializer: null, Body: { } body } ||
-            StoredParts(body, ctor) is not { } stored)
-        {
-            return false;
-        }
-
-        return ctor.Parameters.All(p =>
-            p.RefKind == RefKind.None && HasSourceMember(sourceMembers, p.Name) && IsStoredInItsProperty(targetType, p, stored));
-    }
-
-    private static bool HasSourceMember(Dictionary<string, SourceMember> sourceMembers, string name) =>
-        sourceMembers.ContainsKey(name) || sourceMembers.Keys.Any(k => string.Equals(k, name, StringComparison.OrdinalIgnoreCase));
-
-    private static bool IsStoredInItsProperty(INamedTypeSymbol type, IParameterSymbol parameter, Dictionary<string, string> stored) =>
-        PropertyFor(type, parameter) is { } property &&
-        stored.TryGetValue(property.Name, out var value) && string.Equals(value, parameter.Name, StringComparison.Ordinal);
-
-    /// <summary>What each member is last assigned in <paramref name="body"/>, or null when the body does more than that.</summary>
-    private static Dictionary<string, string>? StoredParts(BlockSyntax body, IMethodSymbol ctor)
-    {
-        var stored = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var statement in body.Statements)
-        {
-            var expression = (statement as ExpressionStatementSyntax)?.Expression;
-            if (expression is not AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression, Right: IdentifierNameSyntax value } assignment ||
-                AssignedMember(assignment.Left, ctor) is not { } member)
-            {
-                return null;
-            }
-
-            stored[member] = value.Identifier.ValueText;
-        }
-
-        return stored;
-    }
-
-    /// <summary>The member <c>this.X</c> or <c>X</c> names; a bare name of a parameter is the parameter, not a member.</summary>
-    private static string? AssignedMember(ExpressionSyntax left, IMethodSymbol ctor) => left switch
-    {
-        MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } access => access.Name.Identifier.ValueText,
-        IdentifierNameSyntax name when ctor.Parameters.All(p => p.Name != name.Identifier.ValueText) => name.Identifier.ValueText,
-        _ => null,
-    };
-
-    /// <summary>The auto property of the parameter's name and type: the exact name first, then the first letter in the other case.</summary>
-    private static IPropertySymbol? PropertyFor(INamedTypeSymbol type, IParameterSymbol parameter)
-    {
-        var first = parameter.Name[0];
-        var other = (char.IsUpper(first) ? char.ToLowerInvariant(first) : char.ToUpperInvariant(first)) + parameter.Name.Substring(1);
-        var property = type.GetMembers(parameter.Name).Concat(type.GetMembers(other)).OfType<IPropertySymbol>().FirstOrDefault();
-        return property is { IsStatic: false, IsVirtual: false, IsOverride: false } &&
-            SymbolEqualityComparer.Default.Equals(property.Type, parameter.Type) && IsAutoProperty(property)
-                ? property
-                : null;
-    }
-
-    private static bool IsAutoProperty(IPropertySymbol property) =>
-        property.DeclaringSyntaxReferences.Length == 1 &&
-        property.DeclaringSyntaxReferences[0].GetSyntax() is PropertyDeclarationSyntax { AccessorList: { } accessors } &&
-        accessors.Accessors.All(a => a.Body is null && a.ExpressionBody is null);
 
     private static bool IsCopyConstructor(INamedTypeSymbol type, IMethodSymbol ctor) =>
         ctor.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, type);
