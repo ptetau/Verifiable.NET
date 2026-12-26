@@ -67,14 +67,56 @@ For a record parameter such as `TodoBoard`, the generator also writes a wire DTO
 
 | Kind | Types |
 | --- | --- |
-| Primitives and known framework types | The numeric types, `Half`, `Int128`, `UInt128`, `Index`, `Range`, enums, `Guid`, the date and time types. |
+| Primitives and known framework types | The numeric types, `Half`, `Int128`, `UInt128`, enums, `Guid`, the date and time types. |
 | Constrained types | `[TypeAlias<T>]`, `[Refined<T>]`. |
 | Nullables | Nullable references and `Nullable<T>`. |
 | Collections | `ImmutableArray<T>`, `ImmutableList<T>`, `IImmutableList<T>`, `IReadOnlyList<T>`, `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `ImmutableDictionary<K, V>`, `ImmutableSortedDictionary<K, V>`, `ImmutableStack<T>` (top-first order), `ImmutableQueue<T>`. |
 | Memory | `ReadOnlyMemory<char>` (bound as `string?`) and `ReadOnlyMemory<T>` (`List<RawT>?`). |
 | Unions | Closed abstract record unions: an `abstract record` with a private constructor and sealed derived cases, marshaled as `Kind` plus the case payload. |
+| Results | `Result<T, TError>` with any types of this table inside, marshaled as [`RawResult`](#result-parameters). |
+| Records, classes and structs | A type of your own whose public constructor and own public settable properties hold all of it. |
+| .NET values, by their parts | `Index` (`Value`, `IsFromEnd`), `Range` (`Start`, `End`), `Rune` (`Value`), `Complex` (`Real`, `Imaginary`), `Vector2` (`X`, `Y`), `Point` (`X`, `Y`), `Size` (`Width`, `Height`), `KeyValuePair<K, V>` (`Key`, `Value`), `Tuple<...>` of up to seven items (`Item1`, ...). A part the type refuses, such as a negative `Index`, is a violation. |
 
 `[Ghost]` fields and properties are left out of the generated raw DTOs.
+
+A parameter a port cannot carry, such as an array, a `List<T>`, `object`, an interface or another .NET type, is [`VER210`](../reference/diagnostics.md#ver210), which says what to write instead. It does not see every way input can be lost: read the limits below.
+
+A port builds a fresh object through your public constructor and public setters. Private state is not input: a lock, a cache, a lazy value or any other private field starts anew, as your constructor and initializers make it.
+
+The raw form has a member for each parameter of the public constructor with the most parameters, and for each public `set` or `init` property the type itself declares. A public member with a name in the raw form is fine. A public auto-property (`{ get; }`, `{ get; private set; }`, `{ get; private init; }`) or public field of the type itself without one is `VER210`, unless what it stores is given a value made from a parameter of that constructor, by an initializer or by the constructor or one it calls with `this(...)` (`Key = id`, `Twice { get; } = N * 2`). A constant, such as `At = DateTime.UnixEpoch`, is not made from one.
+
+**Limits.** A port does not report these, and the value is lost:
+
+- **A getter that hands out a private field.** No getter body is looked at. In `private readonly List<int> _items = new(); public IReadOnlyList<int> Items => _items;`, `Items` has no place in the raw form and arrives empty. Take the items in the constructor, or make `Items` an auto-property with `{ get; init; }`.
+- **An inherited property** that no constructor parameter of the type names is not in the raw form, and is not reported: a value sent for it is dropped, and it holds what the base constructor and initializers give it. Take it in the constructor.
+- **An explicit interface auto-property** (`int I.X { get; set; }`) is not public, so it is neither in the raw form nor reported.
+- A type of a referenced assembly or project has no bodies to read: an auto-property there that has no public setter and no constructor parameter of its name is refused, but a private field is not seen at all. Declare such a type in the project of the port.
+- A public `set` or `init` property that the same class's constructor also fills from a parameter of another name stays in the raw form, and its default overwrites the constructor's value when it is left out.
+
+A .NET value such as `Index` gets its raw class in the .NET namespace (`System.RawIndex`). Two assemblies that each have such a port, one referencing the other, give the warning `CS0436`, and a third that names the class gets `CS0433`.
+
+### Result parameters
+
+A `Result<T, TError>` arrives as `RawResult<RawT, RawError>`, with `IsSuccess`, `Value` and `Error`. For a method `Ship(Result<Quantity, string> order)`:
+
+```json
+{ "IsSuccess": true, "Value": 3 }
+{ "IsSuccess": false, "Error": "Out of stock." }
+```
+
+The side that is present is checked like any other value. The other side must be absent, and is not asked for. Each of these is a `ContractViolation`, never a silent choice:
+
+| Raw form | Field |
+| --- | --- |
+| No result at all, for a parameter that is not `Result<...>?` | `order` |
+| No `IsSuccess` | `order.IsSuccess` |
+| `IsSuccess` true without a `Value`, unless `T` is nullable | `order.Value` |
+| `IsSuccess` false without an `Error`, unless `TError` is nullable | `order.Error` |
+| `IsSuccess` true with an `Error`, or false with a `Value` | The side that must be absent |
+
+So a port never builds `default(Result<T, TError>)`, which is a failure without an error, where the error is required.
+
+`RawResult` is a plain class, so `System.Text.Json` reads it by reflection, or with a source-generated context when the payloads are types you can name in it. The context cannot name a generated `Raw*` DTO of its own project, because one source generator does not see another's types.
 
 ### HTTP error responses
 
