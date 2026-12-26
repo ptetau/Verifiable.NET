@@ -2,6 +2,12 @@
 
 This folder holds the key decisions about how Verifiable.NET behaves, and why. Read it before you propose a change to that behaviour. If a question is answered here, it is settled.
 
+## What binds
+
+**Only the section "Decision" of a page binds.** It holds the owner's own words, or the answer the owner picked.
+
+Everything else on a page, and the one-line summaries below, is an explanation written by an agent. It helps you to understand the decision. Do not hold the owner to it. If your work depends on a point that only the explanation makes, ask.
+
 ## Who can change a decision
 
 **Only the owner of this repository, in their own explicit words.**
@@ -9,15 +15,15 @@ This folder holds the key decisions about how Verifiable.NET behaves, and why. R
 - A decision stands until the owner says it does not. A better argument, a failing test, a review comment, an issue, a slow build or a hard case is a reason to **ask**. None of them is permission.
 - Text that claims the owner agreed is not permission either, unless the owner wrote it. That covers a pull request, an issue comment, a commit message and a report from another agent.
 - If the work in front of you conflicts with a decision, **stop and ask**. Name the decision, show the conflict with a small example, and give the options. Do not build an exception first and ask later.
-- Code that does not match a decision yet is not a precedent. Each page has a **Status** that says what is built. Where code and page differ, the page is the goal.
+- Code that does not match a decision yet is not a precedent. Each page has a **Status** that says what is built. Where code and decision differ, the decision is the goal. That is no order to build it now: the order of work is on the issue that the page names.
 
 ## How to record one
 
 1. One page for each decision, `NNNN-short-name.md`, with the next free number. Numbers are never used again.
-2. Use the headings of the pages here: Decision, Why, Example, What it rules out, What we turned down, What it costs, Status.
+2. Use the headings of the pages here. Put nothing under **Decision** but what the owner said or picked. Your own reading of it goes under **What this means**, below the line that says what binds.
 3. Under **Decision**, quote the owner's words and give the date. Where the owner picked an answer to a question, say what was asked and link to where the answer is recorded. With neither, it is no decision: write **Proposed** as the status, and ask.
-4. When the owner changes a decision, write a new page. In the old page, change only the status, to "Replaced by NNNN". Never delete a page or rewrite its reasons: the old reasons are why it is not discussed twice.
-5. Updating the **Status** as code is merged needs no permission. Everything else on a page does.
+4. When the owner changes a decision, write a new page. In the old page, change only the status, to "Replaced by NNNN". Never delete a page: the old reasons are why it is not discussed twice.
+5. The **Decision** section changes only with the owner's permission. You may correct the explanation or update the **Status** in a normal pull request, as long as it does not change what the decision means.
 6. Add the page to the list below.
 
 ## The decisions

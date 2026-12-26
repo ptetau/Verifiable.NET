@@ -4,13 +4,15 @@
 
 The owner first chose short records, where generated code would add the check behind the scenes. When it became clear what that meant, the owner asked, on 24 December 2026:
 
-> Oh, are we changing the users code?
+> Oh, are we changing the users code? Where else we do that?
 
-and on 25 December 2026 chose:
+Two answers were offered: keep short records, where "the record behaves differently from what its source shows" (A), and explicit constructors, where "everything is visible in the user's own code" (B). On 25 December 2026 the owner chose:
 
 > Explicit constructors
 
-So:
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
+## What this means
 
 - A type with an `[Invariant]` writes its own constructor. The last line is `VerifiableEntry.Built(this);`, which runs the generated check.
 - We generate only the check that this line calls. A user's type behaves as its source shows.

@@ -6,7 +6,11 @@ Owner, 26 December 2026, when choosing a hard rule with no off switch:
 
 > as always our errors and tooling helps the agent fix forward
 
-So when the tool refuses code, it also says what to write instead. Where a machine can write it, a quick fix does, both in the editor and through `verifiable-query fix`.
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
+## What this means
+
+When the tool refuses code, it also says what to write instead. Where a machine can write it, a quick fix does, both in the editor and through `verifiable-query fix`.
 
 ## Why
 

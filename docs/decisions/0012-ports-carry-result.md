@@ -4,6 +4,8 @@
 
 Owner's answer of 23 December 2026, recorded on [#363](https://github.com/ptetau/Verifiable.NET/issues/363): an `[InboundPort]` method that takes a `Result` gets a port that carries it. `IsSuccess`, `Value` and `Error` all pass through, and what is inside is checked like any other value. The parameter is not refused.
 
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
 ## Why
 
 Today the port accepts such a parameter and loses the value without a message. That is the worst of the possible answers.

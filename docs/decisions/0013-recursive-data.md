@@ -4,6 +4,8 @@
 
 Owner's answer of 23 December 2026, recorded on [#328](https://github.com/ptetau/Verifiable.NET/issues/328): support records that hold values of their own type, such as lists and trees. A clear refusal is not enough.
 
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
 ## Why
 
 Trees and linked lists are normal in functional C#. That is the style this tool is for ([0001](0001-a-chosen-subset.md)).

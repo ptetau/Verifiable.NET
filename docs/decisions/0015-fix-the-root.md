@@ -6,7 +6,11 @@ Owner, 22 December 2026:
 
 > Let's make a rule that all issues target the root problem and the ac is a categorical fix.
 
-("AC" is the acceptance criteria: what must be true before the issue is closed.) So:
+"AC" is the acceptance criteria: what must be true before the issue is closed.
+
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
+## What this means
 
 - An issue names a root problem, not one symptom.
 - Its "Done when" lines close the whole category. That includes a test that fails when a new member of the category appears and nobody handled it.

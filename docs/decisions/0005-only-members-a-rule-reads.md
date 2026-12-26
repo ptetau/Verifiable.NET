@@ -2,11 +2,17 @@
 
 ## Decision
 
-Owner, 15 December 2026, recorded on [#366](https://github.com/ptetau/Verifiable.NET/issues/366) as "the narrow rule":
+The owner's answer of 15 December 2026, recorded on [#366](https://github.com/ptetau/Verifiable.NET/issues/366) as "the narrow rule":
 
 - A member that an `[Invariant]` reads may not have a public `init` or `set`.
+- Other members stay free.
+
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
+## What this means
+
 - "Reads" includes members that the rule reaches through a helper.
-- **Other members stay free.** They keep `init`, and `with` works on them.
+- Free members keep `init`, and `with` works on them.
 
 ## Why
 

@@ -4,6 +4,8 @@
 
 The owner's answer of 20 December 2026, recorded on the tracker [#378](https://github.com/ptetau/Verifiable.NET/issues/378): refuse every `default` of a `[TypeAlias<T>]` or `[Refined<T>]` struct in checked code, with `VER008`. The struct gets no extra "was constructed" field.
 
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
 ## Why
 
 C# can always make an empty struct, and no constructor runs for it. For a wrapper such as `AccountId`, whose rule is "an id is positive", the empty value holds 0 and breaks the rule.

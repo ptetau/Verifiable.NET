@@ -8,6 +8,8 @@ Owner, 21 December 2026:
 
 On 23 December 2026 the owner confirmed what "same version" means: the exact package version, pre-release label included.
 
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
 ## Why
 
 A library carries a record that says "this code was proved". The record is only as good as the tool that wrote it. An older version may have had a bug, or may have checked less. If two versions trust each other, a hole that was fixed in one comes back through the other.

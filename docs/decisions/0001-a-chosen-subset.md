@@ -12,7 +12,9 @@ Owner, 24 December 2026:
 
 > It only applies to regions with verifiable attribute, which should have a warnings mode already.
 
-So:
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
+## What this means
 
 - There is one definition of the subset. Each C# construct, type and .NET member is in it or it is not.
 - Everything in the subset works. If the analyzer calls code compatible, the prover may not answer "not supported".

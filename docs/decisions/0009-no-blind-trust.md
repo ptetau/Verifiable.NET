@@ -2,11 +2,17 @@
 
 ## Decision
 
-Owner, 21 December 2026:
+Owner, 21 December 2026, about the methods that the compiler writes for every record:
 
 > it doesn't sound ok that we blindly trust that ToString Equals and GetHashCode are blindly trusted
 
-So code counts as checked only when there is evidence:
+This was taken as approval of the strict list that was on offer: a compiler-written member counts as checked only when every call inside it is checked, or is on the reviewed list of .NET members.
+
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
+## What this means
+
+The same idea applies to other code. It counts as checked only when there is evidence:
 
 - it was proved here;
 - it was proved elsewhere by the same version ([0008](0008-same-version-libraries.md));

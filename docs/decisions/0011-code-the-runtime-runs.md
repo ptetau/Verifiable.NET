@@ -10,6 +10,8 @@ Finalizers, owner, 23 December 2026:
 
 So a `[Verifiable]` class with an unproved finalizer is an error. A finalizer on any other class is outside what a proof promises.
 
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
 ## Why
 
 The runtime runs this code by itself. No call to it appears in the program, so no proof about calls can cover it.

@@ -4,6 +4,8 @@
 
 Owner's answer of 23 December 2026, recorded on [#365](https://github.com/ptetau/Verifiable.NET/issues/365): sample builds may get up to 10% slower in total. Measure before and after each stage.
 
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
 ## Why
 
 Stronger checks cost time. Without a number, every small slowdown is argued about, and nobody notices the sum. People run this tool on every build, so a slow one gets switched off.

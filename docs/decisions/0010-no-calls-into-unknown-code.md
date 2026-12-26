@@ -8,6 +8,8 @@ Owner, 22 December 2026, on calls of a static interface member through a type pa
 
 Owner's answer of 23 December 2026, recorded on the tracker [#378](https://github.com/ptetau/Verifiable.NET/issues/378): also refuse a call to a method that is marked `[Verifiable]` but has no code to check.
 
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
 ## Why
 
 A proof about a call uses the code, or the contract, that the prover can see. If other code can run in its place, the proof is about the wrong code.

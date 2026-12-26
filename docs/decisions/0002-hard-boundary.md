@@ -6,11 +6,15 @@ The owner asked on 26 December 2026:
 
 > Actually what if we make it a hard req to consume verifiable code, e.g you must either prove its safe consumption yourself, or use a port.
 
-The two answers offered were a hard rule with an off switch for each project (A) and one without (B). The owner chose:
+Two answers were offered: a hard rule with an off switch for each project (A), and a hard rule with no off switch, where "every test has to go through ports or be proved" (B). The owner chose:
 
 > B, however as always our errors and tooling helps the agent fix forward
 
-So code that calls proved code does one of two things:
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
+## What this means
+
+Code that calls proved code does one of two things:
 
 - **It proves the call.** The calling code is `[Verifiable]`, and the prover checks that each call meets the conditions.
 - **It uses a port.** The generated port checks the data, and gives back a valid value or a list of what is wrong.

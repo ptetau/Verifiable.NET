@@ -2,17 +2,18 @@
 
 ## Decision
 
-Owner, 24 December 2026, after asking to "discuss proper fixes":
+Two answers were offered on 24 December 2026: check a type's rule once, when the value is built, by any route ([#366](https://github.com/ptetau/Verifiable.NET/issues/366)), or keep the order of work as it was. The first was offered in place of turning the run-time check at every entry on by default. The owner chose:
 
 > Do #366 next, after #435 and #437
 
-This chose to check a type's rule once, when the value is built, instead of turning on the run-time check at every entry to proved code. So:
+*Only the section above binds. The rest of this page is an explanation, written by an agent.*
+
+## What this means
 
 - The construction check always runs, in every build.
-- The entry check (`VerifiableRuntimeBoundaryChecks`) stays **optional and off by default**.
+- The entry check (`VerifiableRuntimeBoundaryChecks`) stays optional and off by default.
 - The entry check does not look again at what the construction check already read.
-
-One detail follows from [0002](0002-hard-boundary.md), decided on 26 December 2026: the construction check **does not go through the items of a collection**. The compiler refuses unproved code that makes an empty or `null` item, and the optional entry check still looks at each one.
+- The construction check does not go through the items of a collection. **The owner did not decide this in so many words.** It was put to them as a choice, and [0002](0002-hard-boundary.md) made it unnecessary: once 0002 is built, the compiler refuses unproved code that makes an empty or `null` item. The optional entry check still looks at each item.
 
 ## Why
 
