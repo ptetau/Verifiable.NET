@@ -27,7 +27,7 @@ internal static partial class RuledShape
                     $"subscribing to the event `{raised.Name}` changes the value: remove it", Refuses: reads.Names(raised)));
             }
 
-            foreach (var field in cur.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst && !(alias && IsAliasValue(f))))
+            foreach (var field in cur.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst && !(alias && IsAliasValue(f.AssociatedSymbol ?? f))))
             {
                 var member = field.AssociatedSymbol ?? field;
                 if (field.RefKind != RefKind.None)
@@ -44,7 +44,7 @@ internal static partial class RuledShape
         }
     }
 
-    private static bool IsAliasValue(IFieldSymbol field) => string.Equals((field.AssociatedSymbol ?? field).Name, "Value", StringComparison.Ordinal);
+    private static bool IsAliasValue(ISymbol member) => string.Equals(member.Name, "Value", StringComparison.Ordinal);
 
     private static ShapeReason ContentReason(string name, string why, bool refuses) =>
         new ShapeReason(ShapeReasonKind.ContentCanChange, $"`{name}` can change after the check: {why}", refuses);

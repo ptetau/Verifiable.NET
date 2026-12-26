@@ -328,6 +328,8 @@ public partial class RuledShapeTests
             "return new Amount(Amount.From(1)).Value <= 0;", "past `IsValid`", twin));
         rows.Add("own with/alias", new(Alias("public Amount Changed() => this with { Value = -1 };"),
             "return Amount.From(1).Changed().Value <= 0;", "writes `Value`", twin));
+        rows.Add("rule its constructor never runs/alias", new(Alias("[Invariant(\"Small.\")] public bool Small() => Value < 100;"),
+            "return !Amount.From(200).Small();", "never the rule `Small`", twin));
         rows.Add("array/alias", new(Alias("", "int[]", "value.Length > 0 && value[0] > 0"),
             "var x = new[] { 1 }; var a = Amount.From(x); x[0] = -1; return a.Value[0] <= 0;", "array or a view", twin));
     }

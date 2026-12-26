@@ -71,7 +71,7 @@ internal static partial class RuledShape
             var current = reads.Pending.Pop();
             if (visited.Add(current))
             {
-                foreach (var operation in StorageAnalysis.Bodies(compilation, current, cancellationToken).SelectMany(b => b.DescendantsAndSelf()))
+                foreach (var operation in StorageAnalysis.Bodies(compilation, current, cancellationToken).SelectMany(Run))
                 {
                     ReadBy(reads, operation);
                 }
@@ -80,6 +80,11 @@ internal static partial class RuledShape
 
         return reads;
     }
+
+    /// <summary>The operation and what is in it, but for a <see langword="nameof"/>, whose argument is never read.</summary>
+    private static IEnumerable<IOperation> Run(IOperation operation) => operation is INameOfOperation
+        ? []
+        : new[] { operation }.Concat(operation.ChildOperations.SelectMany(Run));
 
     /// <summary>Follows a call into source, or records that what it runs is not known.</summary>
     private static void Call(RuleReads reads, IMethodSymbol? method)

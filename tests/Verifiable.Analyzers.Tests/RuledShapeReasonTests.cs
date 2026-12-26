@@ -43,6 +43,47 @@ public partial class RuledShapeTests
         Assert.False(ShapeOf(alias.Compilation).Passes);
     }
 
+    [Fact]
+    public void AnAliasWithAPartOfItsOwnSaysThatDefaultBreaksIt()
+    {
+        var alias = Compile(Alias("public Tag Tag { get; } = new Tag();") + " public sealed record Tag;");
+
+        Assert.Empty(alias.Errors);
+        Assert.True(ShapeOf(alias.Compilation).DefaultBreaksAPart);
+        Assert.True(ShapeOf(alias.Written).DefaultBreaksAPart);
+    }
+
+    /// <summary>The generator marks an alias <c>[Verifiable]</c>, so both views judge it so.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("[VerifiableCandidate] ")]
+    public void AnUnmarkedAliasRuleIsProvedInBothViews(string mark)
+    {
+        var alias = Compile(mark + Alias("[Invariant(\"Small.\")] public bool Small() => true;"));
+
+        Assert.Empty(alias.Errors);
+        Assert.Equal(ShapeOf(alias.Written).Reasons.ToArray(), ShapeOf(alias.Compilation).Reasons.ToArray());
+        Assert.DoesNotContain(ShapeOf(alias.Written).Reasons, reason => reason.Text.Contains("is not proved", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void WhatAnAliasHoldsThatCanChangeNeverRefuses()
+    {
+        var alias = Compile(Alias("", "int[]", "value.Length > 0"));
+
+        var reason = Assert.Single(ShapeOf(alias.Compilation).Reasons);
+        Assert.Equal((ShapeReasonKind.ContentCanChange, false), (reason.Kind, reason.Refuses));
+    }
+
+    [Fact]
+    public void ANameofInARuleReadsNothing()
+    {
+        var named = Compile(Class($"{Ctor} {Value} public int Cap {{ get; init; }} [Invariant(\"Named.\")] public bool Positive => Value > 0 && nameof(Cap).Length > 0;"));
+
+        Assert.Empty(named.Errors);
+        Assert.Empty(ShapeOf(named.Compilation).Reasons);
+    }
+
     private sealed record Kept(ShapeReasonKind Kind, bool Refuses, string Source, string? Referenced = null);
 
     private static readonly Dictionary<string, Kept> Kinds = BuildKinds();
@@ -66,6 +107,7 @@ public partial class RuledShapeTests
             new(ShapeReasonKind.NoCheckCanBeWritten, Refuses: true, Class($"public int VerifiableEntry => 0; {Value} {Rule}")),
             new(ShapeReasonKind.NoProvedRule, Refuses: false, Class($"{Ctor} {Value} {Unproved}")),
             new(ShapeReasonKind.UnprovedRule, Refuses: false, Class($"{Ctor} {Value} {Rule} {Unproved}")),
+            new(ShapeReasonKind.AliasInvariantRule, Refuses: false, Alias("[Invariant(\"Small.\")] public bool Small() => Value < 100;")),
             new(ShapeReasonKind.UnrecordedLibrary, Refuses: false, "", Class($"public Amount(int value) {{ Value = value; }} {Value}")),
             new(ShapeReasonKind.StructWithoutJsonConstructor, Refuses: true, Struct($"public Amount(int value) {{ Value = value; {Check} }} {Value} {Rule}")),
             new(ShapeReasonKind.SerializerSkipsConstructors, Refuses: false, "[Serializable] " + Class($"{Ctor} {Value} {Rule}")),
@@ -154,8 +196,11 @@ public partial class RuledShapeTests
     {
         var sources = Directory.GetFiles(Path.Combine(RepositoryRoot(), "src", "Verifiable.Analyzers"), "Rule*.cs");
         var given = sources.SelectMany(path => CSharpSyntaxTree.ParseText(File.ReadAllText(path), new CSharpParseOptions(LanguageVersion.Preview))
-                .GetRoot().DescendantNodes().OfType<ObjectCreationExpressionSyntax>())
-            .Where(creation => creation.Type.ToString() == nameof(ShapeReason))
+                .GetRoot().DescendantNodes().OfType<BaseObjectCreationExpressionSyntax>())
+            // A target-typed `new(...)` shows no type, so it is known by the kind it gives.
+            .Where(creation => creation is ObjectCreationExpressionSyntax typed
+                ? typed.Type.ToString() == nameof(ShapeReason)
+                : creation.ArgumentList!.Arguments.FirstOrDefault()?.ToString().StartsWith(nameof(ShapeReasonKind), StringComparison.Ordinal) == true)
             .Select(creation => creation.ArgumentList!.Arguments)
             .Select(arguments => (
                 Kind: Enum.Parse<ShapeReasonKind>(((MemberAccessExpressionSyntax)arguments[0].Expression).Name.Identifier.ValueText),

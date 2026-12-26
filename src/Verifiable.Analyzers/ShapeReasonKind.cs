@@ -6,6 +6,7 @@ internal enum ShapeReasonKind
     NoCheckCanBeWritten,
     NoProvedRule,
     UnprovedRule,
+    AliasInvariantRule,
     UnrecordedLibrary,
     StructWithoutJsonConstructor,
     SerializerSkipsConstructors,

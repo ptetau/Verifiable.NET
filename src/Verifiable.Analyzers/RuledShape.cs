@@ -32,6 +32,10 @@ internal static partial class RuledShape
 
     private const string DataContract = "System.Runtime.Serialization.DataContractAttribute";
 
+    private const string Verifiable = "Verifiable.Contracts.VerifiableAttribute";
+
+    private const string Effects = "Verifiable.Contracts.EffectsAttribute";
+
     private const string Unverifiable = "Verifiable.Contracts.UnverifiableAttribute";
 
     private const string Candidate = "Verifiable.Contracts.VerifiableCandidateAttribute";
@@ -78,10 +82,13 @@ internal static partial class RuledShape
     {
         var strict = new CageEntrySettings(ClosedEnums: true, NonDefaultArrays: true);
         // An alias's part is asked of its type: a generator's view has no `Value` yet.
-        return StorageAnalysis.TryGetConstrainedUnderlying(type, out var underlying, out _)
-            ? StorageAnalysis.DefaultMayBreakAFact(type, underlying!, strict)
-            : StorageAnalysis.InstanceFields(type).Any(f => StorageAnalysis.DefaultMayBreakAFact(f.AssociatedSymbol ?? f, f.Type, strict));
+        var alias = StorageAnalysis.TryGetConstrainedUnderlying(type, out var underlying, out _);
+        return alias && StorageAnalysis.DefaultMayBreakAFact(type, underlying!, strict) ||
+            StorageAnalysis.InstanceFields(type).Select(f => f.AssociatedSymbol ?? f)
+                .Any(member => (!alias || !IsAliasValue(member)) && StorageAnalysis.DefaultMayBreakAFact(member, StoredType(member), strict));
     }
+
+    private static ITypeSymbol StoredType(ISymbol member) => member is IPropertySymbol property ? property.Type : ((IFieldSymbol)member).Type;
 
     /// <summary>Whether the build of the assembly of <paramref name="type"/> recorded <paramref name="record"/> of it.</summary>
     private static bool IsRecorded(INamedTypeSymbol type, string record) =>
@@ -110,20 +117,30 @@ internal static partial class RuledShape
         return StorageAnalysis.GetInvariantMembers(type).Any(rule => TrustClassifier.Classify(rule, context) == TrustClass.ProvedHere);
     }
 
-    /// <summary>The construction check runs every rule, so one that is not proved keeps the walk, however many are proved.</summary>
+    /// <summary>
+    /// A type's construction check runs every <c>[Invariant]</c> rule, so one that is not proved keeps the walk, however
+    /// many are proved. An alias's constructor runs only <c>IsValid</c>, so an <c>[Invariant]</c> rule of an alias keeps it.
+    /// </summary>
     private static void AddRuleReasons(Compilation compilation, INamedTypeSymbol type, List<ShapeReason> reasons)
     {
-        if (!IsAlias(type) && !HasAProvedRule(compilation, type))
+        var alias = StorageAnalysis.TryGetConstrainedUnderlying(type, out var underlying, out _);
+        if (!alias && !HasAProvedRule(compilation, type))
         {
             reasons.Add(new ShapeReason(ShapeReasonKind.NoProvedRule, "it has no `[Invariant]` rule that this build proves", Refuses: false));
             return;
         }
 
+        var invariants = StorageAnalysis.GetInvariantMembers(type);
+        if (alias && invariants.Count > 0)
+        {
+            reasons.Add(new ShapeReason(ShapeReasonKind.AliasInvariantRule,
+                $"an alias's constructor runs only `IsValid`, never the rule `{invariants[0].Name}`: put its condition in `IsValid`",
+                Refuses: false));
+        }
+
         var context = TrustContext.ForBuild(compilation.Assembly, isRecorded: static (_, _) => false);
-        var unproved = StorageAnalysis.GetInvariantMembers(type)
-            .Where(rule => TrustClassifier.Classify(rule, context) != TrustClass.ProvedHere)
-            .Concat(MarkedUnprovedIsValid(type));
-        foreach (var rule in unproved)
+        var rules = alias ? invariants.Concat(IsValidOf(type, underlying!)) : invariants;
+        foreach (var rule in rules.Where(rule => !StandsForTheCheck(rule, alias ? type : null, context)))
         {
             reasons.Add(new ShapeReason(ShapeReasonKind.UnprovedRule,
                 $"the rule `{rule.ContainingType.Name}.{rule.Name}` is not proved, so the construction check does not stand for it: prove it",
@@ -131,15 +148,49 @@ internal static partial class RuledShape
         }
     }
 
-    /// <summary>The <c>IsValid</c> of an alias, when it is marked as not proved. An unmarked one is the alias's ordinary form.</summary>
-    private static IEnumerable<ISymbol> MarkedUnprovedIsValid(INamedTypeSymbol type) =>
-        StorageAnalysis.TryGetConstrainedUnderlying(type, out var underlying, out _)
-            ? type.GetMembers("IsValid").Where(m => m is IMethodSymbol { IsStatic: true, Parameters.Length: 1 } isValid &&
-                SymbolEqualityComparer.Default.Equals(isValid.Parameters[0].Type, underlying) &&
-                (IsMarkedUnproved(m) || IsMarkedUnproved(type)))
-            : [];
+    private static IEnumerable<ISymbol> IsValidOf(INamedTypeSymbol alias, ITypeSymbol underlying) =>
+        alias.GetMembers("IsValid").Where(m => m is IMethodSymbol { IsStatic: true, Parameters.Length: 1 } isValid &&
+            SymbolEqualityComparer.Default.Equals(isValid.Parameters[0].Type, underlying));
 
-    private static bool IsMarkedUnproved(ISymbol symbol) => HasAttribute(symbol, Unverifiable) || HasAttribute(symbol, Candidate);
+    /// <summary>
+    /// The generator marks an <paramref name="alias"/> <c>[Verifiable]</c>, which its own view does not show. So in both
+    /// views a rule of an alias is proved unless it has no body or is marked otherwise.
+    /// </summary>
+    private static bool StandsForTheCheck(ISymbol rule, INamedTypeSymbol? alias, TrustContext context)
+    {
+        var trust = TrustClassifier.Classify(rule, context);
+        return trust == TrustClass.ProvedHere ||
+            alias is not null && trust is TrustClass.Unproved or TrustClass.CompilerWritten && IsProvedUnderTheAliasMark(rule, alias);
+    }
+
+    private static bool IsProvedUnderTheAliasMark(ISymbol rule, INamedTypeSymbol alias)
+    {
+        if (TrustClassifier.Resolve(rule) is not { } runs || runs is IMethodSymbol { IsExtern: true } or IMethodSymbol { IsPartialDefinition: true })
+        {
+            return false;
+        }
+
+        // The nearest mark wins: the member's own, then the alias's.
+        for (var cur = runs; cur is not null && !SymbolEqualityComparer.Default.Equals(cur, alias); cur = cur.ContainingSymbol)
+        {
+            if (HasAttribute(cur, Unverifiable) || HasAttribute(cur, Effects))
+            {
+                return false;
+            }
+
+            if (HasAttribute(cur, Verifiable))
+            {
+                return true;
+            }
+
+            if (HasAttribute(cur, Candidate))
+            {
+                return false;
+            }
+        }
+
+        return !HasAttribute(alias, Unverifiable) && !HasAttribute(alias, Effects);
+    }
 
     private static void AddSourceReasons(Compilation compilation, INamedTypeSymbol type, List<ShapeReason> reasons,
         CancellationToken cancellationToken)
