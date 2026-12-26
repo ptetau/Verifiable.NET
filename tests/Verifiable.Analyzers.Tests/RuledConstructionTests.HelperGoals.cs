@@ -55,6 +55,25 @@ public partial class RuledConstructionTests
     }
 
     /// <summary>
+    /// A static initialization that was refused inside a helper's definition is not left marked as included: the caller's own
+    /// <c>new A(2)</c> would then ask nothing of it. Only <c>Caller.Check</c>'s errors count, as <c>check --target</c> gives them.
+    /// </summary>
+    [Fact]
+    public async Task AStaticInitializationRefusedInAHelpersDefinition_IsStillRefusedToTheCaller()
+    {
+        var source = """
+            using Verifiable.Contracts;
+            public record A(int X) { public static readonly int F = (int)(object)1L; static A() { } }
+            [Verifiable] public readonly partial record struct T { public T(int v) { V = new A(v).X; } public int V { get; } }
+            [Verifiable] public static class Maps { public static T Map(int a) => new T(a); }
+            [Verifiable] public static class Caller { public static int Check() { var t = Maps.Map(1); var u = new A(2); return 0; } }
+            """ + Probe("return Caller.Check();");
+
+        Assert.IsType<TypeInitializationException>(Run(source));
+        Assert.Contains((await Errors(source)).Split('\n'), e => e.Contains("Caller.Check", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// A new kind of goal that a <c>new</c> asks and a call of a helper that returns it does not is found here. Only what the
     /// constructor's own code must show may be missing: its <c>Spec.Requires</c>, and the rules checked where it ends.
     /// </summary>
@@ -73,8 +92,8 @@ public partial class RuledConstructionTests
             [Verifiable] public static class Maps
             {
                 public static T Map(int a) { Spec.Requires(a > 0, "Helper."); return new T(a); }
-                public static int Local(int a) { Spec.Requires(a > 0, "Entry."); var t = new T(a); return t.V; }
-                public static int Through(int a) { Spec.Requires(a > 0, "Entry."); var t = Map(a); return t.V; }
+                public static int Local(int a, int b) { Spec.Requires(a > 0, "Entry."); var t = new T(a + 100 / b); return t.V; }
+                public static int Through(int a, int b) { Spec.Requires(a > 0, "Entry."); var t = Map(a + 100 / b); return t.V; }
             }
             """;
         var compilation = AnalyzerTestHarness.LibraryCompilation(source, "Goals", buildProperties: null, generators: null, extraReferences: null);
@@ -88,7 +107,11 @@ public partial class RuledConstructionTests
             var outcome = new CfgSsaLowerer(compilation, (IMethodSymbol)model.GetDeclaredSymbol(syntax)!)
                 .Lower(ControlFlowGraph.Create(body), ImmutableArray.Create<IOperation>(body));
             Assert.Empty(outcome.Errors);
-            return [.. outcome.Obligations.Select(o => (o.OfStaticInitialization ? "static " : "") + o.Kind + ": " + o.ContractText).Distinct(StringComparer.Ordinal)];
+            // A goal is told apart by the code it is about, so that the constructor's own division is not the caller's. A static
+            // initialization's goals are reported where the method relies on it, which differs between the two.
+            return [.. outcome.Obligations.Select(o => (o.OfStaticInitialization
+                ? "static " + o.Kind + ": " + o.ContractText
+                : o.Kind + ": " + o.ContractText + " at " + o.Location.SourceTree!.GetText().ToString(o.Location.SourceSpan))).Distinct(StringComparer.Ordinal)];
         }
 
         var local = Goals("Local");
@@ -96,8 +119,12 @@ public partial class RuledConstructionTests
 
         Assert.Contains(local, g => g.StartsWith("static ", StringComparison.Ordinal));
         var missing = local.Except(through, StringComparer.Ordinal).ToList();
+        // The caller's own goals about its argument are asked in both.
+        Assert.Contains(through, g => g.EndsWith(" at 100 / b", StringComparison.Ordinal));
+        Assert.Contains(through, g => g.EndsWith(" at a + 100 / b", StringComparison.Ordinal));
+        string[] constructorsOwn = [" at 100 / a", " at new U(Rules.Same(a)).X + 100 / a"];
         var others = missing.Where(g => !g.Contains("\"Constructor.\"", StringComparison.Ordinal) && !g.Contains("T.Positive", StringComparison.Ordinal) &&
-                                        !g.StartsWith("Overflow", StringComparison.Ordinal) && !g.StartsWith("DivisionByZero", StringComparison.Ordinal)).ToList();
+                                        !constructorsOwn.Any(own => g.EndsWith(own, StringComparison.Ordinal))).ToList();
         Assert.True(others.Count == 0, "Missing through the helper: " + string.Join("; ", others) + " ||| asked: " + string.Join("; ", through));
     }
 }
