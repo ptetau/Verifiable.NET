@@ -113,8 +113,10 @@ internal static class CheckedCodeRules
     /// may call code nothing proved; and a <c>[SuppressMessage]</c> naming <c>VER110</c> added by a generator hid it).
     /// 32: #366 (a type with a rule that is not proved is not recorded as built only through its check; format 31 and
     /// earlier builds recorded one that had another, proved, rule).
+    /// 33: #366 (a class that lets <see langword="this"/> out before it is finished is not recorded as content that cannot
+    /// change; format 32 and earlier builds recorded it, so a holder of one could be changed after its check).
     /// </summary>
-    internal const string CheckedBuildFormat = "32";
+    internal const string CheckedBuildFormat = "33";
 
     /// <summary>
     /// The package version of this Verifiable (#394): the informational version of the assembly that holds this code, which

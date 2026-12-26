@@ -733,7 +733,7 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         Route.OutDefault, Route.OrDefaultResult, Route.ActivatorDefault, Route.XmlSerializer,
     ];
 
-    /// <summary>Reflection, which #366 leaves out of scope: an entry that stops at the type no longer catches these.</summary>
+    /// <summary>Reflection, which #366 leaves out of scope: the entry guard stops at a class that passes, so it does not catch these.</summary>
     private static readonly HashSet<Route> ByReflection = [Route.UninitializedObject, Route.ReflectionWrite];
 
     public static TheoryData<Route, Kind> AllCells() => Cells();

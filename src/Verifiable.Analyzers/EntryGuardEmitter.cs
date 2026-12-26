@@ -17,7 +17,8 @@ namespace Verifiable.Analyzers;
 /// <c>VerifiableEntry.&lt;Member&gt;(...)</c> gets that guard, written into a nested class of its (partial) type by
 /// <see cref="EntryGuardGenerator"/>. The guard checks every fact the member's proof assumes where it starts, but its
 /// <c>Spec.Requires</c> (each checks itself): of its receiver and its parameters, and of every part of them, the way
-/// <see cref="CageEntryContract.Describe"/> lists them, with no shortcut for facts kept by construction. A fact that
+/// <see cref="CageEntryContract.Describe"/> lists them, less what a construction check has read (#366,
+/// <c>EntryGuardEmitter.Covered.cs</c>): no other fact is taken to hold by construction. A fact that
 /// does not hold throws <c>PreconditionViolationException</c>.
 /// <para>
 /// The guard is <c>[Conditional("VERIFIABLE_RUNTIME_CHECKS")]</c> and its body is compiled only under that symbol, so
@@ -26,7 +27,7 @@ namespace Verifiable.Analyzers;
 /// build (<c>VER009</c>) when it differs, so a guard checks what the prover assumes in the compilation that is proved.
 /// </para>
 /// </summary>
-internal static class EntryGuardEmitter
+internal static partial class EntryGuardEmitter
 {
     /// <summary>The name of the nested class that holds a type's guards, and of the receiver of a guard call.</summary>
     internal const string ClassName = Verifiable.Shared.LeadingContractBlock.EntryGuardClass;
@@ -249,7 +250,7 @@ internal static class EntryGuardEmitter
     /// <summary>The guard file of <paramref name="type"/> for <paramref name="members"/>.</summary>
     internal static GuardFile File(Compilation compilation, INamedTypeSymbol type, IReadOnlyList<IMethodSymbol> members, Func<SyntaxTree, CageEntrySettings> settingsOf, bool built)
     {
-        var writer = new GuardWriter(compilation, type);
+        var writer = new GuardWriter(compilation, type, settingsOf);
         var plans = new List<GuardPlan>();
         var seen = new List<GuardPlan>();
         foreach (var member in members)
@@ -282,7 +283,7 @@ internal static class EntryGuardEmitter
     /// Used for a member that does not call one yet.
     /// </summary>
     internal static GuardPlan PlanFor(Compilation compilation, IMethodSymbol member, Func<SyntaxTree, CageEntrySettings> settingsOf) =>
-        new GuardWriter(compilation, member.ContainingType).Plan(member, SettingsOf(member, settingsOf));
+        new GuardWriter(compilation, member.ContainingType, settingsOf).Plan(member, SettingsOf(member, settingsOf));
 
     private static CageEntrySettings SettingsOf(IMethodSymbol member, Func<SyntaxTree, CageEntrySettings> settingsOf) =>
         member.Locations.FirstOrDefault(l => l.IsInSource)?.SourceTree is { } tree ? settingsOf(tree) : default;
@@ -322,7 +323,7 @@ internal static class EntryGuardEmitter
     }
 
     /// <summary>Writes the guards of one type and the checkers they call.</summary>
-    private sealed class GuardWriter(Compilation compilation, INamedTypeSymbol holder)
+    private sealed partial class GuardWriter(Compilation compilation, INamedTypeSymbol holder, Func<SyntaxTree, CageEntrySettings> settingsOf)
     {
         private readonly Dictionary<CheckerKey, Checker> _checkers = [];
         private readonly List<Checker> _order = [];
@@ -604,11 +605,14 @@ internal static class EntryGuardEmitter
 
             checker.Nameable = IsNameable(type);
             var shape = CageEntryContract.Describe(type, key.Settings);
-            checker.Own.AddRange(shape.Own.Where(f => !(key.OmitInvariant && f == CageEntryFact.Invariant)));
+            var covered = Covered(type);
+            checker.Own.AddRange(shape.Own.Where(f => !(f == CageEntryFact.Invariant && (key.OmitInvariant || covered is not null)) && !WasRead(f, type, key.Read)));
             foreach (var part in shape.Parts)
             {
-                var nonNull = !part.AllowsNull && CageEntryContract.IsNonNull(part.Type, part.Declared);
-                var child = Get(new CheckerKey(part.Type, nonNull, part.NonDefaultMember, key.Settings, OwnerOf(part.Type, key.Owner)));
+                var read = ReadOfPart(part, key.Read, covered);
+                var nonNull = !part.AllowsNull && !read.HasFlag(BuiltRead.NotNull) && CageEntryContract.IsNonNull(part.Type, part.Declared);
+                var nonDefault = part.NonDefaultMember && !read.HasFlag(BuiltRead.Array);
+                var child = Get(new CheckerKey(part.Type, nonNull, nonDefault, key.Settings, OwnerOf(part.Type, key.Owner), Read: read));
                 checker.Parts.Add((part, child));
             }
         }
@@ -1197,11 +1201,11 @@ internal static class EntryGuardEmitter
     }
 
     /// <summary>The checker of a place: a value of a type, whether it is assumed not null and not a default array, under settings.</summary>
-    private readonly record struct CheckerKey(ITypeSymbol Type, bool NonNull, bool NonDefault, CageEntrySettings Settings, IMethodSymbol? Owner, bool OmitInvariant = false)
+    private readonly record struct CheckerKey(ITypeSymbol Type, bool NonNull, bool NonDefault, CageEntrySettings Settings, IMethodSymbol? Owner, bool OmitInvariant = false, BuiltRead Read = BuiltRead.None)
     {
         public bool Equals(CheckerKey other) =>
             SymbolEqualityComparer.IncludeNullability.Equals(Type, other.Type) && NonNull == other.NonNull && NonDefault == other.NonDefault &&
-            Settings == other.Settings && SymbolEqualityComparer.Default.Equals(Owner, other.Owner) && OmitInvariant == other.OmitInvariant;
+            Settings == other.Settings && SymbolEqualityComparer.Default.Equals(Owner, other.Owner) && OmitInvariant == other.OmitInvariant && Read == other.Read;
 
         public override int GetHashCode() =>
             (SymbolEqualityComparer.Default.GetHashCode(Type) * 31 + (NonNull ? 1 : 0) * 7 + (NonDefault ? 1 : 0)) ^ Settings.GetHashCode();

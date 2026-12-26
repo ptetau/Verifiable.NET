@@ -176,11 +176,62 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
     /// <summary>The per-compilation state: the guard files the generator writes for what the analyzers see.</summary>
     private sealed class GuardState(Compilation compilation, AnalyzerOptions options)
     {
-        private readonly Lazy<List<EntryGuardEmitter.GuardFile>> _files = new(
-            () => EntryGuardEmitter.Files(
-                compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(t => IsGuardPath(t.FilePath))),
-                tree => CageEntryContract.SettingsFor(options, tree),
-                CancellationToken.None),
+        /// <summary>
+        /// The writable fields, and the members that let <see langword="this"/> out, of the types a guard reaches: what
+        /// another generator writes there changes what the guard may skip, and the guard generator cannot see it.
+        /// </summary>
+        private static string WhatAGeneratorMayHaveAdded(Compilation compilation, EntryGuardEmitter.GuardFile file)
+        {
+            var found = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var type in ReachedTypes(file).Where(t => !t.IsValueType))
+            {
+                found.UnionWith(StoredFields(type).Where(f => !f.IsReadOnly).Select(f => "`" + type.Name + "." + CageEntryContract.FieldName(f) + "` can be written"));
+                if (RuledShape.WhereItselfIsLetOut(compilation, type, CancellationToken.None) is { } where)
+                {
+                    found.Add("`" + where + "` lets `this` out");
+                }
+            }
+
+            return found.Count == 0
+                ? string.Empty
+                : ". " + string.Join(", ", found) + ": where another source generator writes such a field or member, which the guard " +
+                    "generator cannot see, write it in the source file";
+        }
+
+        /// <summary>The types of this assembly the guards of <paramref name="file"/> reach: their parameters, parts and type arguments.</summary>
+        private static IEnumerable<INamedTypeSymbol> ReachedTypes(EntryGuardEmitter.GuardFile file)
+        {
+            var pending = new Stack<ITypeSymbol>(file.Guards.SelectMany(g => g.Parameters.Select(p => p.Type)));
+            var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+            while (pending.Count > 0)
+            {
+                if (pending.Pop() is not INamedTypeSymbol type || !seen.Add(type))
+                {
+                    continue;
+                }
+
+                var here = SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, file.Type.ContainingAssembly);
+                foreach (var next in type.TypeArguments.Concat(here ? StoredFields(type).Select(f => f.Type) : []))
+                {
+                    pending.Push(next);
+                }
+
+                if (here)
+                {
+                    yield return type;
+                }
+            }
+        }
+
+        private static IEnumerable<IFieldSymbol> StoredFields(INamedTypeSymbol type) =>
+            type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst);
+
+        private readonly Lazy<(Compilation Proved, List<EntryGuardEmitter.GuardFile> Files)> _files = new(
+            () =>
+            {
+                var proved = compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(t => IsGuardPath(t.FilePath)));
+                return (proved, EntryGuardEmitter.Files(proved, tree => CageEntryContract.SettingsFor(options, tree), CancellationToken.None));
+            },
             LazyThreadSafetyMode.ExecutionAndPublication);
 
         /// <summary>Reports a file at the guard generator's path whose text is not what it writes for this compilation.</summary>
@@ -193,7 +244,7 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
 
             var hintName = ctx.Tree.FilePath.Substring(ctx.Tree.FilePath.LastIndexOfAny(['/', '\\']) + 1);
             var text = ctx.Tree.GetText(ctx.CancellationToken).ToString();
-            var expected = _files.Value.Find(f => string.Equals(f.Hint, hintName, StringComparison.Ordinal));
+            var expected = _files.Value.Files.Find(f => string.Equals(f.Hint, hintName, StringComparison.Ordinal));
             string? problem = null;
             if (expected is null)
             {
@@ -201,7 +252,8 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
             }
             else if (!string.Equals(GeneratorOutputMarker.Stamp(expected.Text), text, StringComparison.Ordinal))
             {
-                problem = "it is not what the guard generator writes for the compilation the analyzers prove (" + FirstDifference(text, GeneratorOutputMarker.Stamp(expected.Text)) + ")";
+                problem = "it is not what the guard generator writes for the compilation the analyzers prove (" + FirstDifference(text, GeneratorOutputMarker.Stamp(expected.Text)) + ")" +
+                    WhatAGeneratorMayHaveAdded(_files.Value.Proved, expected);
             }
 
             if (problem is not null)
@@ -368,7 +420,7 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
             var declaration = member.DeclaringSyntaxReferences.FirstOrDefault();
             return declaration is null
                 ? null
-                : _files.Value.SelectMany(f => f.Guards).FirstOrDefault(g =>
+                : _files.Value.Files.SelectMany(f => f.Guards).FirstOrDefault(g =>
                     g.Member.DeclaringSyntaxReferences.FirstOrDefault() is { } other &&
                     other.SyntaxTree == declaration.SyntaxTree && other.Span == declaration.Span);
         }

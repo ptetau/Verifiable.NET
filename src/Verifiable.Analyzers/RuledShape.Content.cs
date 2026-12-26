@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Verifiable.Shared;
@@ -199,6 +200,13 @@ internal static partial class RuledShape
             WhyContentCanChange(compilation, underlying!, visited, openArguments) is { } held)
         {
             return held;
+        }
+
+        // Of a class only: a struct's `this` is a copy.
+        if (!type.IsValueType && WhereItselfIsLetOut(compilation, type, CancellationToken.None) is { } where)
+        {
+            return $"{shown} lets `this` out before it has finished (in `{where}`), so it can still change in other hands: " +
+                "until then, pass `this` to nothing but its own fields, properties and methods that do the same";
         }
 
         for (var cur = type; cur is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) }; cur = cur.BaseType)
