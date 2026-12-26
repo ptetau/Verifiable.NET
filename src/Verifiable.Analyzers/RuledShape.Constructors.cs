@@ -117,12 +117,14 @@ internal static partial class RuledShape
     /// </summary>
     internal static string? WhereItselfIsLetOut(Compilation compilation, INamedTypeSymbol type, CancellationToken cancellationToken)
     {
-        var pending = new Stack<IMethodSymbol>(RunBeforeFinished(type));
+        // The source of another project is not read here: a base of one is judged as a base of another assembly.
+        var pending = new Stack<IMethodSymbol>(RunBeforeFinished(type)
+            .Where(m => SymbolEqualityComparer.Default.Equals(m.ContainingAssembly, compilation.Assembly)));
         var visited = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
         while (pending.Count > 0)
         {
             var method = pending.Pop();
-            if (visited.Add(method) && LetsThisOutOf(compilation, method, pending, cancellationToken))
+            if (visited.Add(method) && LetsThisOutOf(compilation, type, method, pending, cancellationToken))
             {
                 var name = method.MethodKind == MethodKind.Constructor ? method.ContainingType.Name : method.AssociatedSymbol?.Name ?? method.Name;
                 return method.ContainingType.Name + "." + name;
@@ -161,27 +163,28 @@ internal static partial class RuledShape
             .Select(type.FindImplementationForInterfaceMember)
             .OfType<IMethodSymbol>();
 
-    private static bool LetsThisOutOf(Compilation compilation, IMethodSymbol method, Stack<IMethodSymbol> pending, CancellationToken cancellationToken)
+    private static bool LetsThisOutOf(Compilation compilation, INamedTypeSymbol type, IMethodSymbol method, Stack<IMethodSymbol> pending, CancellationToken cancellationToken)
     {
         // A primary constructor, and a positional record's accessor, have no body and nothing to say of `this`.
         var written = StorageAnalysis.Declarations(method, cancellationToken)
             .Where(s => s is BaseMethodDeclarationSyntax or AccessorDeclarationSyntax or ArrowExpressionClauseSyntax).ToList();
         var bodies = written.SelectMany(s => BodyOf(compilation, s, cancellationToken)).ToList();
-        if (written.Count > 0 && bodies.Count == 0 && (method.IsExtern || written.Any(IsPartialWithNoBody)))
+        if (written.Count > 0 && !written.Exists(HasABody) && (method.IsExtern || written.Any(IsPartialWithNoBody)))
         {
             return true;
         }
 
         var operations = bodies.Select(node => compilation.GetSemanticModel(node.SyntaxTree).GetOperation(node, cancellationToken))
             .OfType<IOperation>().SelectMany(Run);
-        return operations.Any(o => !StaysWithin(compilation, o, pending)) || GoesOnAfterACheck(compilation, method, bodies, cancellationToken);
+        return operations.Any(o => !StaysWithin(compilation, type, o, pending)) || GoesOnAfterACheck(compilation, method, bodies, cancellationToken);
     }
 
     /// <summary>
     /// Whether <paramref name="operation"/> keeps <see langword="this"/> where it is: it is no use of it, or one of its own
-    /// fields, or of a member whose code is followed (added to <paramref name="pending"/>).
+    /// fields or auto-properties, or a call of a plain method of its own whose code is followed (added to
+    /// <paramref name="pending"/>). Every other use lets it out.
     /// </summary>
-    private static bool StaysWithin(Compilation compilation, IOperation operation, Stack<IMethodSymbol> pending)
+    private static bool StaysWithin(Compilation compilation, INamedTypeSymbol type, IOperation operation, Stack<IMethodSymbol> pending)
     {
         // A local function's own code is read where it is written; one handed on may run at any time.
         if (operation is IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction })
@@ -203,11 +206,22 @@ internal static partial class RuledShape
         {
             IFieldReferenceOperation field => field.Instance == self,
             IPropertyReferenceOperation property when property.Instance == self =>
-                IsAutoProperty(property.Property) || Follow(compilation, pending, property.Property.GetMethod, property.Property.SetMethod),
-            IInvocationOperation call when call.Instance == self => Follow(compilation, pending, call.TargetMethod),
+                IsStoredOnly(property.Property) || !TakesAHandler(property.Arguments) &&
+                    Follow(compilation, type, pending, property.Property.GetMethod, property.Property.SetMethod),
+            IInvocationOperation call when call.Instance == self =>
+                !TakesAHandler(call.Arguments) && Follow(compilation, type, pending, call.TargetMethod),
             _ => false,
         };
     }
+
+    /// <summary>A property the compiler writes whole: an auto-property, or a positional record's.</summary>
+    private static bool IsStoredOnly(IPropertySymbol property) =>
+        IsAutoProperty(property) || property is { IsVirtual: false, IsOverride: false, DeclaringSyntaxReferences.IsEmpty: false } &&
+        property.DeclaringSyntaxReferences.All(r => r.GetSyntax() is ParameterSyntax);
+
+    /// <summary>An interpolated-string handler may be given the receiver, which no argument shows.</summary>
+    private static bool TakesAHandler(IEnumerable<IArgumentOperation> arguments) =>
+        arguments.Any(a => a.DescendantsAndSelf().Any(o => o is IInterpolatedStringHandlerCreationOperation));
 
     private static bool IsInALambda(IOperation operation)
     {
@@ -222,12 +236,12 @@ internal static partial class RuledShape
         return false;
     }
 
-    /// <summary>Adds what a call on <see langword="this"/> runs, or answers that it cannot be known: overridable, or not written here.</summary>
-    private static bool Follow(Compilation compilation, Stack<IMethodSymbol> pending, params IMethodSymbol?[] called)
+    /// <summary>Adds the code a call on <see langword="this"/> runs, or answers that it is not a call that can be followed.</summary>
+    private static bool Follow(Compilation compilation, INamedTypeSymbol type, Stack<IMethodSymbol> pending, params IMethodSymbol?[] called)
     {
         foreach (var method in called.OfType<IMethodSymbol>().Select(m => m.OriginalDefinition))
         {
-            if (IsOverridable(method) || !IsWrittenHere(compilation, method))
+            if (!IsPlainMethodOf(type, method) || !IsWrittenHere(compilation, method))
             {
                 return false;
             }
@@ -238,12 +252,56 @@ internal static partial class RuledShape
         return true;
     }
 
+    /// <summary>
+    /// An ordinary method or accessor of <paramref name="type"/> or a base of it, not of an extension, that runs where it
+    /// is called and is the one that runs there.
+    /// </summary>
+    private static bool IsPlainMethodOf(INamedTypeSymbol type, IMethodSymbol method) =>
+        method is { MethodKind: MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet, IsAsync: false, IsExtern: false } &&
+        !IsOverridable(method) && !(method.IsGenericMethod && (method.IsVirtual || method.IsOverride)) &&
+        IsDeclaredBy(type, method.ContainingType);
+
+    private static bool IsDeclaredBy(INamedTypeSymbol type, INamedTypeSymbol declaring)
+    {
+        for (var cur = type; cur is not null; cur = cur.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(cur.OriginalDefinition, declaring.OriginalDefinition))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static bool IsOverridable(IMethodSymbol method) =>
         method is { IsSealed: false, ContainingType.IsSealed: false } && (method.IsVirtual || method.IsAbstract || method.IsOverride);
 
-    private static bool IsWrittenHere(Compilation compilation, IMethodSymbol method) =>
-        !method.IsExtern && !method.DeclaringSyntaxReferences.IsEmpty &&
-        SymbolEqualityComparer.Default.Equals(method.ContainingAssembly, compilation.Assembly);
+    /// <summary>
+    /// Whether the code of <paramref name="method"/> is written by hand, in trees of this compilation, and does not wait
+    /// to run: a body with no <c>yield</c>, or the bodiless accessor the compiler writes.
+    /// </summary>
+    private static bool IsWrittenHere(Compilation compilation, IMethodSymbol method)
+    {
+        var written = StorageAnalysis.Declarations(method, CancellationToken.None).ToList();
+        if (written.Count == 0 || !written.TrueForAll(s => compilation.ContainsSyntaxTree(s.SyntaxTree)))
+        {
+            return false;
+        }
+
+        var bodies = written.Where(HasABody).ToList();
+        return bodies.Count == 0
+            ? written.TrueForAll(s => s is AccessorDeclarationSyntax && !IsPartialWithNoBody(s))
+            : !bodies.SelectMany(b => b.DescendantNodes(n => n is not LocalFunctionStatementSyntax)).Any(n => n is YieldStatementSyntax);
+    }
+
+    private static bool HasABody(SyntaxNode declaration) => declaration switch
+    {
+        MethodDeclarationSyntax m => m.Body is not null || m.ExpressionBody is not null,
+        AccessorDeclarationSyntax a => a.Body is not null || a.ExpressionBody is not null,
+        ArrowExpressionClauseSyntax => true,
+        _ => false,
+    };
 
     /// <summary>A constructor that chains into a check hands the value to the rules before its own body has run.</summary>
     private static bool GoesOnAfterACheck(Compilation compilation, IMethodSymbol method, List<SyntaxNode> bodies, CancellationToken cancellationToken) =>

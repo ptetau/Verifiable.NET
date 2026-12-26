@@ -445,6 +445,34 @@ public partial class RuntimeEntryGuardTests
         }
     }
 
+    /// <summary>Calls on <see langword="this"/> whose code is not the plain method they look like.</summary>
+    private static void AddCalls(Dictionary<string, Asked> rows)
+    {
+        const string hook = "public static Action<Part>? Hook; public int N { get; } ";
+        const string leaked = "static T Leaked() { T? h = null; Part.Hook = p => h ??= new T(p); _ = new Part(); return h!; }";
+        foreach (var (name, part) in new[]
+        {
+            ("an extension method", "public sealed class Part { " + hook + "public Part() { N = 1; this.Show(); N = -1; } } " +
+                "public static class Ext { extension(Part part) { public void Show() => Part.Hook?.Invoke(part); } }"),
+            ("an extension property", "public sealed class Part { " + hook + "public Part() { N = 1; _ = this.Shown; N = -1; } } " +
+                "public static class Ext { extension(Part part) { public int Shown { get { Part.Hook?.Invoke(part); return 0; } } } }"),
+            ("the compiler's ToString of a record", "public sealed record Part { " + hook + "public Part() { N = 1; _ = ToString(); N = -1; } " +
+                "public int Shown { get { Hook?.Invoke(this); return 0; } } }"),
+            ("the compiler's GetHashCode of a record", "public sealed record Part { " + hook + "public Part() { N = 1; _ = GetHashCode(); N = -1; } " +
+                "private Type EqualityContract { get { Hook?.Invoke(this); return typeof(Part); } } }"),
+            ("an interpolated string handler", "public sealed class Part { " + hook + "public Part() { N = 1; this.Log($\"x\"); N = -1; } " +
+                "private void Log([System.Runtime.CompilerServices.InterpolatedStringHandlerArgument(\"\")] Handler message) { } } " +
+                "[System.Runtime.CompilerServices.InterpolatedStringHandler] public ref struct Handler { " +
+                "public Handler(int literal, int formatted, Part part) => Part.Hook?.Invoke(part); public void AppendLiteral(string s) { } }"),
+            ("an iterator that runs later", "public sealed class Part { " + hook + "public Part() { N = 1; Run(this.Items()); N = -1; } " +
+                "private System.Collections.Generic.IEnumerable<int> Items() { Hook?.Invoke(this); yield return 0; } " +
+                "private static void Run(System.Collections.Generic.IEnumerable<int> items) { foreach (var item in items) { } } }"),
+        })
+        {
+            rows.Add($"a part that lets `this` out through {name}", new(part + "\n" + HoldsPart, "T", "Leaked()", "`t` keeps the `[Invariant]` rules of `T`", leaked));
+        }
+    }
+
     private const string HoldsPart = "/*walk*/[Verifiable] public sealed partial record T { public T(Part x) { X = x; VerifiableEntry.Built(this); } public Part X { get; } " +
         "[Invariant(\"Above zero.\")] public bool Above() => X.N > 0; }\n";
 
@@ -454,6 +482,7 @@ public partial class RuntimeEntryGuardTests
     {
         AddLeaks(rows);
         AddReached(rows);
+        AddCalls(rows);
         return rows;
     }
 
@@ -581,6 +610,20 @@ public partial class RuntimeEntryGuardTests
         { "a local function handed on", "public static Func<int>? Kept; public Box(int n) { N = n; int Read() => N; Kept = Read; } public int N { get; init; }", true },
         { "a member of its own in the guard's place", "private static class VerifiableEntry { public static void Go(Box b) => Seen?.Invoke(b); } " +
             "public Box(int n) { VerifiableEntry.Go(this); N = n; } public int N { get; init; }", true },
+        { "an async method", "public Box(int n) { N = n; _ = Later(); } private async System.Threading.Tasks.Task Later() { await System.Threading.Tasks.Task.Yield(); _ = N; } public int N { get; init; }", true },
+        { "an iterator that reads a field", "private readonly int _n; public Box(int n) { _n = n; _ = Items(); } private System.Collections.Generic.IEnumerable<int> Items() { yield return _n; } public int N => _n; public int M { get; init; }", true },
+        { "an operator", "public Box(int n) { N = n; _ = this + 1; } public static int operator +(Box b, int k) { Seen?.Invoke(b); return k; } public int N { get; init; }", true },
+        { "a copy of this", "public Box(int n) { N = n; var other = this; other.Check(); } private void Check() { } public int N { get; init; }", true },
+        { "a delegate", "public Box(int n) { N = n; Action check = Check; check(); } private void Check() { } public int N { get; init; }", true },
+        { "a lambda that reads a field of this", "public Box(int n) { N = n; Func<int> read = () => N; _ = read(); } public int N { get; init; }", true },
+        { "a local function that leaks", "public Box(int n) { N = n; void Show() => Seen?.Invoke(this); Show(); } public int N { get; init; }", true },
+        { "an extension member", "public Box(int n) { N = n; this.Show(); } public int N { get; init; } } public static class Ext { extension(Box b) { public void Show() { } } ", true },
+        { "a classic extension method", "public Box(int n) { N = n; this.Show(); } public int N { get; init; } } public static class Ext { public static void Show(this Box b) { } ", true },
+        { "a partial method in two parts", "public Box(int n) { N = n; Check(); } private partial void Check(); public int N { get; init; } } public sealed partial class Box { private partial void Check() { } ", false },
+        { "a partial method that leaks in its other part", "public Box(int n) { N = n; Check(); } private partial void Check(); public int N { get; init; } } public sealed partial class Box { private partial void Check() => Seen?.Invoke(this); ", true },
+        { "a field-backed accessor", "public Box(int n) { N = n; _ = N; } public int N { get; init => field = value; }", false },
+        { "an indexer given this by its handler", "public Box(int n) { N = n; _ = this[$\"x\"]; } public int this[[System.Runtime.CompilerServices.InterpolatedStringHandlerArgument(\"\")] Spy message] => 0; public int N { get; init; } } " +
+            "[System.Runtime.CompilerServices.InterpolatedStringHandler] public ref struct Spy { public Spy(int literal, int formatted, Box box) => Box.Seen?.Invoke(box); public void AppendLiteral(string s) { } ", true },
         { "fields and auto-properties only", "private readonly int _n; public Box(int n) { _n = n; this.M = n; } public int M { get; } public int N => _n; " +
             "public int Twice { init => _ = value + _n; }", false },
     };
@@ -596,7 +639,7 @@ public partial class RuntimeEntryGuardTests
         foreach (var read in new[] { true, false })
         {
             var source = "using System; using Verifiable.Contracts;\n" +
-                "public sealed class Box { public static Action<Box>? Seen; " + box + " }\n" +
+                "public sealed partial class Box { public static Action<Box>? Seen; " + box + " }\n" +
                 "[Verifiable] public sealed partial record T { public T(Box x) { X = x; VerifiableEntry.Built(this); } public Box X { get; } public int N { get; } " +
                 "[Invariant(\"Holds.\")] public bool Holds() => " + (read ? "X.N > 0" : "N == 0") + "; }\n";
             var compilation = Compile(source);
@@ -608,6 +651,78 @@ public partial class RuntimeEntryGuardTests
             Assert.All(reasons, reason => Assert.Equal(read, reason.Refuses));
             Assert.All(reasons, reason => Assert.Contains("lets `this` out", reason.Text, StringComparison.Ordinal));
         }
+    }
+
+    [Fact]
+    public void Covered_AHarmlessMethodOfTheBase_IsFollowed()
+    {
+        var compilation = Compile("using Verifiable.Contracts;\npublic class Root { protected void Check() { } } " +
+            "public sealed class Box : Root { public Box() => base.Check(); public int N { get; init; } }\n" + HoldsBox.Replace(Mark, string.Empty, StringComparison.Ordinal));
+
+        var reasons = RuledShape.Of(compilation, compilation.GetTypeByMetadataName("T")!, CancellationToken.None).Reasons;
+
+        Assert.DoesNotContain(reasons, r => r.Kind == ShapeReasonKind.ContentCanChange);
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("Last = this;", true)]
+    public void Covered_APartialMethodInAnotherFile_IsFollowed(string body, bool lets)
+    {
+        var parse = new CSharpParseOptions(LanguageVersion.Preview);
+        const string first = "public sealed partial class Box { public static Box? Last; public Box() => Check(); partial void Check(); public int N { get; init; } }";
+        var compilation = CSharpCompilation.Create(
+            "Parts",
+            [
+                CSharpSyntaxTree.ParseText("using Verifiable.Contracts;\n" + first + "\n" + HoldsBox.Replace(Mark, string.Empty, StringComparison.Ordinal), parse, path: "One.cs"),
+                CSharpSyntaxTree.ParseText("public sealed partial class Box { partial void Check() { " + body + " } }", parse, path: "Two.cs"),
+            ],
+            AnalyzerTestHarness.CollectDefaultReferences(extraReferences: null),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        var reasons = RuledShape.Of(compilation, compilation.GetTypeByMetadataName("T")!, CancellationToken.None).Reasons;
+
+        Assert.Equal(lets, reasons.Any(r => r.Kind == ShapeReasonKind.ContentCanChange));
+    }
+
+    /// <summary>Another project as the IDE references it: its source is read by nothing, and nothing fails.</summary>
+    [Theory]
+    [InlineData("public class Root { public Root() { Count = 0; } public int Count { get; } }", "public sealed class Part : Lib.Root { public Part(int n) { N = n; } public int N { get; } }")]
+    [InlineData("public class Root { public int Count { get; init; } public void Check() { } }", "public sealed class Part : Lib.Root { public Part(int n) { N = n; Check(); } public int N { get; } }")]
+    [InlineData("public class Root { public int Tap => 0; public int Count { get; init; } }", "public sealed class Part : Lib.Root { public Part(int n) { N = n; _ = Tap; } public int N { get; } }")]
+    public async Task Covered_ABaseOfAProjectReference_KeepsTheWalk(string library, string part)
+    {
+        var diagnostics = await WithProject(
+            "namespace Lib;\n" + library,
+            "using Verifiable.Contracts;\n" + part + "\n" +
+            "[Verifiable] public sealed partial record T { public T(Part x) { VerifiableEntry.Constructor(x); X = x; VerifiableEntry.Built(this); } public Part X { get; } " +
+            "[Invariant(\"Above zero.\")] public bool Above() { VerifiableEntry.Above(this); return X.N > 0; } }\n" +
+            "[Verifiable] public static partial class Target { public static int Run(T t) { VerifiableEntry.Run(t); return 1; } }\n");
+
+        Assert.DoesNotContain(diagnostics, d => d.Id is "CS8785" or "AD0001");
+        Assert.Contains(diagnostics, d => string.Equals(d.Id, "VER010", StringComparison.Ordinal));
+    }
+
+    /// <summary>Runs the generators and every analyzer over <paramref name="source"/>, which references the project <paramref name="library"/>.</summary>
+    private static async Task<ImmutableArray<Diagnostic>> WithProject(string library, string source)
+    {
+        var reference = AnalyzerTestHarness.CompileLibrarySourceReference(library, "Library");
+        var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: [Symbol]);
+        var compilation = CSharpCompilation.Create(
+            "EntryGuards",
+            [CSharpSyntaxTree.ParseText(source, parse, path: "Target.cs")],
+            AnalyzerTestHarness.CollectDefaultReferences([reference]),
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null), parseOptions: parse,
+            optionsProvider: AnalyzerTestHarness.GeneratorOptions(NoProperties));
+        driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var generated);
+        var analyzers = typeof(EntryGuardAnalyzer).Assembly.GetTypes()
+            .Where(t => !t.IsAbstract && typeof(DiagnosticAnalyzer).IsAssignableFrom(t) && t.GetConstructor(Type.EmptyTypes) is not null)
+            .Select(t => (DiagnosticAnalyzer)Activator.CreateInstance(t)!)
+            .ToImmutableArray();
+        var analyzed = await updated.WithAnalyzers(analyzers, Options()).GetAllDiagnosticsAsync();
+        return generated.AddRange(analyzed);
     }
 
     [Theory]
@@ -630,6 +745,9 @@ public partial class RuntimeEntryGuardTests
     [InlineData("public class Root { public static Root? Last; protected Root() => Last = this; } public sealed class Box : Root { public int N { get; } }")]
     [InlineData("public sealed partial class Box { public Box() : this(1) { N = -1; } private Box(int n) { N = n; VerifiableEntry.Built(this); } public int N { get; } " +
         "[Invariant(\"Any.\")] public bool Any() => true; }")]
+    [InlineData("public class Root { protected void Leak() => Last = this; public static Root? Last; } public sealed class Box : Root { public Box() => base.Leak(); public int N { get; init; } }")]
+    [InlineData("public interface IShow { void Show() => Shown.Last = this; } public static class Shown { public static IShow? Last; } public sealed class Box : IShow { public Box() => ((IShow)this).Show(); public int N { get; init; } }")]
+    [InlineData("public class Root { public static object? Last; public virtual void Check<T>() { } } public sealed class Box : Root { public Box() => Check<int>(); public override void Check<T>() { } public int N { get; init; } }")]
     [InlineData("public class Root { protected Root() => Check(); public virtual void Check() { } } public sealed class Box : Root { public int N { get; init; } }")]
     public void Covered_APartLetOutByItsBaseOrBeforeItIsFinished(string box)
     {
