@@ -610,8 +610,8 @@ internal static partial class EntryGuardEmitter
             foreach (var part in shape.Parts)
             {
                 var read = ReadOfPart(part, key.Read, covered);
-                var nonNull = !part.AllowsNull && (read & BuiltRead.NotNull) == 0 && CageEntryContract.IsNonNull(part.Type, part.Declared);
-                var nonDefault = part.NonDefaultMember && (read & BuiltRead.Array) == 0;
+                var nonNull = !part.AllowsNull && !read.HasFlag(BuiltRead.NotNull) && CageEntryContract.IsNonNull(part.Type, part.Declared);
+                var nonDefault = part.NonDefaultMember && !read.HasFlag(BuiltRead.Array);
                 var child = Get(new CheckerKey(part.Type, nonNull, nonDefault, key.Settings, OwnerOf(part.Type, key.Owner), Read: read));
                 checker.Parts.Add((part, child));
             }

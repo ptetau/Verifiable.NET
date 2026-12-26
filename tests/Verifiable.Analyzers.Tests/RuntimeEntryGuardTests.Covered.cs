@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -108,9 +109,9 @@ public partial class RuntimeEntryGuardTests
     /// <summary>A value built of parts, and every way to break one leaf of it that unproved code has without reflection.</summary>
     private sealed record Value(string Good, IReadOnlyList<string> Bad)
     {
-        public static Value Leaf(string good, params string[] bad) => new(good, bad);
+        public static Value Of(string good, params string[] bad) => new(good, bad);
 
-        public static Value Built(Func<string[], string> make, IEnumerable<string> own, params Value[] parts)
+        public static Value Composed(Func<string[], string> make, IEnumerable<string> own, params Value[] parts)
         {
             var good = parts.Select(p => p.Good).ToArray();
             var bad = own.ToList();
@@ -125,26 +126,26 @@ public partial class RuntimeEntryGuardTests
 
     private static List<string> BrokenValues()
     {
-        var pos = Value.Leaf("new Pos(1)", "default");
-        var tag = Value.Leaf("new Tag(1)", "null!");
-        var color = Value.Leaf("Color.Red", "(Color)9");
-        var number = Value.Leaf("0", "-1");
-        var xs = Value.Leaf("ImmutableArray.Create(new Pos(1))", "default", "ImmutableArray.Create(new Pos[1])");
-        var line = Value.Built(a => $"new Line({a[0]}, {a[1]})", ["null!"], tag, pos);
-        var st = Value.Built(a => $"new St({a[0]}, {a[1]}, {a[2]})", ["default"], tag, pos, number);
-        var inner = Value.Built(a => $"new Inner({string.Join(", ", a)})", ["null!"], tag, pos, color, xs, line, st, number);
-        var maybe = inner with { Bad = inner.Bad.Where(b => b != "null!").ToList() };
-        var pair = Value.Built(a => $"({a[0]}, {a[1]})", ["default"], pos, Value.Leaf("0"));
-        var items = Value.Built(a => $"ImmutableArray.CreateRange(new Inner[] {{ {a[0]} }})", ["default", "ImmutableArray.CreateRange(new Inner[1])"], inner);
-        var outer = Value.Built(a => $"new Outer({string.Join(", ", a)})", ["null!"], inner, maybe, line, st, pair, items, number);
-        var free = line.Bad.Where(b => b != "null!").Select(b => $"{outer.Good} with {{ Free = {b} }}");
+        var pos = Value.Of("new Pos(1)", "default");
+        var tag = Value.Of("new Tag(1)", "null!");
+        var color = Value.Of("Color.Red", "(Color)9");
+        var number = Value.Of("0", "-1");
+        var xs = Value.Of("ImmutableArray.Create(new Pos(1))", "default", "ImmutableArray.Create(new Pos[1])");
+        var line = Value.Composed(a => $"new Line({a[0]}, {a[1]})", ["null!"], tag, pos);
+        var st = Value.Composed(a => $"new St({a[0]}, {a[1]}, {a[2]})", ["default"], tag, pos, number);
+        var inner = Value.Composed(a => $"new Inner({string.Join(", ", a)})", ["null!"], tag, pos, color, xs, line, st, number);
+        var maybe = inner with { Bad = inner.Bad.Where(b => !string.Equals(b, "null!", StringComparison.Ordinal)).ToList() };
+        var pair = Value.Composed(a => $"({a[0]}, {a[1]})", ["default"], pos, Value.Of("0"));
+        var items = Value.Composed(a => $"ImmutableArray.CreateRange(new Inner[] {{ {a[0]} }})", ["default", "ImmutableArray.CreateRange(new Inner[1])"], inner);
+        var outer = Value.Composed(a => $"new Outer({string.Join(", ", a)})", ["null!"], inner, maybe, line, st, pair, items, number);
+        var free = line.Bad.Where(b => !string.Equals(b, "null!", StringComparison.Ordinal)).Select(b => $"{outer.Good} with {{ Free = {b} }}");
         return [outer.Good, .. outer.Bad, .. free, $"{outer.Good} with {{ Extra = new Odd(2) }}"];
     }
 
     private static Assembly LoadAssembly(byte[] image)
     {
         var context = TestLoadContexts.Create("entry");
-        context.Resolving += (_, name) => name.Name == typeof(Spec).Assembly.GetName().Name ? typeof(Spec).Assembly : null;
+        context.Resolving += (_, name) => string.Equals(name.Name, typeof(Spec).Assembly.GetName().Name, StringComparison.Ordinal) ? typeof(Spec).Assembly : null;
         return context.LoadFromStream(new MemoryStream(image));
     }
 
@@ -152,7 +153,7 @@ public partial class RuntimeEntryGuardTests
     {
         try
         {
-            assembly.GetType("Probe")!.GetMethod("Case" + number, BindingFlags.Public | BindingFlags.Static)!.Invoke(null, null);
+            assembly.GetType("Probe")!.GetMethod("Case" + number.ToString(CultureInfo.InvariantCulture), BindingFlags.Public | BindingFlags.Static)!.Invoke(obj: null, parameters: null);
             return "passed";
         }
         catch (TargetInvocationException ex) when (ex.InnerException is PreconditionViolationException broken)
@@ -170,7 +171,7 @@ public partial class RuntimeEntryGuardTests
     {
         var values = BrokenValues();
         var probe = "public static class Probe {\n" +
-            string.Concat(values.Select((v, i) => $"public static int Case{i}() => Target.Run({v});\n")) + "}\n";
+            string.Concat(values.Select((v, i) => string.Create(CultureInfo.InvariantCulture, $"public static int Case{i}() => Target.Run({v});\n"))) + "}\n";
         var walk = Compile(Walking(CoveredTypes + probe, everything: true), Symbol);
         var stop = Compile(Walking(CoveredTypes + probe, everything: false), Symbol);
         AssertPasses(stop, "Outer", "Inner");
@@ -182,7 +183,7 @@ public partial class RuntimeEntryGuardTests
 
         Assert.Equal(expected, actual);
         Assert.EndsWith("=> passed", expected[0], StringComparison.Ordinal);
-        Assert.True(expected.Count(line => line.Contains("=> guard: ", StringComparison.Ordinal)) > 15, string.Join('\n', expected));
+        Assert.True(expected.Where(line => line.Contains("=> guard: ", StringComparison.Ordinal)).Skip(15).Any(), string.Join('\n', expected));
         Assert.True(string.Concat(GuardFiles(stop)).Length < string.Concat(GuardFiles(walk)).Length);
     }
 
@@ -252,7 +253,7 @@ public partial class RuntimeEntryGuardTests
     }
 
     /// <summary>Unproved code builds a value that no construction check saw whole: the guard of <c>Target.Run(T t)</c> still throws.</summary>
-    private sealed record Asked(string Declarations, string Type, string Value, string Message);
+    private sealed record Asked(string Prelude, string Type, string Argument, string Message);
 
     private const string Ruled = "/*walk*/[Verifiable] public sealed partial record T { ";
 
@@ -332,10 +333,10 @@ public partial class RuntimeEntryGuardTests
         "using System; using System.Collections.Immutable; using Verifiable.Contracts;\n" +
         "[TypeAlias<int>(\"Above zero.\")] public readonly partial record struct Pos { public static bool IsValid(int value) => value > 0; }\n" +
         "public sealed record Tag; public sealed record Line(Tag Tag); public readonly record struct Plain(Pos P);\n" +
-        asked.Declarations +
+        asked.Prelude +
         $"[Verifiable] public static partial class Target {{ public static int Run({asked.Type} t) {{ VerifiableEntry.Run(t); return 1; }} }}\n" +
-        $"[Unverifiable] public static class Probe {{ public static int Run() => Target.Run({asked.Value});" +
-        (asked.Value.StartsWith("Raise", StringComparison.Ordinal) ? " static T Raise(T t) { Limits.Floor = 5; return t; }" : string.Empty) + " }\n";
+        $"[Unverifiable] public static class Probe {{ public static int Run() => Target.Run({asked.Argument});" +
+        (asked.Argument.StartsWith("Raise", StringComparison.Ordinal) ? " static T Raise(T t) { Limits.Floor = 5; return t; }" : string.Empty) + " }\n";
 
     [Theory]
     [MemberData(nameof(StillAskedNames))]
@@ -355,7 +356,7 @@ public partial class RuntimeEntryGuardTests
     public async Task Covered_TheGeneratorAndTheAnalyzerWriteTheSameGuard(string name)
     {
         var diagnostics = await Analyze(Walking(Program(StillAsked[name]), everything: false), Symbol);
-        Assert.DoesNotContain(diagnostics, d => d.Id == "VER009" && d.GetMessage().Contains("cannot be trusted", StringComparison.Ordinal));
+        Assert.DoesNotContain(diagnostics, d => string.Equals(d.Id, "VER009", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("cannot be trusted", StringComparison.Ordinal));
     }
 
     /// <summary>The check of a part that is not proved stays, and with it the gap the guard reports.</summary>
@@ -368,7 +369,7 @@ public partial class RuntimeEntryGuardTests
 
         var diagnostics = await Analyze(Walking(source, everything: false), Symbol);
 
-        Assert.Contains(diagnostics, d => d.Id == "VER009" && d.GetMessage().Contains("`Part.Above`", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, d => string.Equals(d.Id, "VER009", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("`Part.Above`", StringComparison.Ordinal));
     }
 
     /// <summary>Another generator, which the guard generator does not see, completes the type of a part.</summary>
@@ -391,7 +392,7 @@ public partial class RuntimeEntryGuardTests
 
         var diagnostics = await updated.WithAnalyzers([new EntryGuardAnalyzer()], Options()).GetAllDiagnosticsAsync();
 
-        Assert.DoesNotContain(diagnostics, d => d.Id == "VER009" && d.GetMessage().Contains("cannot be trusted", StringComparison.Ordinal));
+        Assert.DoesNotContain(diagnostics, d => string.Equals(d.Id, "VER009", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("cannot be trusted", StringComparison.Ordinal));
     }
 
     private sealed class Adds(string source) : IIncrementalGenerator
@@ -430,7 +431,7 @@ public partial class RuntimeEntryGuardTests
         public override AnalyzerConfigOptions GlobalOptions => AnalyzerTestHarness.GeneratorOptions(NoProperties).GlobalOptions;
 
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
-            tree.FilePath == path ? new Strict() : GlobalOptions;
+            string.Equals(tree.FilePath, path, StringComparison.Ordinal) ? new Strict() : GlobalOptions;
 
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
 
@@ -439,7 +440,7 @@ public partial class RuntimeEntryGuardTests
             public override bool TryGetValue(string key, out string value)
             {
                 value = "true";
-                return key == "verifiable.non_default_immutable_arrays";
+                return string.Equals(key, "verifiable.non_default_immutable_arrays", StringComparison.Ordinal);
             }
         }
     }
@@ -469,7 +470,7 @@ public partial class RuntimeEntryGuardTests
             "public T(Tag tag, T? next) { Tag = tag; Next = next; VerifiableEntry.Built(this); } public Tag Tag { get; } public T? Next { get; } " +
             "[Invariant(\"Tagged.\")] public bool Tagged() => Tag is not null; }\n";
 
-        var steps = Steps(chain, "T", $"Enumerable.Range(0, {length}).Aggregate(new T(new Tag(), null), (next, _) => new T(new Tag(), next))");
+        var steps = Steps(chain, "T", string.Create(CultureInfo.InvariantCulture, $"Enumerable.Range(0, {length}).Aggregate(new T(new Tag(), null), (next, _) => new T(new Tag(), next))"));
 
         Assert.Equal(1, steps);
     }
@@ -480,8 +481,10 @@ public partial class RuntimeEntryGuardTests
         const string held = "[Verifiable] public sealed record Item(Tag Tag);\n" +
             "/*walk*/[Verifiable] public sealed partial record T { public T(ImmutableArray<Item> xs) { Xs = xs; VerifiableEntry.Built(this); } " +
             "public ImmutableArray<Item> Xs { get; } [Invariant(\"Any.\")] public bool Any() => !Xs.IsDefault; }\n";
-        int Of(int count) => Steps(held, "T", $"new T(Enumerable.Range(0, {count}).Select(_ => new Item(new Tag())).ToImmutableArray())");
+        static int Of(string items, int count) =>
+            Steps(items, "T", string.Create(CultureInfo.InvariantCulture, $"new T(Enumerable.Range(0, {count}).Select(_ => new Item(new Tag())).ToImmutableArray())"));
 
-        Assert.True(Of(100) - Of(1) >= 99, $"{Of(1)} then {Of(100)}");
+        var (one, hundred) = (Of(held, 1), Of(held, 100));
+        Assert.True(hundred - one >= 99, string.Create(CultureInfo.InvariantCulture, $"{one} then {hundred}"));
     }
 }

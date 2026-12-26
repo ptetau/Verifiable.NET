@@ -32,16 +32,16 @@ internal static partial class EntryGuardEmitter
 
     private sealed partial class GuardWriter
     {
-        private readonly Dictionary<ITypeSymbol, Dictionary<IFieldSymbol, BuiltRead>?> _covered = new(SymbolEqualityComparer.IncludeNullability);
+        private readonly Dictionary<ITypeSymbol, Dictionary<IFieldSymbol, BuiltRead>?> _covered = [with(SymbolEqualityComparer.IncludeNullability)];
 
         private static bool WasRead(CageEntryFact fact, ITypeSymbol type, BuiltRead read) => fact switch
         {
-            CageEntryFact.ClosedEnum => (read & BuiltRead.Enum) != 0,
-            CageEntryFact.NonDefaultArray => (read & BuiltRead.Array) != 0,
+            CageEntryFact.ClosedEnum => read.HasFlag(BuiltRead.Enum),
+            CageEntryFact.NonDefaultArray => read.HasFlag(BuiltRead.Array),
             // A rule the guard may not run is still asked, so that the gap it makes is still reported.
-            CageEntryFact.Invariant => (read & BuiltRead.Invariants) != 0 && RuleProblem(type, fact) is null,
+            CageEntryFact.Invariant => read.HasFlag(BuiltRead.Invariants) && RuleProblem(type, fact) is null,
             // Judged where it was read (RulesRead): a generator does not see the mark it puts on an alias.
-            CageEntryFact.TypeRule => (read & BuiltRead.TypeRule) != 0,
+            CageEntryFact.TypeRule => read.HasFlag(BuiltRead.TypeRule),
             _ => false,
         };
 
@@ -67,20 +67,24 @@ internal static partial class EntryGuardEmitter
         {
             if (!_covered.TryGetValue(type, out var found))
             {
-                _covered.Add(type, found = IsCovered(type) ? ReadByTheCheck(((INamedTypeSymbol)type).OriginalDefinition) : null);
+                found = IsCovered(type) ? ReadByTheCheck(((INamedTypeSymbol)type).OriginalDefinition) : null;
+                _covered.Add(type, found);
             }
 
             return found;
         }
 
         private bool IsCovered(ITypeSymbol type) =>
-            type is INamedTypeSymbol { TypeKind: TypeKind.Class } named &&
-            SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, compilation.Assembly) &&
-            !SmtTypeSystem.TryGetConstrainedUnderlying(named, out _) &&
-            HolderProblem(named) is null &&
-            // A member of that name may take the check's place.
-            named.GetMembers(BuiltName).All(m => m.Locations.All(l => VerifiableSymbolHelpers.IsEntryGuardOutput(l.SourceTree))) &&
+            type is INamedTypeSymbol { TypeKind: TypeKind.Class } named && CanHaveACheckHere(named) &&
             RuledShape.Of(compilation, named, CancellationToken.None).Passes;
+
+        private bool CanHaveACheckHere(INamedTypeSymbol type) =>
+            IsOfThisAssembly(type) && !SmtTypeSystem.TryGetConstrainedUnderlying(type, out _) && HolderProblem(type) is null &&
+            // A member of that name may take the check's place.
+            type.GetMembers(BuiltName).All(m => m.Locations.All(l => VerifiableSymbolHelpers.IsEntryGuardOutput(l.SourceTree)));
+
+        private bool IsOfThisAssembly(ITypeSymbol type) =>
+            SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly);
 
         private Dictionary<IFieldSymbol, BuiltRead> ReadByTheCheck(INamedTypeSymbol type)
         {
@@ -107,12 +111,16 @@ internal static partial class EntryGuardEmitter
         /// The rules the check ran of <paramref name="part"/> that still hold of it: of an alias its <c>IsValid</c> and
         /// never an <c>[Invariant]</c> member of it, of any other type its <c>[Invariant]</c> members.
         /// </summary>
-        private BuiltRead RulesRead(BuiltPart part) =>
-            part.Rules && part.Type is INamedTypeSymbol named &&
-            SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, compilation.Assembly) &&
-            RuledShape.RulesStillHold(compilation, named, CancellationToken.None)
-                ? SmtTypeSystem.TryGetIsValidMethod(named, out _) ? BuiltRead.TypeRule : BuiltRead.Invariants
-                : BuiltRead.None;
+        private BuiltRead RulesRead(BuiltPart part)
+        {
+            if (!part.Rules || part.Type is not INamedTypeSymbol named || !IsOfThisAssembly(named) ||
+                !RuledShape.RulesStillHold(compilation, named, CancellationToken.None))
+            {
+                return BuiltRead.None;
+            }
+
+            return SmtTypeSystem.TryGetIsValidMethod(named, out _) ? BuiltRead.TypeRule : BuiltRead.Invariants;
+        }
 
         /// <summary>
         /// Whether nothing but a constructor can have written <paramref name="field"/>: a `with` or an initializer changes a
@@ -126,10 +134,12 @@ internal static partial class EntryGuardEmitter
             }
 
             // An `init` accessor with a body may write a `readonly` field.
-            return field.IsReadOnly && !IsJsonWritten(field) && !type.GetMembers().OfType<IPropertySymbol>().Any(p =>
-                p.SetMethod is { IsInitOnly: true } init &&
-                init.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is AccessorDeclarationSyntax { Body: not null } or AccessorDeclarationSyntax { ExpressionBody: not null }));
+            return field.IsReadOnly && !IsJsonWritten(field) && !type.GetMembers().OfType<IPropertySymbol>().Any(HasAnInitBody);
         }
+
+        private static bool HasAnInitBody(IPropertySymbol property) =>
+            property.SetMethod is { IsInitOnly: true } init &&
+            init.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is AccessorDeclarationSyntax { Body: not null } or AccessorDeclarationSyntax { ExpressionBody: not null });
 
         private static bool IsJsonWritten(ISymbol member) =>
             member.GetAttributes().Any(a => string.Equals(a.AttributeClass?.Name, "JsonIncludeAttribute", StringComparison.Ordinal));
