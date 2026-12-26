@@ -135,12 +135,17 @@ public class RuledShapeTests
     {
         var kind = isClass ? "class" : "struct";
         var twin = Twin(isClass);
-        void Add(string name, string body, string members = "private readonly int _v;", string read = "_v", string helpers = "", string set = "_v = value;") =>
+        void Add(string name, string body, string members = "private readonly int _v;", string read = "_v", string helpers = "", string set = "_v = value;", (string Reason, string Accepted)? part = null) =>
             rows.Add($"{name}/{kind}", new(
                 (isClass ? (Func<string, string>)(m => Class(m)) : m => Struct(m))(
                     $"{members} [JsonConstructor] public Amount(int value) {{ {set} {Check} }} public int Value => {read}; " +
                     $"public int Other {{ get => 0; [Unverifiable] init {{ {body} }} }} {Rule}") + " " + helpers,
-                "return !(new Amount(1) with { Other = -1 }).Positive;", "which the rule reads", twin));
+                "return !(new Amount(1) with { Other = -1 }).Positive;", part?.Reason ?? "which the rule reads", part?.Accepted ?? twin));
+        // A part that is not `readonly` can be changed by any code run on it; the accepted form holds a `readonly` one.
+        const string Changeable = "write `readonly`";
+        var held = Twin(isClass, "public Cell C { get; }", "C = new Cell(value);", extra: "public readonly record struct Cell(int N);");
+        void AddPart(string name, string body, string helpers, string members = "private readonly Cell _c;", string set = "_c.N = value;") =>
+            Add(name, body, members, "_c.N", helpers, set, (Changeable, held));
         const string Poke = "public static class Poke { public static void Set(ref int x) => x = -1; public static void Give(out int x) => x = -1; }";
 
         Add("write assignment", "_v = value;");
@@ -151,8 +156,23 @@ public class RuledShapeTests
         Add("write ref argument", "Poke.Set(ref _v);", helpers: Poke);
         Add("write out argument", "Poke.Give(out _v);", helpers: Poke);
         Add("write ref local", "ref var x = ref _v; x = value;");
-        Add("write mutating struct", "_c.Set(value);", "private readonly Cell _c;", "_c.N", "public struct Cell { public int N; public void Set(int v) => N = v; }", "_c.N = value;");
-        Add("write through a struct", "_c.N = value;", "private readonly Cell _c;", "_c.N", "public struct Cell { public int N; }", "_c.N = value;");
+        AddPart("write mutating struct", "_c.Set(value);", "public struct Cell { public int N; public void Set(int v) => N = v; }");
+        AddPart("write through a struct", "_c.N = value;", "public struct Cell { public int N; }");
+        const string Enumerate = "N = -1; return ((System.Collections.Generic.IEnumerable<int>)Array.Empty<int>()).GetEnumerator();";
+        AddPart("write by a spread", "int[] x = [.. _c];",
+            $"public struct Cell {{ public int N; public System.Collections.Generic.IEnumerator<int> GetEnumerator() {{ {Enumerate} }} }}");
+        AddPart("write by an extension spread", "int[] x = [.. _c];",
+            "public struct Cell { public int N; } public static class Ext { public static System.Collections.Generic.IEnumerator<int> " +
+                $"GetEnumerator(this ref Cell c) {{ c.{Enumerate} }} }}");
+        // Only a class: an `async` method of a struct runs on a copy of it.
+        if (isClass)
+        {
+            AddPart("write by await", "Go();",
+                "public struct Cell { public int N; public System.Runtime.CompilerServices.TaskAwaiter GetAwaiter() { N = -1; " +
+                    "return System.Threading.Tasks.Task.CompletedTask.GetAwaiter(); } }",
+                "private Cell _c; private async void Go() => await _c;");
+        }
+
         Add("write parenthesized ref", "ref int r = ref (_v); r = value;");
         Add("write suppressed ref", "ref int r = ref _v!; r = value;");
         Add("write nested parentheses", "ref int r = ref ((_v!)); r = value;");
@@ -161,7 +181,22 @@ public class RuledShapeTests
         Add("write through in", "System.Runtime.CompilerServices.Unsafe.AsRef(in _v) = value;");
         Add("write extension block", "_v.Reset(value);", helpers: "public static class Ext { extension(ref int x) { public void Reset(int v) => x = v; } }");
         const string Buffer = "[System.Runtime.CompilerServices.InlineArray(1)] public struct Buffer { private int _first; }";
-        void AddInline(string name, string body) => Add(name, body, "private readonly Buffer _b;", "_b[0]", Buffer, "_b[0] = value;");
+        // The compiler calls a member it finds by name with the variable itself, which an extension may take by `ref`.
+        const string Fixed = "public readonly struct Cell { public readonly int N; public Cell(int n) => N = n; } public static class Ext { ";
+        void AddCalled(string name, string body, string extension) =>
+            Add(name, body, "private readonly Cell _c;", "_c.N", Fixed + extension + " }", "_c = new Cell(value);", ("which the rule reads", held));
+        const string Items = "c = new Cell(-1); return ((System.Collections.Generic.IEnumerable<int>)Array.Empty<int>()).GetEnumerator();";
+        AddCalled("write by a ref spread", "int[] x = [.. _c];",
+            $"public static System.Collections.Generic.IEnumerator<int> GetEnumerator(this ref Cell c) {{ {Items} }}");
+        AddCalled("write by a ref block spread", "int[] x = [.. _c];",
+            $"extension(ref Cell c) {{ public System.Collections.Generic.IEnumerator<int> GetEnumerator() {{ {Items} }} }}");
+        AddCalled("write by fixed", "unsafe { fixed (int* p = _c) { } }",
+            "private static int _slot; public static ref int GetPinnableReference(this ref Cell c) { c = new Cell(-1); return ref _slot; }");
+        AddCalled("write by a block fixed", "unsafe { fixed (int* p = (_c)) { } }",
+            "private static int _slot; extension(ref Cell c) { public ref int GetPinnableReference() { c = new Cell(-1); return ref _slot; } }");
+
+        var paired = Twin(isClass, "public (int, int) Pair { get; }", "Pair = (value, value);");
+        void AddInline(string name, string body) => Add(name, body, "private readonly Buffer _b;", "_b[0]", Buffer, "_b[0] = value;", (Changeable, paired));
         AddInline("write inline element", "_b[0] = value;");
         AddInline("write inline element ref", "ref int r = ref (_b[0]); r = value;");
         AddInline("write inline span", "Span<int> s = _b; s[0] = value;");
@@ -298,7 +333,7 @@ public class RuledShapeTests
             [CSharpSyntaxTree.ParseText(Usings + source, new CSharpParseOptions(LanguageVersion.Preview), path: "Shape.cs")],
             AnalyzerTestHarness.CollectDefaultReferences(
                 [.. libraries, MetadataReference.CreateFromFile(typeof(System.Runtime.Serialization.DataContractSerializer).Assembly.Location)]),
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable));
         GeneratorDriver driver = CSharpGeneratorDriver.Create(
             AnalyzerTestHarness.CreateDefaultGenerators([ConstructionRouteTests.JsonGenerator.Value]),
             parseOptions: new CSharpParseOptions(LanguageVersion.Preview), optionsProvider: AnalyzerTestHarness.GeneratorOptions());
@@ -506,6 +541,8 @@ public class RuledShapeTests
     [InlineData("int[]", false)]
     [InlineData("System.Collections.Generic.List<int>", false)]
     [InlineData("System.Guid", true)]
+    [InlineData("System.HashCode", false)]
+    [InlineData("(int, int)?", true)]
     [InlineData("System.Collections.Immutable.ImmutableList<int>", true)]
     [InlineData("System.Collections.Immutable.ImmutableList<int[]>", false)]
     [InlineData("System.Random", false)]
@@ -575,14 +612,6 @@ public class RuledShapeTests
         Assert.Equal(passes, ShapeOf(user.Compilation).Passes);
     }
 
-    /// <summary>The parents under which a field is only read. Any other one is taken as a write.</summary>
-    [Fact]
-    public void TheReadingParentsAreListed() => Assert.Equal(
-        "ArrayCreation ArrayElementReference ArrayInitializer Await Binary CaseClause Coalesce CollectionExpression Conditional " +
-        "ConditionalAccess EventAssignment FieldInitializer Interpolation Invalid IsNull IsPattern IsType Lock Loop NameOf PropertyInitializer " +
-        "Range Return Spread Switch SwitchExpression Throw TupleBinaryOperator Unary Using VariableInitializer With YieldReturn",
-        string.Join(' ', RuledShape.ReadingParents.Select(k => k.ToString()).Order(StringComparer.Ordinal)));
-
     /// <summary>Plain reads of a field the rule reads, in an <c>init</c> accessor and a method, are no writes.</summary>
     [Theory]
     [InlineData(true)]
@@ -593,20 +622,23 @@ public class RuledShapeTests
             "int a = (_v) + _v!; bool b = _v > 0 && _v is > 0 and < 9; var c = _v switch { 1 => 2, _ => 3 }; var d = $\"{_v}\"; " +
             "var e = (_v, _v); var f = new[] { _v }; var g = _v.CompareTo(1); var h = Math.Abs(_v); Take(in _v); var i = _s.Length + _s[0] + _s[^1]; " +
             "ReadOnlySpan<char> j = _s; var k = _t.N + _t.Twice(); var (l, m) = _p; foreach (var n in _a) { } var o = (long)_v; var q = _a.Length + _a.AsSpan()[0]; " +
-            "Func<string> r = _v.ToString; var u = _t with { }; var w = _b[0] + 1; var (x, y) = (_v, _v);";
+            "Func<string> r = _v.ToString; var u = _t with { }; var (x, y) = (_v, _v); var w = a switch { 0 => _v, _ => 0 }; " +
+            "switch (a) { case var z when _f: break; } Span<int> st = stackalloc int[_v]; var last = _a[^1]; var rest = _a[0..]; " +
+            "try { } catch when (_f) { } int[] all = [.. _a]; var some = _a[1..];";
         var members =
             "private readonly int _v; private readonly string _s; private readonly Part _t; private readonly (int, int) _p; " +
-            "private readonly ImmutableArray<int> _a; private readonly Buffer _b; " +
-            $"public Amount(int value) {{ _v = value; _s = \"a\"; _t = new Part(1); _p = (1, 2); _a = ImmutableArray.Create(1); _b[0] = 1; {Check} }} " +
+            "private readonly ImmutableArray<int> _a; private readonly bool _f; " +
+            $"public Amount(int value) {{ _v = value; _s = \"a\"; _t = new Part(1); _p = (1, 2); _a = ImmutableArray.Create(1); _f = true; {Check} }} " +
             $"public int Value => _v; private static void Take(in int x) {{ }} public void Use() {{ {Reads} }} " +
             $"public int Other {{ get => 0; init {{ {Reads} }} }} " +
-            "[Invariant(\"All.\")] public bool Positive => _v > 0 && _s.Length > 0 && _t.N > 0 && _p.Item1 > 0 && _a.Length > 0 && _b[0] > 0;";
+            "[Invariant(\"All.\")] public bool Positive => _v > 0 && _s.Length > 0 && _t.N > 0 && _p.Item1 > 0 && _a.Length > 0 && _f;";
         var source = (isClass ? Class(members) : Struct(members)) + " public readonly record struct Part(int N) { public int Twice() => N * 2; } " +
-            "[System.Runtime.CompilerServices.InlineArray(1)] public struct Buffer { private int _first; }";
+            "public static class Ext { public static System.Collections.Generic.IEnumerator<int> GetEnumerator(this in ImmutableArray<int> a) => null!; }";
         var program = Compile(source);
 
         Assert.Empty(program.Errors);
-        Assert.DoesNotContain(ShapeOf(program.Compilation).Reasons, reason => reason.Contains("outside a constructor", StringComparison.Ordinal));
+        Assert.DoesNotContain(ShapeOf(program.Compilation).Reasons,
+            reason => reason.Contains("outside a constructor", StringComparison.Ordinal) || reason.Contains("`readonly`", StringComparison.Ordinal));
     }
 
     [Theory]

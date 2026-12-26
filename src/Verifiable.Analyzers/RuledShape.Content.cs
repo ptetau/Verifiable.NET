@@ -134,6 +134,12 @@ internal static partial class RuledShape
                 : $"{shown} is a .NET type not known to be unchangeable";
         }
 
+        // A variable that holds it can be changed by any code run on it, such as a method, `foreach` or `await`.
+        if (type is { IsValueType: true, IsReadOnly: false })
+        {
+            return $"{shown} is a struct not declared `readonly`, so code run on it can change it: write `readonly`";
+        }
+
         if (type is { TypeKind: TypeKind.Class, IsSealed: false })
         {
             return $"{shown} is not sealed, so it may be a derived class that changes: write `sealed`";
@@ -148,8 +154,8 @@ internal static partial class RuledShape
     }
 
     /// <summary>
-    /// The .NET types that hold what they were given and no more: the immutable and frozen collections, and the plain structs of
-    /// <c>System</c> (its views of memory are listed before this). A nested one, such as an enumerator, holds a cursor.
+    /// The .NET types that hold what they were given and no more: the immutable and frozen collections, and the <see langword="readonly"/> structs
+    /// and tuples of <c>System</c> (its views of memory are listed before this). A nested one, such as an enumerator, holds a cursor.
     /// </summary>
     private static bool IsUnchangeableFrameworkType(INamedTypeSymbol type)
     {
@@ -164,7 +170,7 @@ internal static partial class RuledShape
             return true;
         }
 
-        return type.IsValueType && (space is "System" or "System.Numerics" || string.Equals(type.MetadataName, "KeyValuePair`2", StringComparison.Ordinal));
+        return (type.IsReadOnly || type.IsTupleType) && (space is "System" or "System.Numerics" || string.Equals(type.MetadataName, "KeyValuePair`2", StringComparison.Ordinal));
     }
 
     private static string? WhyFieldsCanChange(Compilation compilation, INamedTypeSymbol type, string shown, HashSet<ITypeSymbol> visited, bool openArguments)
