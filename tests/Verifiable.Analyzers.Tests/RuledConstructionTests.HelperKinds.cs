@@ -54,7 +54,7 @@ public partial class RuledConstructionTests
     public async Task AConstructorUnderOtherArithmetic_GivesNoFalseFact(string constructorMarks, string callerMarks)
     {
         var source = Held(constructorMarks, "int", "a & 12") + Claims(callerMarks, "int", "Maps.Map(10).Low == 10");
-        Assert.Equal(false, Run(source));
+        Assert.False(Assert.IsType<bool>(Run(source)));
         Assert.Contains("VER", await Errors(source), StringComparison.Ordinal);
     }
 
