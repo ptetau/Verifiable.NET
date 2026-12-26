@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using Verifiable.Contracts;
 
 [assembly: Verifiable]
@@ -50,12 +51,23 @@ public readonly record struct CartLine(
     PriceCents UnitPrice,
     OrderQuantity Quantity);
 
-public readonly record struct PriceBreakdown(
-    long SubtotalCents,
-    long DiscountCents,
-    long TaxCents,
-    long GrandTotalCents)
+public readonly partial record struct PriceBreakdown
 {
+    [JsonConstructor]
+    public PriceBreakdown(long subtotalCents, long discountCents, long taxCents, long grandTotalCents)
+    {
+        SubtotalCents = subtotalCents;
+        DiscountCents = discountCents;
+        TaxCents = taxCents;
+        GrandTotalCents = grandTotalCents;
+        VerifiableEntry.Built(this);
+    }
+
+    public long SubtotalCents { get; }
+    public long DiscountCents { get; }
+    public long TaxCents { get; }
+    public long GrandTotalCents { get; }
+
     [Invariant("Discount never exceeds subtotal, tax is non-negative, and grand total equals subtotal - discount + tax.")]
     public bool IsConsistent() =>
         SubtotalCents >= 0L
@@ -65,9 +77,17 @@ public readonly record struct PriceBreakdown(
         && GrandTotalCents == SubtotalCents - DiscountCents + TaxCents;
 }
 
-public readonly record struct WarehouseInventory(
-    ImmutableDictionary<WarehouseBin, StockCount> Stock)
+public readonly partial record struct WarehouseInventory
 {
+    [JsonConstructor]
+    public WarehouseInventory(ImmutableDictionary<WarehouseBin, StockCount> stock)
+    {
+        Stock = stock;
+        VerifiableEntry.Built(this);
+    }
+
+    public ImmutableDictionary<WarehouseBin, StockCount> Stock { get; }
+
     [Invariant("Stock is keyed and compared with the default comparers, so lookups by bin mean what the proofs say.")]
     public bool UsesDefaultComparers() =>
         Stock.KeyComparer == EqualityComparer<WarehouseBin>.Default && Stock.ValueComparer == EqualityComparer<StockCount>.Default;

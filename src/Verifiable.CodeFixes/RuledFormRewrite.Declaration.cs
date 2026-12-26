@@ -254,6 +254,18 @@ internal sealed partial class RuledFormRewrite
         return result;
     }
 
+    /// <summary>Whether the JSON namespace's directive is written before <paramref name="directive"/>.</summary>
+    private static bool GoesAfterJson(UsingDirectiveSyntax directive)
+    {
+        if (!directive.StaticKeyword.IsKind(SyntaxKind.None) || directive.Alias is not null)
+        {
+            return true;
+        }
+
+        var name = directive.Name!.ToString();
+        return !name.StartsWith("System", StringComparison.Ordinal) || string.CompareOrdinal(name, JsonNamespace) > 0;
+    }
+
     /// <summary>A struct is read back from JSON through its parameterless constructor unless another is marked.</summary>
     private void AddJsonConstructor(Compilation compilation, TypeDeclarationSyntax record, StringBuilder members, string indent, string line)
     {
@@ -268,7 +280,9 @@ internal sealed partial class RuledFormRewrite
         var name = "JsonConstructor";
         if (found.Length == 0 && record.SyntaxTree.GetRoot(_cancel) is CompilationUnitSyntax { Usings.Count: > 0 } unit)
         {
-            Edit(record.SyntaxTree, new TextSpan(unit.Usings.Last().FullSpan.End, 0), $"using {JsonNamespace};{line}");
+            // In order: System namespaces first, then by name, and before static usings and aliases.
+            var next = unit.Usings.FirstOrDefault(u => u.GlobalKeyword.IsKind(SyntaxKind.None) && GoesAfterJson(u));
+            Edit(record.SyntaxTree, new TextSpan(next?.SpanStart ?? unit.Usings.Last().FullSpan.End, 0), $"using {JsonNamespace};{line}");
         }
         else if (found.Length != 1 || !string.Equals(found[0].ContainingNamespace.ToDisplayString(), JsonNamespace, StringComparison.Ordinal))
         {

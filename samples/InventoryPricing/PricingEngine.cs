@@ -86,7 +86,7 @@ public static class PricingEngine
         }
 
         return Result<WarehouseInventory, PricingError>.Ok(
-            inventory with { Stock = inventory.Stock.SetItem(bin, nextStock.Value) });
+            new WarehouseInventory(inventory.Stock.SetItem(bin, nextStock.Value)));
     }
 
     [InboundPort]
@@ -103,7 +103,7 @@ public static class PricingEngine
         }
 
         return Result<WarehouseInventory, PricingError>.Ok(
-            inventory with { Stock = inventory.Stock.SetItem(bin, nextStock.Value) });
+            new WarehouseInventory(inventory.Stock.SetItem(bin, nextStock.Value)));
     }
 
     [CheckedArithmetic]

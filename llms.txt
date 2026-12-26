@@ -83,8 +83,8 @@ Checked without a contract (each is `VER102` when it can fail): integer and `dec
 ## Domain types
 
 - `[TypeAlias<T>("why")]` (or `[Refined<T>]`) on a `readonly partial record struct` with `public static bool IsValid(T value)`. Generated: `From(value)` (requires `IsValid`), `TryFrom`, `TryMarshal`, an implicit conversion to `T`, comparison operators for numeric types, and a validating `System.Text.Json` converter. `default(T)` / `new T()` is `VER003`.
-- `[Invariant("why")]` on a parameterless `bool` method or property of a record or struct. Assumed for values received; proved for values built or returned.
-- Use `readonly record struct` or `sealed record` with `init`-only members; change with `with`.
+- `[Invariant("why")]` on a parameterless `bool` method or property of a record or struct. Assumed for values received; proved for values built or returned. A type with a rule has an explicit constructor that ends with `VerifiableEntry.Built(this);`, get-only properties and `partial` (not `record R(int X)`): the rule is then checked each time a value is built. Use `new`, not `with`; `verifiable-query fix --rule VER010` writes the form.
+- Use `readonly record struct` or `sealed record` with `init`-only members; change with `with` (a type with a rule: the form above, and `new`).
 - `Result<T, TError>` (`Result<T, E>.Ok(v)`, `Result<T, E>.Fail(e)`) instead of exceptions.
 - `[MapTo(typeof(Target))]` generates a verified one-to-one projection. A bad mapping is `VER203`.
 - `[NonDefault]` on an `ImmutableArray<T>` parameter or property: never `default`.

@@ -162,4 +162,28 @@ public sealed class DataCheckTests
         Assert.Equal("A stay ends after it starts.", ends.GetProperty("reason").GetString());
         Assert.Equal(1, ends.GetProperty("failures").GetInt32());
     }
+
+    /// <summary>#366: a part is named by its property, also where the constructor's parameter is in camelCase.</summary>
+    [Fact]
+    public void AColumnThatDoesNotConvert_IsNamedByTheProperty()
+    {
+        var dir = Dir();
+        File.WriteAllText(Path.Combine(dir, "Domain.cs"), """
+            using Verifiable.Contracts;
+
+            [Verifiable]
+            public sealed partial record Stay
+            {
+                public Stay(int start) { Start = start; VerifiableEntry.Built(this); }
+                public int Start { get; }
+                [Invariant("A stay starts.")]
+                public bool Starts => Start > 0;
+            }
+            """);
+        File.WriteAllText(Path.Combine(dir, "rows.csv"), "Start\nx\n");
+        var (code, root) = Run(dir, "--type", "Stay", "--rows", Path.Combine(dir, "rows.csv"));
+
+        Assert.Equal(1, code);
+        Assert.Equal("conversion", Rule(root, "Stay.Start (conversion)").GetProperty("kind").GetString());
+    }
 }

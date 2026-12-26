@@ -404,6 +404,25 @@ public sealed class QueryTests
                 && falseReport.Results[0].Counterexamples.Count == 1;
         });
 
+    /// <summary>#366: the generated guard is a second part of a type in the constructor form, and no part of the author's.</summary>
+    [Fact]
+    public void List_OfATypeInTheConstructorForm_NamesItsRuleOnce()
+    {
+        var (exit, stdout, _) = RunCli(["list", "--stdin", "--format", "json"], """
+            using Verifiable.Contracts;
+            [Verifiable] public sealed partial record Stay
+            {
+                public Stay(int nights) { Nights = nights; VerifiableEntry.Built(this); }
+                public int Nights { get; }
+                [Invariant("A stay has a night.")] public bool Any() => Nights > 0;
+            }
+            """);
+
+        Assert.Equal(0, exit);
+        using var document = System.Text.Json.JsonDocument.Parse(stdout);
+        Assert.Single(document.RootElement.GetProperty("invariants").EnumerateArray());
+    }
+
     [Fact]
     public void InventoryPricing_CheckInvariant_PriceBreakdownConsistent_ProvesPriceCart()
     {

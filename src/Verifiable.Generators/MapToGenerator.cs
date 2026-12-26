@@ -479,6 +479,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
         }
 
         var sourceMembers = CollectReadableSourceMembers(sourceType, compilation.Assembly);
+        var sides = new Sides(compilation, sourceType, sourceMembers, targetType);
         var targetWritableMembers = CollectWritableTargetMembers(targetType, compilation.Assembly);
 
         var accessibleCtors = targetType.InstanceConstructors
@@ -500,7 +501,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
             touched.Add(positionalCtor!);
             foreach (var p in positionalCtor!.Parameters)
             {
-                if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, p.Name, p.Type, targetType, out var matched, out errorReason, out fixHint))
+                if (!TryMatchSourceMember(sides, p.Name, p.Type, out var matched, out errorReason, out fixHint))
                 {
                     return false;
                 }
@@ -526,7 +527,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
 
             foreach (var p in candidate.Parameters)
             {
-                if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, p.Name, p.Type, targetType, out _, out errorReason, out fixHint))
+                if (!TryMatchSourceMember(sides, p.Name, p.Type, out _, out errorReason, out fixHint))
                 {
                     return false;
                 }
@@ -549,7 +550,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
                 continue;
             }
 
-            if (!TryMatchSourceMember(compilation, sourceType, sourceMembers, tm.Name, tm.Type, targetType, out var matched, out errorReason, out fixHint))
+            if (!TryMatchSourceMember(sides, tm.Name, tm.Type, out var matched, out errorReason, out fixHint))
             {
                 return false;
             }
@@ -591,17 +592,19 @@ public sealed class MapToGenerator : IIncrementalGenerator
         return true;
     }
 
+    /// <summary>The two types of one projection, and the members it may read.</summary>
+    private sealed record Sides(
+        Compilation Compilation, INamedTypeSymbol Source, Dictionary<string, SourceMember> Members, INamedTypeSymbol Target);
+
     private static bool TryMatchSourceMember(
-        Compilation compilation,
-        INamedTypeSymbol sourceType,
-        Dictionary<string, SourceMember> sourceMembers,
+        Sides sides,
         string targetMemberName,
         ITypeSymbol targetMemberType,
-        INamedTypeSymbol targetType,
         out SourceMember? matched,
         out string? errorReason,
         out string? fixHint)
     {
+        var (compilation, sourceType, sourceMembers, targetType) = sides;
         matched = null;
         errorReason = null;
         fixHint = null;
