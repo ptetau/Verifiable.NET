@@ -61,4 +61,56 @@ public class MapToExplicitConstructorTests
         var diags = await Analyze(Target(kind, extra, parameters, body));
         Assert.True(diags.Any(d => d.Id == "VER203"), Show(diags));
     }
+
+    /// <summary>Where the parameterless constructor and the initializer can map every part, they still do.</summary>
+    [Fact]
+    public async Task SettableParts_AreStillSetByTheInitializer_AndProved()
+    {
+        var diags = await Analyze(
+            """
+            [Verifiable] public sealed record Target
+            {
+                public Target() { }
+                public Target(int low, int high) { Low = low; High = high; }
+                public int Low { get; init; }
+                public int High { get; init; }
+            }
+            [Verifiable] public static class Caller
+            {
+                public static int Get(Source s)
+                {
+                    Spec.Ensures<int>(r => r == s.Low, "the value is mapped");
+                    return s.ToTarget().Low;
+                }
+            }
+            """);
+
+        Assert.False(diags.Any(d => d.Id is "AD0001" or "VER104" || d.Severity == DiagnosticSeverity.Error), Show(diags));
+    }
+
+    [Theory]
+    // A part that may be null: the initializer route refuses it, and so does the constructor's, by the property.
+    [InlineData("public Target() { } public Target(string? name) { Name = name; } public string Name { get; init; } = \"\";")]
+    [InlineData("public Target() { } public Target(string? name) { Name = name; } public string Name { get; }")]
+    // A constructor that chains to another, which may change what is stored.
+    [InlineData("public Target() { } private Target(bool x) { } public Target(string? name) : this((name = \"\") == \"\") { Name = name; } public string? Name { get; }")]
+    // A call that only looks like the construction check: it is generated for a type with a rule, which is no target.
+    [InlineData("public Target() { } public Target(string? name) { Name = name; VerifiableEntry.Built(this); } public string? Name { get; }")]
+    public async Task APartThatMayNotHoldTheSource_IsRefused(string members)
+    {
+        var diags = await AnalyzerTestHarness.AnalyzeAsync(
+            $$"""
+            #nullable enable
+            using Verifiable.Contracts;
+            namespace Sample;
+            public static class VerifiableEntry { public static void Built(object o) { } }
+            [Verifiable] public sealed record Target { {{members}} }
+            [MapTo(typeof(Target))]
+            public sealed record Source(string? Name);
+            """,
+            new VerifiableGatekeeperAnalyzer(),
+            new VerifiableSmtAnalyzer());
+
+        Assert.True(diags.Any(d => d.Id == "VER203"), Show(diags));
+    }
 }

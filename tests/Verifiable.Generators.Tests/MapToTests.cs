@@ -56,6 +56,54 @@ public sealed class StoredClass
     public int High { get; }
 }
 
+[MapTo(typeof(VersionedClass))]
+[MapTo(typeof(RequiredClass))]
+[MapTo(typeof(PartlyRequiredClass))]
+public sealed record VersionedDto(int Low, int High);
+
+public sealed class VersionedClass
+{
+    public VersionedClass() => Version = 2;
+
+    public VersionedClass(int Low)
+    {
+        this.Low = Low;
+    }
+
+    public int Low { get; init; }
+    public int Version { get; }
+}
+
+public sealed class RequiredClass
+{
+    public RequiredClass()
+    {
+    }
+
+    public RequiredClass(int low)
+    {
+        Low = low;
+    }
+
+    public required int Low { get; init; }
+}
+
+public sealed class PartlyRequiredClass
+{
+    public PartlyRequiredClass()
+    {
+    }
+
+    public PartlyRequiredClass(int low, int high)
+    {
+        Low = low;
+        High = high;
+    }
+
+    public int Low { get; }
+    public required int High { get; init; }
+}
+
 public class MappedOrderResponse
 {
     public int Id { get; set; }
@@ -110,6 +158,24 @@ public class MapToTests
 
         Assert.Equal(new StoredStruct(3, 4), dto.ToStoredStruct());
         Assert.Equal((3, 4), (dto.ToStoredClass().Low, dto.ToStoredClass().High));
+    }
+
+    [Fact]
+    public void MapTo_KeepsTheInitializer_WhereItSetsEveryPart()
+    {
+        var dto = new VersionedDto(3, 4);
+
+        Assert.Equal((3, 2), (dto.ToVersionedClass().Low, dto.ToVersionedClass().Version));
+        Assert.Equal(3, dto.ToRequiredClass().Low);
+    }
+
+    /// <summary>A get-only part needs the constructor; a required one is still named in the initializer.</summary>
+    [Fact]
+    public void MapTo_NamesARequiredPart_AfterAStoringConstructor()
+    {
+        var mapped = new VersionedDto(3, 4).ToPartlyRequiredClass();
+
+        Assert.Equal((3, 4), (mapped.Low, mapped.High));
     }
 
     [Property]

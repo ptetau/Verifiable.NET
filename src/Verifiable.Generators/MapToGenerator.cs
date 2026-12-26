@@ -489,11 +489,11 @@ public sealed class MapToGenerator : IIncrementalGenerator
         var hasParameterlessCtor = accessibleCtors.Any(c => c.Parameters.Length == 0);
         var positionalCtor = SelectBestPositionalConstructor(targetType, accessibleCtors, sourceMembers);
 
-        // Prefer positional constructor for positional records, for a constructor that stores its parameters (#366), or
-        // whenever no parameterless constructor exists.
+        // Prefer positional constructor for positional records or whenever no parameterless constructor exists. A
+        // constructor that stores its parameters (#366) is used only where the initializer cannot set every part.
+        var storing = StoresWhatNoInitializerCan(sides, positionalCtor, hasParameterlessCtor, targetWritableMembers);
         var usePositional = positionalCtor is not null &&
-            (!hasParameterlessCtor || IsRecordPositionalConstructor(targetType, positionalCtor) ||
-             StoresEveryMappedPart(targetType, positionalCtor, sourceMembers));
+            (!hasParameterlessCtor || storing || IsRecordPositionalConstructor(targetType, positionalCtor));
 
         var ctorArgs = new List<string>();
         var coveredNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -503,7 +503,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
             touched.Add(positionalCtor!);
             foreach (var p in positionalCtor!.Parameters)
             {
-                if (!TryMatchSourceMember(sides, p.Name, p.Type, out var matched, out errorReason, out fixHint))
+                if (!TryMatchParameter(sides, p, storing, out var matched, out errorReason, out fixHint))
                 {
                     return false;
                 }
@@ -547,7 +547,7 @@ public sealed class MapToGenerator : IIncrementalGenerator
         var initAssignments = new List<string>();
         foreach (var tm in targetWritableMembers)
         {
-            if (coveredNames.Contains(tm.Name))
+            if (IsAlreadySet(coveredNames, tm, storing))
             {
                 continue;
             }
@@ -1124,14 +1124,40 @@ public sealed class MapToGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Whether <paramref name="ctor"/>, written in this compilation, stores each parameter as it is in the get-or-set auto
-    /// property of its name, and every parameter has a source member. Its body may hold only such assignments and the
-    /// construction check (#366): anything else could change what is stored.
+    /// Whether <paramref name="ctor"/>, beside a parameterless one, stores each parameter in its property
+    /// (<see cref="StoresEveryMappedPart"/>) and one of those properties is one no object initializer can set.
+    /// </summary>
+    private static bool StoresWhatNoInitializerCan(Sides sides, IMethodSymbol? ctor, bool besideParameterless, List<TargetMember> writable) =>
+        besideParameterless && ctor is not null &&
+        StoresEveryMappedPart(sides.Target, ctor, sides.Members) &&
+        ctor.Parameters.Any(p => !writable.Exists(w => w.Name == PropertyFor(sides.Target, p)!.Name));
+
+    /// <summary>
+    /// Whether the initializer leaves <paramref name="member"/> out: the constructor sets it. C# still asks the initializer
+    /// for a required member that a storing constructor has set.
+    /// </summary>
+    private static bool IsAlreadySet(HashSet<string> covered, TargetMember member, bool storing) =>
+        covered.Contains(member.Name) && !(storing && member.IsRequired);
+
+    /// <summary>
+    /// The source member of <paramref name="parameter"/>. Where the constructor is used for what it stores, the source
+    /// must also suit the property, which may refuse a null that the parameter takes.
+    /// </summary>
+    private static bool TryMatchParameter(
+        Sides sides, IParameterSymbol parameter, bool storing, out SourceMember? matched, out string? errorReason, out string? fixHint) =>
+        TryMatchSourceMember(sides, parameter.Name, parameter.Type, out matched, out errorReason, out fixHint) &&
+        (!storing || TryMatchSourceMember(sides, parameter.Name, PropertyFor(sides.Target, parameter)!.Type, out matched, out errorReason, out fixHint));
+
+    /// <summary>
+    /// Whether <paramref name="ctor"/>, written in this compilation, stores each parameter as it is in the auto property of
+    /// its name, and every parameter has a source member. It chains to no constructor, and its body holds only such
+    /// assignments (#366): anything else could change what is stored. A target has no rule, so no construction check is
+    /// generated for it, and a call that looks like one is not.
     /// </summary>
     private static bool StoresEveryMappedPart(INamedTypeSymbol targetType, IMethodSymbol ctor, Dictionary<string, SourceMember> sourceMembers)
     {
         if (ctor.DeclaringSyntaxReferences.Length != 1 ||
-            ctor.DeclaringSyntaxReferences[0].GetSyntax() is not ConstructorDeclarationSyntax { Body: { } body } ||
+            ctor.DeclaringSyntaxReferences[0].GetSyntax() is not ConstructorDeclarationSyntax { Initializer: null, Body: { } body } ||
             StoredParts(body, ctor) is not { } stored)
         {
             return false;
@@ -1155,11 +1181,6 @@ public sealed class MapToGenerator : IIncrementalGenerator
         foreach (var statement in body.Statements)
         {
             var expression = (statement as ExpressionStatementSyntax)?.Expression;
-            if (expression is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Built" } })
-            {
-                continue;
-            }
-
             if (expression is not AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression, Right: IdentifierNameSyntax value } assignment ||
                 AssignedMember(assignment.Left, ctor) is not { } member)
             {
