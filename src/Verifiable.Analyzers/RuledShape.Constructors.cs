@@ -227,9 +227,7 @@ internal static partial class RuledShape
     {
         foreach (var method in called.OfType<IMethodSymbol>().Select(m => m.OriginalDefinition))
         {
-            var overridable = (method.IsVirtual || method.IsAbstract || method.IsOverride) && !method.IsSealed && !method.ContainingType.IsSealed;
-            if (overridable || method.IsExtern || method.DeclaringSyntaxReferences.IsEmpty ||
-                !SymbolEqualityComparer.Default.Equals(method.ContainingAssembly, compilation.Assembly))
+            if (IsOverridable(method) || !IsWrittenHere(compilation, method))
             {
                 return false;
             }
@@ -239,6 +237,13 @@ internal static partial class RuledShape
 
         return true;
     }
+
+    private static bool IsOverridable(IMethodSymbol method) =>
+        (method.IsVirtual || method.IsAbstract || method.IsOverride) && !method.IsSealed && !method.ContainingType.IsSealed;
+
+    private static bool IsWrittenHere(Compilation compilation, IMethodSymbol method) =>
+        !method.IsExtern && !method.DeclaringSyntaxReferences.IsEmpty &&
+        SymbolEqualityComparer.Default.Equals(method.ContainingAssembly, compilation.Assembly);
 
     /// <summary>A constructor that chains into a check hands the value to the rules before its own body has run.</summary>
     private static bool GoesOnAfterACheck(Compilation compilation, IMethodSymbol method, List<SyntaxNode> bodies, CancellationToken cancellationToken) =>
