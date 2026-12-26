@@ -126,6 +126,7 @@ public class RuledShapeTests
         AddClassRows(rows);
         AddStructRows(rows);
         AddAliasRows(rows);
+        AddThisRows(rows);
         return rows;
     }
 
@@ -152,6 +153,20 @@ public class RuledShapeTests
         Add("write ref local", "ref var x = ref _v; x = value;");
         Add("write mutating struct", "_c.Set(value);", "private readonly Cell _c;", "_c.N", "public struct Cell { public int N; public void Set(int v) => N = v; }", "_c.N = value;");
         Add("write through a struct", "_c.N = value;", "private readonly Cell _c;", "_c.N", "public struct Cell { public int N; }", "_c.N = value;");
+        Add("write parenthesized ref", "ref int r = ref (_v); r = value;");
+        Add("write suppressed ref", "ref int r = ref _v!; r = value;");
+        Add("write nested parentheses", "ref int r = ref ((_v!)); r = value;");
+        Add("write conditional ref", "ref int r = ref (value > 0 ? ref (_v) : ref _v!); r = value;");
+        Add("write ref reassignment", "int x = 0; ref int r = ref x; r = ref (_v); r = value;");
+        Add("write through in", "System.Runtime.CompilerServices.Unsafe.AsRef(in _v) = value;");
+        Add("write extension block", "_v.Reset(value);", helpers: "public static class Ext { extension(ref int x) { public void Reset(int v) => x = v; } }");
+        const string Buffer = "[System.Runtime.CompilerServices.InlineArray(1)] public struct Buffer { private int _first; }";
+        void AddInline(string name, string body) => Add(name, body, "private readonly Buffer _b;", "_b[0]", Buffer, "_b[0] = value;");
+        AddInline("write inline element", "_b[0] = value;");
+        AddInline("write inline element ref", "ref int r = ref (_b[0]); r = value;");
+        AddInline("write inline span", "Span<int> s = _b; s[0] = value;");
+        AddInline("write inline slice", "_b[..][0] = value;");
+        AddInline("write inline loop", "foreach (ref var x in _b) x = value;");
         rows.Add($"write by an indexer/{kind}", new(
             (isClass ? (Func<string, string>)(m => Class(m)) : m => Struct(m))(
                 $"private readonly int _v; [JsonConstructor] public Amount(int value) {{ _v = value; {Check} }} public int Value => _v; " +
@@ -377,6 +392,11 @@ public class RuledShapeTests
         Assert.True(made >= 3, "The routes did not run.");
     }
 
+
+    private static void AddThisRows(Dictionary<string, Row> rows) => rows.Add("write this by ref/struct", new(
+        Struct($"{Ctor} {Value} public int Other {{ get => 0; [Unverifiable] init {{ ref Amount r = ref (this); r = default; }} }} {Rule}"),
+        "return !(new Amount(1) with { Other = -1 }).Positive;", "assigns `this`", Twin(isClass: false)));
+
     private static bool IsDefault(object value) => value.GetType().IsValueType && value.Equals(System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(value.GetType()));
 
     private static bool Holds(object value)
@@ -553,5 +573,51 @@ public class RuledShapeTests
 
         Assert.Empty(user.Errors);
         Assert.Equal(passes, ShapeOf(user.Compilation).Passes);
+    }
+
+    /// <summary>The parents under which a field is only read. Any other one is taken as a write.</summary>
+    [Fact]
+    public void TheReadingParentsAreListed() => Assert.Equal(
+        "ArrayCreation ArrayElementReference ArrayInitializer Await Binary CaseClause Coalesce CollectionExpression Conditional " +
+        "ConditionalAccess EventAssignment FieldInitializer Interpolation Invalid IsNull IsPattern IsType Lock Loop NameOf PropertyInitializer " +
+        "Range Return Spread Switch SwitchExpression Throw TupleBinaryOperator Unary Using VariableInitializer With YieldReturn",
+        string.Join(' ', RuledShape.ReadingParents.Select(k => k.ToString()).Order(StringComparer.Ordinal)));
+
+    /// <summary>Plain reads of a field the rule reads, in an <c>init</c> accessor and a method, are no writes.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PlainReadsOfAFieldAreNoWrite(bool isClass)
+    {
+        const string Reads =
+            "int a = (_v) + _v!; bool b = _v > 0 && _v is > 0 and < 9; var c = _v switch { 1 => 2, _ => 3 }; var d = $\"{_v}\"; " +
+            "var e = (_v, _v); var f = new[] { _v }; var g = _v.CompareTo(1); var h = Math.Abs(_v); Take(in _v); var i = _s.Length + _s[0] + _s[^1]; " +
+            "ReadOnlySpan<char> j = _s; var k = _t.N + _t.Twice(); var (l, m) = _p; foreach (var n in _a) { } var o = (long)_v; var q = _a.Length + _a.AsSpan()[0]; " +
+            "Func<string> r = _v.ToString; var u = _t with { }; var w = _b[0] + 1; var (x, y) = (_v, _v);";
+        var members =
+            "private readonly int _v; private readonly string _s; private readonly Part _t; private readonly (int, int) _p; " +
+            "private readonly ImmutableArray<int> _a; private readonly Buffer _b; " +
+            $"public Amount(int value) {{ _v = value; _s = \"a\"; _t = new Part(1); _p = (1, 2); _a = ImmutableArray.Create(1); _b[0] = 1; {Check} }} " +
+            $"public int Value => _v; private static void Take(in int x) {{ }} public void Use() {{ {Reads} }} " +
+            $"public int Other {{ get => 0; init {{ {Reads} }} }} " +
+            "[Invariant(\"All.\")] public bool Positive => _v > 0 && _s.Length > 0 && _t.N > 0 && _p.Item1 > 0 && _a.Length > 0 && _b[0] > 0;";
+        var source = (isClass ? Class(members) : Struct(members)) + " public readonly record struct Part(int N) { public int Twice() => N * 2; } " +
+            "[System.Runtime.CompilerServices.InlineArray(1)] public struct Buffer { private int _first; }";
+        var program = Compile(source);
+
+        Assert.Empty(program.Errors);
+        Assert.DoesNotContain(ShapeOf(program.Compilation).Reasons, reason => reason.Contains("outside a constructor", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("public sealed record Money(int Amount);", true)]
+    [InlineData("public readonly record struct Money(int Amount);", true)]
+    [InlineData("public sealed record Money(int Amount) { public int Twice { get; } = Far.Away; } public static class Far { public static int Away; }", false)]
+    public void APrimaryConstructorWithNoOtherCodeRunsNothingUnknown(string money, bool passes)
+    {
+        var program = Compile(Class($"{Ctor} {Value} [Invariant(\"Positive.\")] public bool Positive => Value > new Money(0).Amount;") + money);
+
+        Assert.Empty(program.Errors);
+        Assert.Equal(passes, ShapeOf(program.Compilation).Passes);
     }
 }

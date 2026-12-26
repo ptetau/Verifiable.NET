@@ -112,8 +112,24 @@ internal static partial class RuledShape
             return true;
         }
 
-        return definition.IsImplicitlyDeclared || CheckedCodeRules.IsTrivialCompilerWritten(definition);
+        return definition.IsImplicitlyDeclared || CheckedCodeRules.IsTrivialCompilerWritten(definition) || OnlyStoresItsValues(definition);
     }
+
+    /// <summary>
+    /// The primary constructor of a record that has no base record and initializes no member: it stores what it is given.
+    /// </summary>
+    private static bool OnlyStoresItsValues(IMethodSymbol constructor) =>
+        constructor.MethodKind == MethodKind.Constructor &&
+        constructor.ContainingType is { IsRecord: true, BaseType.SpecialType: SpecialType.System_Object or SpecialType.System_ValueType } record &&
+        constructor.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is RecordDeclarationSyntax) &&
+        !record.DeclaringSyntaxReferences.SelectMany(r => ((TypeDeclarationSyntax)r.GetSyntax()).Members).Any(HasInitializer);
+
+    private static bool HasInitializer(MemberDeclarationSyntax member) => member switch
+    {
+        PropertyDeclarationSyntax property => property.Initializer is not null,
+        BaseFieldDeclarationSyntax field => field.Declaration.Variables.Any(v => v.Initializer is not null),
+        _ => false,
+    };
 
     private static bool IsChosenAtRunTime(IMethodSymbol method) =>
         method.IsAbstract ||

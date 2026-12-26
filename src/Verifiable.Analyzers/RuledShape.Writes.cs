@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -19,8 +20,7 @@ internal static partial class RuledShape
     {
         var storage = OwnBodies(compilation, type, cancellationToken)
             .SelectMany(body => body.DescendantsAndSelf())
-            .SelectMany(Written)
-            .SelectMany(place => Storage(type, place));
+            .SelectMany(operation => Written(compilation, type, operation));
         foreach (var written in storage)
         {
             if (WhyNotWritten(written, reads) is { } why)
@@ -56,64 +56,182 @@ internal static partial class RuledShape
         _ => false,
     };
 
-    /// <summary>What an operation writes, or hands out so that it can be written.</summary>
-    private static IEnumerable<IOperation> Written(IOperation operation)
-    {
-        // `ref x`: a ref local, a ref return or a ref assignment, through which `x` can be written.
-        if (operation.Syntax.Parent is RefExpressionSyntax)
-        {
-            return [operation];
-        }
-
-        return operation switch
-        {
-            IAssignmentOperation assignment => [assignment.Target],
-            IIncrementOrDecrementOperation step => [step.Target],
-            IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } argument => [argument.Value],
-            IAddressOfOperation address => [address.Reference],
-            IInvocationOperation call when CanChangeItsReceiver(call) => [call.Instance!],
-            _ => [],
-        };
-    }
-
     /// <summary>
-    /// A method of a struct that is not <see langword="readonly"/>, run on a <see langword="readonly"/> field where the field
-    /// is not copied first: in an <see langword="init"/> accessor.
+    /// The storage of the type an operation may write: a field, auto-property or <see langword="this"/> of a struct that is
+    /// not shown to be only read.
     /// </summary>
-    private static bool CanChangeItsReceiver(IInvocationOperation call) =>
-        call.Instance?.Type is { IsValueType: true, IsReadOnly: false, SpecialType: SpecialType.None } && !call.TargetMethod.IsReadOnly &&
-        call.Syntax.Ancestors().OfType<AccessorDeclarationSyntax>().Any(a => a.IsKind(SyntaxKind.InitAccessorDeclaration));
-
-    /// <summary>The members of the type a written place is stored in, or the type itself for <see langword="this"/>.</summary>
-    private static IEnumerable<ISymbol> Storage(INamedTypeSymbol type, IOperation place) => place switch
+    private static IEnumerable<ISymbol> Written(Compilation compilation, INamedTypeSymbol type, IOperation operation) => operation switch
     {
-        ITupleOperation tuple => tuple.Elements.SelectMany(element => Storage(type, element)),
-        IConditionalOperation choice => new[] { choice.WhenTrue, choice.WhenFalse! }.SelectMany(branch => Storage(type, branch)),
-        IConversionOperation conversion => Storage(type, conversion.Operand),
-        IFieldReferenceOperation field => Stored(type, field.Field.AssociatedSymbol ?? field.Field, field.Instance),
-        // A property with code writes where its accessor does, which is looked at itself. Without a setter it cannot be written.
-        IPropertyReferenceOperation property => Stored(type,
-            property.Property.SetMethod is not null && IsAutoProperty(property.Property) ? property.Property : null, property.Instance),
-        IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } self when IsOfType(type, self.Type) => [type],
+        IFieldReferenceOperation field when !IsPlainRead(compilation, field) => Stored(type, field.Field.AssociatedSymbol ?? field.Field),
+        // A property is read by value, so only an assignment writes it. One with code writes where its accessor does.
+        IPropertyReferenceOperation property when IsAssigned(property) && property.Property.SetMethod is not null && IsAutoProperty(property.Property) => Stored(type, property.Property),
+        IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type.IsValueType: true } self
+            when IsOfType(type, self.Type) && !IsMemberAccess(self) && !IsPlainRead(compilation, self) => [type],
         _ => [],
     };
 
-    private static IEnumerable<ISymbol> Stored(INamedTypeSymbol type, ISymbol? member, IOperation? instance)
+    private static IEnumerable<ISymbol> Stored(INamedTypeSymbol type, ISymbol member) =>
+        !member.IsStatic && IsOfType(type, member.ContainingType) ? [member.OriginalDefinition] : [];
+
+    /// <summary><c>this.X</c>: the member is judged itself.</summary>
+    private static bool IsMemberAccess(IInstanceReferenceOperation self) => self.Parent switch
     {
-        if (member is { IsStatic: false } && IsOfType(type, member.ContainingType))
+        IMemberReferenceOperation member => member.Instance == self,
+        IInvocationOperation call => call.Instance == self && IsMemberOf(self.Type!, call.TargetMethod.ContainingType),
+        _ => false,
+    };
+
+    private static bool IsAssigned(IOperation use) => use.Parent switch
+    {
+        IAssignmentOperation assignment => assignment.Target == use,
+        IIncrementOrDecrementOperation => true,
+        ITupleOperation tuple => IsAssigned(tuple),
+        _ => false,
+    };
+
+    /// <summary>
+    /// The parents under which a variable gives its value and no more. With the cases of <see cref="ReadsUnder"/>, it is a
+    /// list of what is known to read: under anything else, the variable is taken as written.
+    /// </summary>
+    internal static readonly ImmutableHashSet<OperationKind> ReadingParents =
+    [
+        OperationKind.ArrayCreation, OperationKind.ArrayElementReference, OperationKind.ArrayInitializer, OperationKind.Await,
+        OperationKind.Binary, OperationKind.CaseClause, OperationKind.Coalesce, OperationKind.CollectionExpression,
+        OperationKind.Conditional, OperationKind.ConditionalAccess, OperationKind.EventAssignment, OperationKind.FieldInitializer,
+        // Code that does not compile runs nothing.
+        OperationKind.Interpolation, OperationKind.Invalid, OperationKind.IsNull, OperationKind.IsPattern, OperationKind.IsType, OperationKind.Lock,
+        OperationKind.Loop, OperationKind.NameOf, OperationKind.PropertyInitializer, OperationKind.Range, OperationKind.Return,
+        OperationKind.Spread, OperationKind.Switch, OperationKind.SwitchExpression, OperationKind.Throw, OperationKind.TupleBinary,
+        OperationKind.Unary, OperationKind.Using, OperationKind.VariableInitializer, OperationKind.With, OperationKind.YieldReturn,
+    ];
+
+    /// <summary>Whether a variable is only read where it is used. A <see langword="ref"/> to it leaves no operation, so the syntax is asked too.</summary>
+    private static bool IsPlainRead(Compilation compilation, IOperation use)
+    {
+        if (IsTakenByRef(use.Syntax))
         {
-            yield return member.OriginalDefinition;
+            return false;
         }
 
-        // A field of a struct is stored in what holds the struct.
-        if (instance is { Type.IsValueType: true } and not IInstanceReferenceOperation)
+        var parent = use.Parent;
+        while (parent is IParenthesizedOperation or IConversionOperation { Conversion.IsIdentity: true })
         {
-            foreach (var holder in Storage(type, instance))
+            use = parent;
+            parent = use.Parent;
+        }
+
+        return parent is not null && ReadsUnder(compilation, parent, use);
+    }
+
+    private static bool IsTakenByRef(SyntaxNode node)
+    {
+        while (node.Parent is ParenthesizedExpressionSyntax or CheckedExpressionSyntax ||
+            node.Parent?.IsKind(SyntaxKind.SuppressNullableWarningExpression) == true)
+        {
+            node = node.Parent;
+        }
+
+        return node.Parent is RefExpressionSyntax;
+    }
+
+    private static bool ReadsUnder(Compilation compilation, IOperation parent, IOperation use) => parent switch
+    {
+        // A field or element of a struct is stored in the struct.
+        IFieldReferenceOperation field => use.Type is { IsReferenceType: true } || IsPlainRead(compilation, field),
+        IInlineArrayAccessOperation element => element.Type?.IsRefLikeType == false && IsPlainRead(compilation, element),
+        ITupleOperation tuple => IsPlainRead(compilation, tuple),
+        IArgumentOperation argument => argument.Parameter?.RefKind == RefKind.None || KeepsNothing(compilation, argument),
+        IAssignmentOperation assignment => assignment.Value == use &&
+            (parent is not IDeconstructionAssignmentOperation || use.Type?.IsTupleType == true || !MayBeChangedInPlace(use)),
+        _ => ReadsAsReceiver(parent, use) ?? ReadingParents.Contains(parent.Kind),
+    };
+
+    /// <summary>The parents that run code on the variable itself, or null when <paramref name="parent"/> is none of them.</summary>
+    private static bool? ReadsAsReceiver(IOperation parent, IOperation use) => parent switch
+    {
+        IInvocationOperation call => ReadsReceiver(use, call.TargetMethod),
+        IPropertyReferenceOperation property when property.Instance == use =>
+            ReadsReceiver(use, IsAssigned(property) ? property.Property.SetMethod : property.Property.GetMethod),
+        // A delegate over a struct holds a copy.
+        IMethodReferenceOperation => true,
+        IImplicitIndexerReferenceOperation => use.Type is { IsReferenceType: true },
+        IConversionOperation conversion => conversion.Type is not { IsRefLikeType: true } || use.Type is not { IsValueType: true, SpecialType: SpecialType.None },
+        IForEachLoopOperation loop => loop.Syntax is not ForEachStatementSyntax { Type: RefTypeSyntax } && !MayBeChangedInPlace(use),
+        _ => null,
+    };
+
+    /// <summary>Whether code run on <paramref name="receiver"/> cannot change it, nor hand out a way to.</summary>
+    private static bool ReadsReceiver(IOperation receiver, IMethodSymbol? method)
+    {
+        if (receiver.Type is not { IsReferenceType: false } type)
+        {
+            return true;
+        }
+
+        // A member of an extension block may take the receiver by `ref`.
+        if (method is null || !IsMemberOf(type, method.ContainingType) || HandsOutStorage(type, method))
+        {
+            return false;
+        }
+
+        return method.IsReadOnly || !MayBeChangedInPlace(receiver);
+    }
+
+    private static bool ReturnsAReference(IMethodSymbol method) => method.ReturnsByRef || method.ReturnsByRefReadonly;
+
+    /// <summary>Whether what <paramref name="method"/> returns may be a way into the receiver.</summary>
+    private static bool HandsOutStorage(ITypeSymbol receiver, IMethodSymbol method) =>
+        ReturnsAReference(method) || method.ReturnType.IsRefLikeType && !receiver.IsReadOnly;
+
+    private static bool IsMemberOf(ITypeSymbol type, INamedTypeSymbol declaring)
+    {
+        for (var cur = type; cur is not null; cur = cur.BaseType)
+        {
+            if (SymbolEqualityComparer.Default.Equals(cur.OriginalDefinition, declaring.OriginalDefinition))
             {
-                yield return holder;
+                return true;
             }
         }
+
+        return declaring.TypeKind == TypeKind.Interface;
     }
+
+    /// <summary>
+    /// A struct that is not <see langword="readonly"/>, where it is not copied before code runs on it: a field that is not
+    /// <see langword="readonly"/>, and any field in an <see langword="init"/> accessor.
+    /// </summary>
+    private static bool MayBeChangedInPlace(IOperation value) =>
+        value.Type is { IsValueType: true, IsReadOnly: false, SpecialType: SpecialType.None, TypeKind: not TypeKind.Enum } &&
+        (value is IFieldReferenceOperation { Field.IsReadOnly: false } ||
+            value.Syntax.Ancestors().OfType<AccessorDeclarationSyntax>().Any(a => a.IsKind(SyntaxKind.InitAccessorDeclaration)));
+
+    /// <summary>
+    /// An <see langword="in"/> argument of a method of .NET or of this assembly that returns nothing which could hold on to it.
+    /// <c>Unsafe</c> and <c>MemoryMarshal</c> make a writable reference of it.
+    /// </summary>
+    private static bool KeepsNothing(Compilation compilation, IArgumentOperation argument)
+    {
+        var method = argument.Parent switch
+        {
+            IInvocationOperation call => call.TargetMethod,
+            IObjectCreationOperation creation => creation.Constructor,
+            _ => null,
+        };
+        if (argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out || method is null || HandsOutAReference(method))
+        {
+            return false;
+        }
+
+        var definition = method.OriginalDefinition;
+        return ConstructionSets.IsTrusted(definition, compilation) ||
+            SymbolEqualityComparer.Default.Equals(definition.ContainingAssembly, compilation.Assembly) && !IsChosenAtRunTime(definition);
+    }
+
+    private static bool HandsOutAReference(IMethodSymbol method) =>
+        ReturnsAReference(method) || method.ReturnType.IsRefLikeType || IsOfAReferenceMaker(method.ContainingType) ||
+        method.Parameters.Any(p => p.RefKind is RefKind.Ref or RefKind.Out && p.Type.IsRefLikeType);
+
+    private static bool IsOfAReferenceMaker(INamedTypeSymbol declaring) => declaring.IsRefLikeType || declaring.Name is "Unsafe" or "MemoryMarshal";
 
     private static string? WhyNotWritten(ISymbol written, RuleReads reads)
     {
