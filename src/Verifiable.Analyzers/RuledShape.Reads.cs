@@ -66,7 +66,7 @@ internal static partial class RuledShape
     /// Whether a rule of <paramref name="type"/>, of this compilation, that held of a value still holds of it while its
     /// content cannot change: what the rules answer follows from the value alone, and the <c>IsValid</c> of an alias is
     /// proved, judged the same in a generator's view (<c>StandsForTheCheck</c>). And nothing it reads can be set but by a
-    /// constructor: a member with <c>set</c> or <c>init</c> can be written by a caller that gets hold of an unfinished part.
+    /// constructor: a member with a setter can be written by a caller that gets hold of an unfinished part.
     /// </summary>
     internal static bool RulesStillHold(Compilation compilation, INamedTypeSymbol type, CancellationToken cancellationToken)
     {
@@ -96,7 +96,7 @@ internal static partial class RuledShape
             _ => true,
         };
 
-    /// <summary>An <c>init</c> accessor with a body may write a <c>readonly</c> field.</summary>
+    /// <summary>An init-only setter with a body may write a field that only constructors otherwise write.</summary>
     internal static bool HasAnInitBody(IPropertySymbol property) =>
         property.SetMethod is { IsInitOnly: true } init &&
         init.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is AccessorDeclarationSyntax { Body: not null } or AccessorDeclarationSyntax { ExpressionBody: not null });
