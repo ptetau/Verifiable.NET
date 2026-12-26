@@ -240,18 +240,25 @@ public class InboundPortRefusalTests
         Assert.Equal(5, (int)carried.Id);
     }
 
-    [Fact]
-    public void AnInheritedSettableProperty_OfAReferencedBaseThatTakesTheInput_KeepsItsValue()
+    /// <summary>
+    /// A referenced base has no body to read, so a property it declares is left out only when it is handed an input. A
+    /// property of the type itself stays in the raw form, as before: left out of the JSON, its default is what arrives.
+    /// </summary>
+    [Theory]
+    [InlineData("public sealed class T : Lib.P { public T(int customerId) : base(customerId) { } }", false)]
+    [InlineData("public sealed class T : Lib.P { public T(int customerId) : base(0) { } }", true)]
+    [InlineData("public sealed class T { public T(int key) { Id = key; } public int Id { get; init; } }", true)]
+    public void ASettablePropertyIsLeftOut_OnlyWhenABaseTakesTheInput(string declarations, bool inTheRawForm)
     {
         var references = AppDomain.CurrentDomain.GetAssemblies()
             .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
             .Select(a => MetadataReference.CreateFromFile(a.Location));
         var library = CSharpCompilation.Create("Lib" + Guid.NewGuid().ToString("N"), [CSharpSyntaxTree.ParseText("namespace Lib; public class P { public P(int id) { Id = id; } public int Id { get; init; } }")], references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        var (output, diagnostics, errors) = Compile(Program("T", "public sealed class T : Lib.P { public T(int customerId) : base(customerId) { } }"), library.ToMetadataReference());
+        var (output, diagnostics, errors) = Compile(Program("T", declarations), library.ToMetadataReference());
         Assert.Empty(diagnostics);
         Assert.Empty(errors);
-        Assert.DoesNotContain(output.GetTypeByMetadataName("Domain.RawT")!.GetMembers().OfType<IPropertySymbol>(), static p => string.Equals(p.Name, "Id", StringComparison.Ordinal));
+        Assert.Equal(inTheRawForm, output.GetTypeByMetadataName("Domain.RawT")!.GetMembers().OfType<IPropertySymbol>().Any(static p => string.Equals(p.Name, "Id", StringComparison.Ordinal)));
     }
 
     /// <summary>Each advice compiles, and the value then arrives through JSON (0003).</summary>
