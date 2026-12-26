@@ -149,9 +149,13 @@ internal static partial class EntryGuardEmitter
             StorageAnalysis.InstanceFields(type).All(f => IsSetByConstructorsOnly(f.ContainingType, f) && IsFixed(f.Type, visited));
 
         /// <summary>Whether every field of a value of <paramref name="type"/> is seen here: none is of a derived type or another assembly.</summary>
-        private bool IsAllThereIs(INamedTypeSymbol type) =>
-            IsOfThisAssembly(type) && (type.TypeKind == TypeKind.Struct || type is { TypeKind: TypeKind.Class, IsSealed: true }) &&
-            (type.BaseType is not { SpecialType: SpecialType.None } parent || IsOfThisAssembly(parent));
+        private bool IsAllThereIs(INamedTypeSymbol type) => IsOfThisAssembly(type) && IsNeverDerived(type) && HasNoForeignBase(type);
+
+        private static bool IsNeverDerived(INamedTypeSymbol type) =>
+            type.TypeKind == TypeKind.Struct || type is { TypeKind: TypeKind.Class, IsSealed: true };
+
+        private bool HasNoForeignBase(INamedTypeSymbol type) =>
+            type.BaseType is not { SpecialType: SpecialType.None } parent || IsOfThisAssembly(parent);
 
         private bool IsOfThisAssembly(ITypeSymbol type) =>
             SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly);
