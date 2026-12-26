@@ -594,7 +594,7 @@ public partial class RuntimeEntryGuardTests
         Assert.DoesNotContain(diagnostics, d => string.Equals(d.Id, "VER009", StringComparison.Ordinal) && d.GetMessage(CultureInfo.InvariantCulture).Contains("cannot be trusted", StringComparison.Ordinal));
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> WithGenerator(string written, string generated, string value)
+    private static Task<ImmutableArray<Diagnostic>> WithGenerator(string written, string generated, string value)
     {
         var source = Walking(Program(new(written + "\n" + Holds("Part"), "T", "new T(" + value + ")", string.Empty)), everything: false);
         var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: [Symbol]);
@@ -608,7 +608,7 @@ public partial class RuntimeEntryGuardTests
             optionsProvider: AnalyzerTestHarness.GeneratorOptions(NoProperties));
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out _);
 
-        return await updated.WithAnalyzers([new EntryGuardAnalyzer()], Options()).GetAllDiagnosticsAsync();
+        return updated.WithAnalyzers([new EntryGuardAnalyzer()], Options()).GetAllDiagnosticsAsync();
     }
 
     [Fact]

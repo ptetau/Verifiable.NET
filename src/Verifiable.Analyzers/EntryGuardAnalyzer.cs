@@ -182,9 +182,22 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
         /// </summary>
         private static string WritableParts(EntryGuardEmitter.GuardFile file)
         {
+            var found = new SortedSet<string>(
+                ReachedTypes(file).Where(t => !t.IsValueType).SelectMany(t => StoredFields(t).Where(f => !f.IsReadOnly)
+                    .Select(f => "`" + t.Name + "." + CageEntryContract.FieldName(f) + "`")),
+                StringComparer.Ordinal);
+
+            return found.Count == 0
+                ? string.Empty
+                : ". " + string.Join(", ", found) + " can be written: where another source generator adds such a field, which the guard generator " +
+                    "cannot see, write it in the source file or make it `readonly`";
+        }
+
+        /// <summary>The types of this assembly the guards of <paramref name="file"/> reach: their parameters, parts and type arguments.</summary>
+        private static IEnumerable<INamedTypeSymbol> ReachedTypes(EntryGuardEmitter.GuardFile file)
+        {
             var pending = new Stack<ITypeSymbol>(file.Guards.SelectMany(g => g.Parameters.Select(p => p.Type)));
             var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-            var found = new SortedSet<string>(StringComparer.Ordinal);
             while (pending.Count > 0)
             {
                 if (pending.Pop() is not INamedTypeSymbol type || !seen.Add(type))
@@ -192,31 +205,21 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
                     continue;
                 }
 
-                foreach (var argument in type.TypeArguments)
+                var here = SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, file.Type.ContainingAssembly);
+                foreach (var next in type.TypeArguments.Concat(here ? StoredFields(type).Select(f => f.Type) : []))
                 {
-                    pending.Push(argument);
+                    pending.Push(next);
                 }
 
-                if (!SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, file.Type.ContainingAssembly))
+                if (here)
                 {
-                    continue;
-                }
-
-                foreach (var field in type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst))
-                {
-                    pending.Push(field.Type);
-                    if (!field.IsReadOnly && !type.IsValueType)
-                    {
-                        found.Add("`" + type.Name + "." + CageEntryContract.FieldName(field) + "`");
-                    }
+                    yield return type;
                 }
             }
-
-            return found.Count == 0
-                ? string.Empty
-                : ". " + string.Join(", ", found) + " can be written: where another source generator adds such a field, which the guard generator " +
-                    "cannot see, write it in the source file or make it `readonly`";
         }
+
+        private static IEnumerable<IFieldSymbol> StoredFields(INamedTypeSymbol type) =>
+            type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst);
 
         private readonly Lazy<List<EntryGuardEmitter.GuardFile>> _files = new(
             () => EntryGuardEmitter.Files(

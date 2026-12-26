@@ -111,14 +111,13 @@ internal static partial class RuledShape
     }
 
     /// <summary>
-    /// Whether a constructor, copy constructor or <c>init</c> or <c>set</c> accessor of <paramref name="type"/>, which an
+    /// Whether a constructor, a copy constructor or a property setter of <paramref name="type"/>, any of which an
     /// initializer or a <see langword="with"/> runs before the value is finished, lets <see langword="this"/> out: whoever
     /// gets it sees the value still change. A body that cannot be read may do so.
     /// </summary>
     private static bool LetsItselfOut(Compilation compilation, INamedTypeSymbol type, CancellationToken cancellationToken) =>
-        type.GetMembers().OfType<IMethodSymbol>()
-            .Where(m => !m.IsStatic && m.MethodKind is MethodKind.Constructor or MethodKind.PropertySet)
-            .Any(m => MayLetThisOut(compilation, m, cancellationToken));
+        type.GetMembers().OfType<IMethodSymbol>().Any(m =>
+            !m.IsStatic && m.MethodKind is MethodKind.Constructor or MethodKind.PropertySet && MayLetThisOut(compilation, m, cancellationToken));
 
     private static bool MayLetThisOut(Compilation compilation, IMethodSymbol method, CancellationToken cancellationToken)
     {
