@@ -871,9 +871,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
     private static GateModel BuildPartsGate(INamedTypeSymbol symbol, ImmutableArray<string> parts, IReadOnlyList<string> usings, Walk walk)
     {
         var members = parts
-            .Select(name => BuildMember(TypeOfMember(symbol, name), "." + name, isNonDefault: false, usings, walk) is var shape
-                ? new DomainMemberModel(name, shape)
-                : null!)
+            .Select(name => new DomainMemberModel(name, BuildMember(TypeOfMember(symbol, name), "." + name, isNonDefault: false, usings, walk)))
             .ToImmutableArray();
         return new GateModel(
             TypeRefHelper.ToAnnotatedName(symbol),

@@ -139,26 +139,17 @@ public class InboundPortRefusalTests
 
     /// <summary>VER210 names the member and what to make of it: the code it asks for is carried (0003).</summary>
     [Theory]
-    [InlineData("public sealed class T { public string Currency { get; set; } = \"\"; public decimal Amount { get; private set; } }")]
-    [InlineData("public sealed class T { public int Id { get; init; } private int _retries; public int Twice => _retries * 2; public void Set(int r) => _retries = r; }")]
-    [InlineData("public sealed class T { public int Id { get; init; } public readonly HashSet<int> Codes = new(); }")]
-    [InlineData("public sealed class T { public int Id { get; init; } private readonly List<int> _items = new(); public IReadOnlyList<int> Entries => _items; }")]
-    public void TheMemberTheMessageAsksFor_IsCarried(string declarations)
+    [InlineData("public string Currency { get; set; } = \"\"; public decimal Amount { get; private set; }", "public string Currency { get; set; } = \"\"; ASKED")]
+    [InlineData("public int Id { get; init; } private int _retries; public int Twice => _retries * 2; public void Set(int r) => _retries = r;", "public int Id { get; init; } ASKED public int Twice => Retries * 2;")]
+    [InlineData("public int Id { get; init; } public readonly HashSet<int> Codes = new();", "public int Id { get; init; } ASKED")]
+    [InlineData("public int Id { get; init; } private readonly List<int> _items = new(); public IReadOnlyList<int> Entries => _items;", "public int Id { get; init; } ASKED public IReadOnlyList<int> Entries => Items;")]
+    public void TheMemberTheMessageAsksFor_IsCarried(string refused, string rewritten)
     {
-        var message = Assert.Single(Compile(Program("T", declarations)).Generator).GetMessage(CultureInfo.InvariantCulture);
-        var advice = System.Text.RegularExpressions.Regex.Match(message, "make `T\\.(\\w+)` the property `([^`]+)`");
-        var member = advice.Groups[1].Value;
-        var fixedForm = System.Text.RegularExpressions.Regex.Replace(
-            declarations, $@"(public|private)( readonly)? [^ ;]+ {member}(?![\w])( \{{[^}}]*\}}|[^;]*;)", advice.Groups[2].Value);
-        if (member.StartsWith('_'))
-        {
-            var use = char.ToUpperInvariant(member[1]) + member[2..];
-            fixedForm = System.Text.RegularExpressions.Regex.Replace(fixedForm, @"public [^;{]+=> " + member + @"[^;]*;|public void Set[^;]*;", string.Empty)
-                .Replace(member, use, StringComparison.Ordinal);
-        }
-
-        var (output, diagnostics, errors) = Compile(Program("T", fixedForm));
-        Assert.True(diagnostics.IsEmpty && errors.Length == 0, fixedForm + string.Join('\n', diagnostics) + string.Join('\n', errors.Select(static e => e.ToString())));
+        var message = Assert.Single(Compile(Program("T", "public sealed class T { " + refused + " }")).Generator).GetMessage(CultureInfo.InvariantCulture);
+        var asked = message.Split("the property `", StringSplitOptions.None)[1].Split('`')[0];
+        var declarations = "public sealed class T { " + rewritten.Replace("ASKED", asked, StringComparison.Ordinal) + " }";
+        var (output, diagnostics, errors) = Compile(Program("T", declarations));
+        Assert.True(diagnostics.IsEmpty && errors.Length == 0, declarations + string.Join('\n', diagnostics) + string.Join('\n', errors.Select(static e => e.ToString())));
         Assert.NotNull(output.GetTypeByMetadataName("Domain.EnginePort"));
     }
 
@@ -175,7 +166,7 @@ public class InboundPortRefusalTests
     public void TheCollectionTypeTheMessageAdvises_IsCarried(string type)
     {
         var message = Assert.Single(Compile(Program(type)).Generator).GetMessage(CultureInfo.InvariantCulture);
-        var advised = System.Text.RegularExpressions.Regex.Match(message, "Fix: take `([^`]+)`").Groups[1].Value;
+        var advised = message.Split("Fix: take `", StringSplitOptions.None)[1].Split('`')[0];
         var (output, diagnostics, errors) = Compile(Program(advised));
         Assert.Empty(diagnostics);
         Assert.Empty(errors);

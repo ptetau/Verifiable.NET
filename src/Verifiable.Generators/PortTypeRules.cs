@@ -183,7 +183,7 @@ internal static class PortTypeRules
 
     /// <summary>
     /// The first stored member that the raw form does not feed and that can still come to hold something else, or null.
-    /// Fed: a parameter of the chosen constructor, or a public <c>set</c>/<c>init</c> property, has its name.
+    /// Fed: a parameter of the chosen constructor, or a property with a public <see langword="set"/> or <see langword="init"/>, has its name.
     /// </summary>
     private static string? WhatIsLeftOut(INamedTypeSymbol type, IMethodSymbol constructor)
     {
