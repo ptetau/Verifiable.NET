@@ -156,34 +156,46 @@ internal static class PortShownMembers
         while (constructor is not null && !called.Contains(constructor, SymbolEqualityComparer.Default))
         {
             called.Add(constructor);
-            SyntaxNode? call = null;
-            ArgumentListSyntax? passed = null;
-            foreach (var declaration in Declarations(constructor, compilation))
-            {
-                if (declaration is ConstructorDeclarationSyntax written)
-                {
-                    values.AddRange(written.DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(a => Writes(a, stored, compilation)).Select(static a => a.Right));
-                    (call, passed) = (written.Initializer, written.Initializer?.ArgumentList);
-                }
-                else if (declaration is TypeDeclarationSyntax primary)
-                {
-                    var basis = primary.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault();
-                    (call, passed) = (basis, basis?.ArgumentList);
-                }
-            }
-
+            var (call, passed) = Read(constructor, stored, values, compilation);
             constructor = call is null ? null : Symbol(call, compilation) as IMethodSymbol;
             if (constructor is not null)
             {
-                var reached = constructor.Parameters.Where((p, i) => passed!.Arguments
-                    .Where((a, j) => a.NameColon is { } named ? string.Equals(named.Name.Identifier.ValueText, p.Name, StringComparison.Ordinal) : i == j)
-                    .Any(a => Mentions(a.Expression, inputs, compilation))).ToList();
-                inputs.AddRange(reached.Select(static p => p.OriginalDefinition));
+                inputs.AddRange(Reached(constructor, passed!, inputs, compilation));
             }
         }
 
         return values.Exists(value => value is not null && Mentions(value, inputs, compilation));
     }
+
+    /// <summary>Notes what the constructor assigns to what is stored, and gives the constructor it calls.</summary>
+    private static (SyntaxNode? Call, ArgumentListSyntax? Passed) Read(IMethodSymbol constructor, ISymbol stored, List<ExpressionSyntax?> values, Compilation compilation)
+    {
+        foreach (var declaration in Declarations(constructor, compilation))
+        {
+            if (declaration is ConstructorDeclarationSyntax written)
+            {
+                values.AddRange(written.DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(a => Writes(a, stored, compilation)).Select(static a => a.Right));
+                return (written.Initializer, written.Initializer?.ArgumentList);
+            }
+
+            if (declaration is TypeDeclarationSyntax primary)
+            {
+                var basis = primary.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault();
+                return (basis, basis?.ArgumentList);
+            }
+        }
+
+        return (null, null);
+    }
+
+    /// <summary>The parameters of a called constructor whose arguments mention an input.</summary>
+    private static List<ISymbol> Reached(IMethodSymbol called, ArgumentListSyntax passed, List<ISymbol> inputs, Compilation compilation) =>
+        called.Parameters
+            .Where((p, i) => passed.Arguments
+                .Where((a, j) => a.NameColon is { } named ? string.Equals(named.Name.Identifier.ValueText, p.Name, StringComparison.Ordinal) : i == j)
+                .Any(a => Mentions(a.Expression, inputs, compilation)))
+            .Select(static p => (ISymbol)p.OriginalDefinition)
+            .ToList();
 
     private static bool Mentions(ExpressionSyntax value, List<ISymbol> inputs, Compilation compilation) =>
         value.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
