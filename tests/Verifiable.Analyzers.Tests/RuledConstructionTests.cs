@@ -571,6 +571,36 @@ public partial class RuledConstructionTests
         Assert.Contains("VER101", await Consume(library, $"public static int Make() {{ var made = {creation}; return 1; }}"), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A library's record names every part that <see cref="BuiltChecks"/> may read something of: of the .NET special
+    /// types it leaves out <c>string</c>, and the values that have no fact.
+    /// </summary>
+    [Fact]
+    public async Task TheRecordNamesEveryPartThatMayHaveAFact()
+    {
+        var (_, compiled) = await Check("""
+            #nullable enable
+            using Verifiable.Contracts;
+            [Verifiable] public sealed partial record Account
+            {
+                public Account(object o, System.Array a, System.IDisposable d, System.DayOfWeek? day, string s, int n, System.DateTime at)
+                {
+                    O = o; A = a; D = d; Day = day; S = s; N = n; At = at; VerifiableEntry.Built(this);
+                }
+                public object O { get; }
+                public System.Array A { get; }
+                public System.IDisposable D { get; }
+                public System.DayOfWeek? Day { get; }
+                public string S { get; }
+                public int N { get; }
+                public System.DateTime At { get; }
+                [Invariant("x")] public bool Ok() => true;
+            }
+            """, assembly: "Lib");
+
+        Assert.Equal("O,A,D,Day|Ok", ConstructionChecks.Names(compiled.GetTypeByMetadataName("Account")!));
+    }
+
     [Theory]
     [InlineData("[Unverifiable] [Invariant(\"x\")] public bool Ok() => 10 / D == 10 / D;")]
     [InlineData("[PureAxiom] [Invariant(\"x\")] public bool Ok() => 10 / D == 10 / D;")]

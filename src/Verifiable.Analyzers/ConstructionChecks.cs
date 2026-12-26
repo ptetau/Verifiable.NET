@@ -89,7 +89,7 @@ internal static class ConstructionChecks
         {
             foreach (var member in cur.GetMembers())
             {
-                if (member is IFieldSymbol { IsStatic: false, IsConst: false } field && field.Type.SpecialType == SpecialType.None)
+                if (member is IFieldSymbol { IsStatic: false, IsConst: false } field && MayHaveAFact(field.Type))
                 {
                     Append(parts, field.AssociatedSymbol?.Name ?? field.Name);
                 }
@@ -103,6 +103,15 @@ internal static class ConstructionChecks
 
         return parts + "|" + rules;
     }
+
+    /// <summary>
+    /// Whether <c>BuiltChecks</c> may read something of a part of this type: every type but <see langword="string"/> and a
+    /// .NET value type of its own (<see langword="int"/>, <c>DateTime</c>). <c>Nullable&lt;T&gt;</c> may hold an enum or a type with a rule.
+    /// </summary>
+    private static bool MayHaveAFact(ITypeSymbol type) =>
+        type.SpecialType != SpecialType.System_String &&
+        (!type.IsValueType || type.SpecialType == SpecialType.None ||
+         type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T);
 
     private static void Append(StringBuilder list, string name)
     {

@@ -18,5 +18,6 @@ internal static class SourceTrees
         !string.IsNullOrEmpty(tree.FilePath) &&
         !string.Equals(tree.FilePath, GlobalUsingsPath, StringComparison.Ordinal) &&
         !string.Equals(tree.FilePath, QueryExpressionBinder.ProbePath, StringComparison.Ordinal) &&
-        !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(tree);
+        !VerifiableSymbolHelpers.IsVerifiableGeneratorOutput(tree) &&
+        !VerifiableSymbolHelpers.IsEntryGuardOutput(tree);
 }

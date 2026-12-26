@@ -107,8 +107,16 @@ The entry guard is generated. A proved member calls its own as its first stateme
 
 ```csharp
 [Verifiable]
-public sealed partial record Account(decimal Balance)
+public sealed partial record Account
 {
+    public Account(decimal balance)
+    {
+        Balance = balance;
+        VerifiableEntry.Built(this);
+    }
+
+    public decimal Balance { get; }
+
     [Invariant("Balance cannot be negative.")]
     public bool NonNegative => Balance >= 0m;
 
@@ -116,7 +124,7 @@ public sealed partial record Account(decimal Balance)
     {
         VerifiableEntry.Withdraw(this, amount);
         Spec.Requires(amount.Value <= Balance, "Cannot overdraw.");
-        return this with { Balance = Balance - amount.Value };
+        return new Account(Balance - amount.Value);
     }
 }
 ```

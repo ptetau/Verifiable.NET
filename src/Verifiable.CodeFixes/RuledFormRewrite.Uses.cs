@@ -76,7 +76,7 @@ internal sealed partial class RuledFormRewrite
                 uses.Blocked |= IsThisType(model.GetTypeInfo(baseType.Type, _cancel).Type);
                 break;
             case AttributeSyntax attribute when _type.IsValueType && attribute.Name.ToString().Contains("MapTo"):
-                uses.Blocked |= attribute.Parent?.Parent?.ToString().IndexOf(_type.Name, StringComparison.Ordinal) >= 0;
+                uses.Blocked |= MapsInto(model, attribute);
                 break;
             case AssignmentExpressionSyntax { Left: TupleExpressionSyntax or DeclarationExpressionSyntax } assignment:
                 uses.Deconstructed |= Deconstructs(model.GetDeconstructionInfo(assignment));
@@ -98,6 +98,11 @@ internal sealed partial class RuledFormRewrite
             NoteVerifiedCall(uses, model, creation);
         }
     }
+
+    /// <summary>Whether the mapping builds this type. Reading one as a source reads its properties, which stay.</summary>
+    private bool MapsInto(SemanticModel model, AttributeSyntax attribute) =>
+        attribute.DescendantNodes().OfType<TypeOfExpressionSyntax>().Any(t => IsThisType(model.GetTypeInfo(t.Type, _cancel).Type)) ||
+        (attribute.Parent?.Parent is MethodDeclarationSyntax method && IsThisType(model.GetTypeInfo(method.ReturnType, _cancel).Type));
 
     private void NoteVerifiedCall(Uses uses, SemanticModel model, BaseObjectCreationExpressionSyntax creation)
     {

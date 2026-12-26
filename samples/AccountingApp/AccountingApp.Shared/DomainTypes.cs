@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using Verifiable.Contracts;
 
 namespace AccountingApp.Shared;
@@ -55,14 +56,33 @@ public enum EntrySide
 }
 
 [Verifiable]
-public readonly record struct Account(
-    AccountId Id,
-    AccountName Name,
-    AccountType Kind,
-    CurrencyCode Currency,
-    decimal Balance,
-    bool AllowOverdraft)
+public readonly partial record struct Account
 {
+    [JsonConstructor]
+    public Account(
+        AccountId id,
+        AccountName name,
+        AccountType kind,
+        CurrencyCode currency,
+        decimal balance,
+        bool allowOverdraft)
+    {
+        Id = id;
+        Name = name;
+        Kind = kind;
+        Currency = currency;
+        Balance = balance;
+        AllowOverdraft = allowOverdraft;
+        VerifiableEntry.Built(this);
+    }
+
+    public AccountId Id { get; }
+    public AccountName Name { get; }
+    public AccountType Kind { get; }
+    public CurrencyCode Currency { get; }
+    public decimal Balance { get; }
+    public bool AllowOverdraft { get; }
+
     [Invariant("An account balance stays within the ledger's capacity.")]
     public bool BalanceWithinCapacity() => Balance >= -Limits.Balance && Balance <= Limits.Balance;
 }
@@ -74,28 +94,68 @@ public readonly record struct JournalLine(
     PositiveAmount Amount);
 
 [Verifiable]
-public readonly record struct PostedJournalEntry(
-    JournalEntryId Id,
-    ImmutableList<JournalLine> Lines,
-    PositiveDecimal EntryDebitTotal,
-    PositiveDecimal EntryCreditTotal,
-    string Memo,
-    UnixTimestamp PostedAt,
-    bool IsReversed,
-    JournalEntryId? ReversesEntryId)
+public readonly partial record struct PostedJournalEntry
 {
+    [JsonConstructor]
+    public PostedJournalEntry(
+        JournalEntryId id,
+        ImmutableList<JournalLine> lines,
+        PositiveDecimal entryDebitTotal,
+        PositiveDecimal entryCreditTotal,
+        string memo,
+        UnixTimestamp postedAt,
+        bool isReversed,
+        JournalEntryId? reversesEntryId)
+    {
+        Id = id;
+        Lines = lines;
+        EntryDebitTotal = entryDebitTotal;
+        EntryCreditTotal = entryCreditTotal;
+        Memo = memo;
+        PostedAt = postedAt;
+        IsReversed = isReversed;
+        ReversesEntryId = reversesEntryId;
+        VerifiableEntry.Built(this);
+    }
+
+    public JournalEntryId Id { get; }
+    public ImmutableList<JournalLine> Lines { get; }
+    public PositiveDecimal EntryDebitTotal { get; }
+    public PositiveDecimal EntryCreditTotal { get; }
+    public string Memo { get; }
+    public UnixTimestamp PostedAt { get; }
+    public bool IsReversed { get; }
+    public JournalEntryId? ReversesEntryId { get; }
+
     [Invariant("Every posted journal entry must have equal debits and credits across at least two lines.")]
     public bool IsBalanced() => EntryDebitTotal == EntryCreditTotal && Lines.Count >= 2;
 }
 
 [Verifiable]
-public readonly record struct LedgerState(
-    ImmutableDictionary<AccountId, Account> Accounts,
-    ImmutableList<PostedJournalEntry> Journal,
-    JournalEntryId NextEntryId,
-    NonNegativeDecimal TotalDebits,
-    NonNegativeDecimal TotalCredits)
+public readonly partial record struct LedgerState
 {
+    [JsonConstructor]
+    public LedgerState(
+        ImmutableDictionary<AccountId, Account> accounts,
+        ImmutableList<PostedJournalEntry> journal,
+        JournalEntryId nextEntryId,
+        NonNegativeDecimal totalDebits,
+        NonNegativeDecimal totalCredits)
+    {
+        Accounts = accounts;
+        Journal = journal;
+        NextEntryId = nextEntryId;
+        TotalDebits = totalDebits;
+        TotalCredits = totalCredits;
+        VerifiableEntry.Built(this);
+    }
+
+    public ImmutableDictionary<AccountId, Account> Accounts { get; }
+    public ImmutableList<PostedJournalEntry> Journal { get; }
+    public JournalEntryId NextEntryId { get; }
+    public NonNegativeDecimal TotalDebits { get; }
+    public NonNegativeDecimal TotalCredits { get; }
+
     [Invariant("Across the entire ledger, total debits must always equal total credits.")]
     public bool IsBalanced() => TotalDebits == TotalCredits;
 
@@ -139,11 +199,21 @@ public readonly record struct TrialBalanceSummary(
     int AccountCount);
 
 [Verifiable]
-public readonly record struct AccountUpdateOutcome(
-    ImmutableDictionary<AccountId, Account> Accounts,
-    bool IsSuccess,
-    string? Error)
+public readonly partial record struct AccountUpdateOutcome
 {
+    [JsonConstructor]
+    public AccountUpdateOutcome(ImmutableDictionary<AccountId, Account> accounts, bool isSuccess, string? error)
+    {
+        Accounts = accounts;
+        IsSuccess = isSuccess;
+        Error = error;
+        VerifiableEntry.Built(this);
+    }
+
+    public ImmutableDictionary<AccountId, Account> Accounts { get; }
+    public bool IsSuccess { get; }
+    public string? Error { get; }
+
     [Invariant("Accounts are keyed and compared with the default comparers.")]
     public bool UsesDefaultComparers() =>
         Accounts.KeyComparer == EqualityComparer<AccountId>.Default && Accounts.ValueComparer == EqualityComparer<Account>.Default;

@@ -52,8 +52,20 @@ public static class LedgerEngine
         var fromAcc = state.Accounts[from];
         var toAcc = state.Accounts[to];
 
-        var updatedFrom = fromAcc with { Balance = fromAcc.Balance - amount };
-        var updatedTo = toAcc with { Balance = toAcc.Balance + amount };
+        var updatedFrom = new Account(
+            fromAcc.Id,
+            fromAcc.Name,
+            fromAcc.Kind,
+            fromAcc.Currency,
+            fromAcc.Balance - amount,
+            fromAcc.AllowOverdraft);
+        var updatedTo = new Account(
+            toAcc.Id,
+            toAcc.Name,
+            toAcc.Kind,
+            toAcc.Currency,
+            toAcc.Balance + amount,
+            toAcc.AllowOverdraft);
         var nextAccounts = state.Accounts
             .SetItem(from, updatedFrom)
             .SetItem(to, updatedTo);
@@ -73,14 +85,12 @@ public static class LedgerEngine
             false,
             null);
 
-        return state with
-        {
-            Accounts = nextAccounts,
-            Journal = state.Journal.Add(entry),
-            NextEntryId = JournalEntryId.From(state.NextEntryId + 1),
-            TotalDebits = NonNegativeDecimal.From(state.TotalDebits + amount),
-            TotalCredits = NonNegativeDecimal.From(state.TotalCredits + amount)
-        };
+        return new LedgerState(
+            nextAccounts,
+            state.Journal.Add(entry),
+            JournalEntryId.From(state.NextEntryId + 1),
+            NonNegativeDecimal.From(state.TotalDebits + amount),
+            NonNegativeDecimal.From(state.TotalCredits + amount));
     }
 
     [InboundPort]
@@ -105,7 +115,12 @@ public static class LedgerEngine
         }
 
         var acc = new Account(id, name, kind, currency, 0m, allowOverdraft);
-        var nextState = state with { Accounts = state.Accounts.Add(id, acc) };
+        var nextState = new LedgerState(
+            state.Accounts.Add(id, acc),
+            state.Journal,
+            state.NextEntryId,
+            state.TotalDebits,
+            state.TotalCredits);
         return new LedgerTransition(nextState, true, null, null);
     }
 
@@ -173,8 +188,14 @@ public static class LedgerEngine
         }
 
         var nextAccounts = state.Accounts
-            .SetItem(from, fromAcc with { Balance = newFromBalance })
-            .SetItem(to, toAcc with { Balance = newToBalance });
+            .SetItem(from, new Account(
+                fromAcc.Id,
+                fromAcc.Name,
+                fromAcc.Kind,
+                fromAcc.Currency,
+                newFromBalance,
+                fromAcc.AllowOverdraft))
+            .SetItem(to, new Account(toAcc.Id, toAcc.Name, toAcc.Kind, toAcc.Currency, newToBalance, toAcc.AllowOverdraft));
 
         var lines = ImmutableList<JournalLine>.Empty
             .Add(new JournalLine(to, EntrySide.Debit, amount))
@@ -196,14 +217,12 @@ public static class LedgerEngine
             return new LedgerTransition(state, false, "The journal is full: no journal entry id is left.", null);
         }
 
-        var nextState = state with
-        {
-            Accounts = nextAccounts,
-            Journal = state.Journal.Add(entry),
-            NextEntryId = JournalEntryId.From(state.NextEntryId + 1),
-            TotalDebits = NonNegativeDecimal.From(state.TotalDebits + amount),
-            TotalCredits = NonNegativeDecimal.From(state.TotalCredits + amount)
-        };
+        var nextState = new LedgerState(
+            nextAccounts,
+            state.Journal.Add(entry),
+            JournalEntryId.From(state.NextEntryId + 1),
+            NonNegativeDecimal.From(state.TotalDebits + amount),
+            NonNegativeDecimal.From(state.TotalCredits + amount));
 
         return new LedgerTransition(nextState, true, null, entry.Id);
     }
@@ -286,9 +305,15 @@ public static class LedgerEngine
         }
 
         var nextAccounts = state.Accounts
-            .SetItem(from, fromAcc with { Balance = newFromBalance })
-            .SetItem(to, toAcc with { Balance = newToBalance })
-            .SetItem(feeAccount, feeAcc with { Balance = newFeeBalance });
+            .SetItem(from, new Account(
+                fromAcc.Id,
+                fromAcc.Name,
+                fromAcc.Kind,
+                fromAcc.Currency,
+                newFromBalance,
+                fromAcc.AllowOverdraft))
+            .SetItem(to, new Account(toAcc.Id, toAcc.Name, toAcc.Kind, toAcc.Currency, newToBalance, toAcc.AllowOverdraft))
+            .SetItem(feeAccount, new Account(feeAcc.Id, feeAcc.Name, feeAcc.Kind, feeAcc.Currency, newFeeBalance, feeAcc.AllowOverdraft));
 
         var lines = ImmutableList<JournalLine>.Empty
             .Add(new JournalLine(to, EntrySide.Debit, netAmount))
@@ -311,14 +336,12 @@ public static class LedgerEngine
             return new LedgerTransition(state, false, "The journal is full: no journal entry id is left.", null);
         }
 
-        var nextState = state with
-        {
-            Accounts = nextAccounts,
-            Journal = state.Journal.Add(entry),
-            NextEntryId = JournalEntryId.From(state.NextEntryId + 1),
-            TotalDebits = NonNegativeDecimal.From(state.TotalDebits + grossAmount),
-            TotalCredits = NonNegativeDecimal.From(state.TotalCredits + grossAmount)
-        };
+        var nextState = new LedgerState(
+            nextAccounts,
+            state.Journal.Add(entry),
+            JournalEntryId.From(state.NextEntryId + 1),
+            NonNegativeDecimal.From(state.TotalDebits + grossAmount),
+            NonNegativeDecimal.From(state.TotalCredits + grossAmount));
 
         return new LedgerTransition(nextState, true, null, entry.Id);
     }
@@ -458,7 +481,7 @@ public static class LedgerEngine
                 return new AccountUpdateOutcome(accounts, false, "Overdraft guard violated on account.");
             }
 
-            cur = cur.SetItem(line.AccountId, acc with { Balance = nextBal });
+            cur = cur.SetItem(line.AccountId, new Account(acc.Id, acc.Name, acc.Kind, acc.Currency, nextBal, acc.AllowOverdraft));
             i = i + 1;
         }
 
@@ -528,14 +551,12 @@ public static class LedgerEngine
             return new LedgerTransition(state, false, "The journal is full: no journal entry id is left.", null);
         }
 
-        var nextState = state with
-        {
-            Accounts = applied.Accounts,
-            Journal = state.Journal.Add(entry),
-            NextEntryId = JournalEntryId.From(state.NextEntryId + 1),
-            TotalDebits = NonNegativeDecimal.From(state.TotalDebits + totals.DebitTotal),
-            TotalCredits = NonNegativeDecimal.From(state.TotalCredits + totals.CreditTotal)
-        };
+        var nextState = new LedgerState(
+            applied.Accounts,
+            state.Journal.Add(entry),
+            JournalEntryId.From(state.NextEntryId + 1),
+            NonNegativeDecimal.From(state.TotalDebits + totals.DebitTotal),
+            NonNegativeDecimal.From(state.TotalCredits + totals.CreditTotal));
 
         return new LedgerTransition(nextState, true, null, entry.Id);
     }
@@ -643,7 +664,15 @@ public static class LedgerEngine
             orig.Id);
 
         var updatedJournal = state.Journal
-            .SetItem(idx, orig with { IsReversed = true })
+            .SetItem(idx, new PostedJournalEntry(
+                orig.Id,
+                orig.Lines,
+                orig.EntryDebitTotal,
+                orig.EntryCreditTotal,
+                orig.Memo,
+                orig.PostedAt,
+                isReversed: true,
+                orig.ReversesEntryId))
             .Add(reversalEntry);
 
         if (state.NextEntryId == int.MaxValue)
@@ -651,14 +680,12 @@ public static class LedgerEngine
             return new LedgerTransition(state, false, "The journal is full: no journal entry id is left.", null);
         }
 
-        var nextState = state with
-        {
-            Accounts = applied.Accounts,
-            Journal = updatedJournal,
-            NextEntryId = JournalEntryId.From(state.NextEntryId + 1),
-            TotalDebits = NonNegativeDecimal.From(state.TotalDebits + orig.EntryCreditTotal),
-            TotalCredits = NonNegativeDecimal.From(state.TotalCredits + orig.EntryDebitTotal)
-        };
+        var nextState = new LedgerState(
+            applied.Accounts,
+            updatedJournal,
+            JournalEntryId.From(state.NextEntryId + 1),
+            NonNegativeDecimal.From(state.TotalDebits + orig.EntryCreditTotal),
+            NonNegativeDecimal.From(state.TotalCredits + orig.EntryDebitTotal));
 
         return new LedgerTransition(nextState, true, null, reversalEntry.Id);
     }

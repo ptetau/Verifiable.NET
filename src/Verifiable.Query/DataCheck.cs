@@ -216,7 +216,9 @@ internal static class DataCheck
         foreach (var (p, i) in ctor.GetParameters().Select((p, i) => (p, i)))
         {
             row.Values.TryGetValue(p.Name!, out var raw);
-            if (!Bind(p.ParameterType, $"{type.Name}.{p.Name}", raw, out args[i])) ok = false;
+            // A part is named by its property: an explicit constructor names its parameter in camelCase (#366).
+            var part = type.GetProperties().FirstOrDefault(m => string.Equals(m.Name, p.Name, StringComparison.OrdinalIgnoreCase))?.Name ?? p.Name;
+            if (!Bind(p.ParameterType, $"{type.Name}.{part}", raw, out args[i])) ok = false;
         }
         var setters = SettableProperties(type, ctor).ToList();
         var assignments = new List<(PropertyInfo Property, object? Value)>();
