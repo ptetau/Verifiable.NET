@@ -32,19 +32,25 @@ internal static partial class RuledShape
         public HashSet<ISymbol> MutableStatics { get; } = [with(SymbolEqualityComparer.Default)];
 
         /// <summary>The calls whose code is not followed, and the collections asked through their comparer.</summary>
-        public List<string> Unknown { get; } = [];
+        public List<ShapeReason> Unknown { get; } = [];
 
         /// <summary>Whether the value itself is handed to code that is not followed, which may read all of it.</summary>
         public bool All { get; set; }
 
-        public bool Reads(ISymbol member) => All || Members.Contains(member.OriginalDefinition);
+        /// <summary>Whether the rule may read <paramref name="member"/>: it names it, or takes the whole value.</summary>
+        public bool Reads(ISymbol member) => All || Names(member);
+
+        /// <summary>Whether the rule is seen to read <paramref name="member"/>. Only that can refuse the type.</summary>
+        public bool Names(ISymbol member) => Members.Contains(member.OriginalDefinition);
     }
 
-    private static void AddReadReasons(RuleReads reads, List<string> reasons)
+    private static void AddReadReasons(RuleReads reads, List<ShapeReason> reasons)
     {
         foreach (var used in reads.MutableStatics)
         {
-            reasons.Add($"the rule reads the static `{used.Name}`, which can change after the check: make it `static readonly` or a `const`");
+            reasons.Add(new ShapeReason(ShapeReasonKind.MutableStatic,
+                $"the rule reads the static `{used.Name}`, which can change after the check: make it `static readonly` or a `const`",
+                Refuses: false));
         }
 
         reasons.AddRange(reads.Unknown);
@@ -94,8 +100,10 @@ internal static partial class RuledShape
             return;
         }
 
-        reads.Unknown.Add($"the rule calls `{definition.ContainingType?.Name}.{definition.Name}`, whose code cannot be read here (no body, " +
-            "another assembly, or chosen at run time), so what it reads is not known: call code of this assembly, not through an interface");
+        reads.Unknown.Add(new ShapeReason(ShapeReasonKind.UnfollowedCall,
+            $"the rule calls `{definition.ContainingType?.Name}.{definition.Name}`, whose code cannot be read here (no body, " +
+            "another assembly, or chosen at run time), so what it reads is not known: call code of this assembly, not through an interface",
+            Refuses: false));
     }
 
     private static bool CanFollow(RuleReads reads, IMethodSymbol definition)
@@ -141,6 +149,9 @@ internal static partial class RuledShape
         {
             case IFieldReferenceOperation or IPropertyReferenceOperation:
                 ReadReference(reads, operation);
+                break;
+            case IEventReferenceOperation raised:
+                ReadMember(reads, raised.Event, mutableStatic: false);
                 break;
             case IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } self:
                 reads.All |= IsOfType(reads.Type, self.Type) && !ReadsOneMember(reads, self);
@@ -210,7 +221,8 @@ internal static partial class RuledShape
                 Call(reads, pattern.DeconstructSymbol as IMethodSymbol);
                 break;
             case var other when NotFollowed.Contains(other.Kind):
-                reads.Unknown.Add("the rule runs code that is not followed (`using`, `await` or `dynamic`): write it without");
+                reads.Unknown.Add(new ShapeReason(ShapeReasonKind.UnfollowedCode,
+                    "the rule runs code that is not followed (`using`, `await` or `dynamic`): write it without", Refuses: false));
                 break;
         }
     }
@@ -271,8 +283,9 @@ internal static partial class RuledShape
     }
 
     private static void AddLookup(RuleReads reads, IOperation asked) =>
-        reads.Unknown.Add($"the rule looks up in `{asked.Syntax}`, through the comparer it was built with, which may answer differently later: " +
-            "search its items instead (`Any(item => item == key)`)");
+        reads.Unknown.Add(new ShapeReason(ShapeReasonKind.ComparerLookup,
+            $"the rule looks up in `{asked.Syntax}`, through the comparer it was built with, which may answer differently later: " +
+            "search its items instead (`Any(item => item == key)`)", Refuses: false));
 
     private static bool IsKeyed(IOperation? value)
     {

@@ -14,7 +14,7 @@ namespace Verifiable.Analyzers;
 /// </summary>
 internal static partial class RuledShape
 {
-    private static void AddWriteReasons(Compilation compilation, INamedTypeSymbol type, RuleReads reads, List<string> reasons,
+    private static void AddWriteReasons(Compilation compilation, INamedTypeSymbol type, RuleReads reads, List<ShapeReason> reasons,
         CancellationToken cancellationToken)
     {
         var storage = OwnBodies(compilation, type, cancellationToken)
@@ -165,21 +165,26 @@ internal static partial class RuledShape
         return true;
     }
 
-    private static string? WhyNotWritten(ISymbol written, RuleReads reads)
+    private static ShapeReason? WhyNotWritten(ISymbol written, RuleReads reads)
     {
         if (written is INamedTypeSymbol)
         {
-            return "its code assigns `this`, or passes it by `ref`, outside a constructor, which replaces the whole value: remove that";
+            return new ShapeReason(ShapeReasonKind.AssignsThis,
+                "its code assigns `this`, or passes it by `ref`, outside a constructor, which replaces the whole value: remove that",
+                Refuses: true);
         }
 
         if (reads.Reads(written))
         {
-            return $"`{written.Name}`, which the rule reads, is written (or handed out by `ref`) outside a constructor: write it only in " +
-                "a constructor, before its check, and change it by building a new value";
+            return new ShapeReason(ShapeReasonKind.ReadMemberWritten,
+                $"`{written.Name}`, which the rule reads, is written (or handed out by `ref`) outside a constructor: write it only in " +
+                "a constructor, before its check, and change it by building a new value", Refuses: reads.Names(written));
         }
 
         return CarriesAFact(written)
-            ? $"`{written.Name}` is written outside a constructor, and may get a value its type does not allow: write it only in a constructor"
+            ? new ShapeReason(ShapeReasonKind.FreeMemberWritten,
+                $"`{written.Name}` is written outside a constructor, and may get a value its type does not allow: write it only in a constructor",
+                Refuses: false)
             : null;
     }
 }

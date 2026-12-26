@@ -19,7 +19,7 @@ namespace Verifiable.Analyzers.Tests;
 /// The shape of a ruled type (#366, S5): each reason a value of it may break its rule, as a program that shows the bad value
 /// (run), with the accepted form of the same type, on which every route is run and none gives a broken value.
 /// </summary>
-public class RuledShapeTests
+public partial class RuledShapeTests
 {
     private const string Usings = "using System; using System.Collections.Generic; using System.Collections.Immutable; " +
         "using System.Text.Json; using System.Text.Json.Serialization; using Verifiable.Contracts;\n";
@@ -334,7 +334,8 @@ public class RuledShapeTests
 
     public static TheoryData<string> Names() => [.. Rows.Keys];
 
-    private sealed record Compiled(IReadOnlyList<string> Errors, CSharpCompilation Compilation);
+    /// <param name="Written">The compilation without what the generators add: the view a generator has.</param>
+    private sealed record Compiled(IReadOnlyList<string> Errors, CSharpCompilation Compilation, CSharpCompilation Written);
 
     private static Compiled Compile(string source, params MetadataReference[] libraries)
     {
@@ -349,7 +350,7 @@ public class RuledShapeTests
             parseOptions: new CSharpParseOptions(LanguageVersion.Preview), optionsProvider: AnalyzerTestHarness.GeneratorOptions());
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var reported);
         var errors = reported.Concat(updated.GetDiagnostics()).Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString()).ToList();
-        return new Compiled(errors, (CSharpCompilation)updated);
+        return new Compiled(errors, (CSharpCompilation)updated, compilation);
     }
 
     private static ShapeAnswer ShapeOf(CSharpCompilation compilation) =>
@@ -391,7 +392,7 @@ public class RuledShapeTests
         Assert.True(Assert.IsType<bool>(broke));
 
         var reasons = ShapeOf(bad.Compilation).Reasons;
-        Assert.Contains(reasons, reason => reason.Contains(row.Reason, StringComparison.Ordinal));
+        Assert.Contains(reasons, reason => reason.Text.Contains(row.Reason, StringComparison.Ordinal));
 
         if (!name.EndsWith("/alias", StringComparison.Ordinal))
         {
@@ -458,8 +459,8 @@ public class RuledShapeTests
         var read = ShapeOf(Compile(Struct($"{Ctor} public int Value {{ get; init; }} {Rule}")).Compilation);
 
         Assert.False(free.Passes);
-        Assert.Equal(free.Reasons.ToArray(), free.WalkOnly.ToArray());
-        Assert.Empty(read.WalkOnly);
+        Assert.DoesNotContain(free.Reasons, reason => reason.Refuses);
+        Assert.All(read.Reasons, reason => Assert.True(reason.Refuses));
     }
 
     /// <summary>The write operations, and the row that shows what each does. Every other operation is named as writing nothing.</summary>
@@ -601,7 +602,7 @@ public class RuledShapeTests
     {
         var program = Compile(Class($"{Ctor} {Value} public System.Numerics.Vector3 Point {{ get; }} {Rule}"));
 
-        Assert.Contains(ShapeOf(program.Compilation).Reasons, reason => reason.Contains("`readonly` struct of your own", StringComparison.Ordinal));
+        Assert.Contains(ShapeOf(program.Compilation).Reasons, reason => reason.Text.Contains("`readonly` struct of your own", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -660,7 +661,7 @@ public class RuledShapeTests
 
         Assert.Empty(program.Errors);
         Assert.DoesNotContain(ShapeOf(program.Compilation).Reasons,
-            reason => reason.Contains("outside a constructor", StringComparison.Ordinal) || reason.Contains("`readonly`", StringComparison.Ordinal));
+            reason => reason.Text.Contains("outside a constructor", StringComparison.Ordinal) || reason.Text.Contains("`readonly`", StringComparison.Ordinal));
     }
 
     [Theory]

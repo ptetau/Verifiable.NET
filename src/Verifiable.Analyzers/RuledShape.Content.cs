@@ -10,31 +10,46 @@ namespace Verifiable.Analyzers;
 /// <summary>Whether what a part holds can change once it is stored, at any depth.</summary>
 internal static partial class RuledShape
 {
-    private static void AddContentReasons(Compilation compilation, INamedTypeSymbol type, List<string> reasons)
+    private static void AddContentReasons(Compilation compilation, INamedTypeSymbol type, RuleReads reads, List<ShapeReason> reasons)
     {
+        // The generated `Value` of an alias is not there in a generator's view, so what it holds is judged by its type.
+        var alias = StorageAnalysis.TryGetConstrainedUnderlying(type, out var underlying, out _);
+        if (alias && WhyContentCanChange(compilation, underlying!, NewTypeSet(), openArguments: true) is { } held)
+        {
+            reasons.Add(ContentReason("Value", held, refuses: false));
+        }
+
         for (var cur = type; cur is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) }; cur = cur.BaseType)
         {
             if (cur.GetMembers().OfType<IEventSymbol>().FirstOrDefault(e => !e.IsStatic) is { } raised)
             {
-                reasons.Add($"subscribing to the event `{raised.Name}` changes the value: remove it");
+                reasons.Add(new ShapeReason(ShapeReasonKind.Event,
+                    $"subscribing to the event `{raised.Name}` changes the value: remove it", Refuses: reads.Names(raised)));
             }
 
-            foreach (var field in cur.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst))
+            foreach (var field in cur.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst && !(alias && IsAliasValue(f))))
             {
-                var name = field.AssociatedSymbol?.Name ?? field.Name;
+                var member = field.AssociatedSymbol ?? field;
                 if (field.RefKind != RefKind.None)
                 {
-                    reasons.Add($"`{name}` is a `ref` field, a window on a variable that can change: store the value itself");
+                    reasons.Add(new ShapeReason(ShapeReasonKind.RefField,
+                        $"`{member.Name}` is a `ref` field, a window on a variable that can change: store the value itself",
+                        Refuses: reads.Names(member)));
                 }
                 else if (WhyContentCanChange(compilation, field.Type, NewTypeSet(), openArguments: true) is { } why)
                 {
-                    reasons.Add($"`{name}` can change after the check: {why}");
+                    reasons.Add(ContentReason(member.Name, why, reads.Names(member)));
                 }
             }
         }
     }
 
-    private static void AddArgumentReasons(Compilation compilation, INamedTypeSymbol type, List<string> reasons)
+    private static bool IsAliasValue(IFieldSymbol field) => string.Equals((field.AssociatedSymbol ?? field).Name, "Value", StringComparison.Ordinal);
+
+    private static ShapeReason ContentReason(string name, string why, bool refuses) =>
+        new ShapeReason(ShapeReasonKind.ContentCanChange, $"`{name}` can change after the check: {why}", refuses);
+
+    private static void AddArgumentReasons(Compilation compilation, INamedTypeSymbol type, List<ShapeReason> reasons)
     {
         for (INamedTypeSymbol? cur = type; cur is not null; cur = cur.ContainingType)
         {
@@ -42,7 +57,8 @@ internal static partial class RuledShape
             {
                 if (WhyContentCanChange(compilation, argument, NewTypeSet(), openArguments: false) is { } why)
                 {
-                    reasons.Add($"a type argument can change after the check: {why}");
+                    reasons.Add(new ShapeReason(ShapeReasonKind.TypeArgumentCanChange,
+                        $"a type argument can change after the check: {why}", Refuses: false));
                 }
             }
         }
