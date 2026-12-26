@@ -30,6 +30,9 @@ internal sealed partial class RuledFormRewrite
     /// <summary>The positional parameters and the names they take.</summary>
     private readonly List<(IParameterSymbol Symbol, string Name)> _parts = [];
 
+    /// <summary>Whether the edits seal the class, which the fix says in its title.</summary>
+    private bool _sealed;
+
     private RuledFormRewrite(Project project, INamedTypeSymbol type, CancellationToken cancel)
     {
         _project = project;
@@ -44,8 +47,11 @@ internal sealed partial class RuledFormRewrite
         }
     }
 
-    /// <summary>The solution with <paramref name="type"/> in the form, or null when that cannot be done safely.</summary>
-    internal static async Task<Solution?> RunAsync(Project project, INamedTypeSymbol type, CancellationToken cancel)
+    /// <summary>
+    /// The solution with <paramref name="type"/> in the form, and whether the class was sealed too, or null when that cannot
+    /// be done safely.
+    /// </summary>
+    internal static async Task<(Solution Changed, bool Sealed)?> RunAsync(Project project, INamedTypeSymbol type, CancellationToken cancel)
     {
         var compilation = await project.GetCompilationAsync(cancel).ConfigureAwait(false);
         if (compilation is null)
@@ -80,7 +86,7 @@ internal sealed partial class RuledFormRewrite
         }
 
         var changed = await rewrite.ApplyAsync().ConfigureAwait(false);
-        return await rewrite.CompilesAsBeforeAsync(changed).ConfigureAwait(false) ? changed : null;
+        return await rewrite.CompilesAsBeforeAsync(changed).ConfigureAwait(false) ? (changed, rewrite._sealed) : null;
     }
 
     /// <summary>
@@ -307,6 +313,8 @@ internal sealed partial class RuledFormRewrite
         {
             return;
         }
+
+        _sealed = true;
 
         // Before `partial`, which C# wants next to the keyword.
         var declaration = Declarations().First();

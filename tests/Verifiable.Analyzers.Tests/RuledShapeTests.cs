@@ -117,10 +117,90 @@ public class RuledShapeTests
                 "var a = new Amount(1); Limits.Floor = 5; return !a.Positive;", "the static `Floor`", twin));
         }
 
+        foreach (var isClass in new[] { true, false })
+        {
+            AddWriteRows(rows, isClass);
+            AddUnreadRows(rows, isClass);
+        }
+
         AddClassRows(rows);
         AddStructRows(rows);
         AddAliasRows(rows);
         return rows;
+    }
+
+    /// <summary>A write of the storage the rule reads by the accessor of a member it does not read, one row for each kind of write.</summary>
+    private static void AddWriteRows(Dictionary<string, Row> rows, bool isClass)
+    {
+        var kind = isClass ? "class" : "struct";
+        var twin = Twin(isClass);
+        void Add(string name, string body, string members = "private readonly int _v;", string read = "_v", string helpers = "", string set = "_v = value;") =>
+            rows.Add($"{name}/{kind}", new(
+                (isClass ? (Func<string, string>)(m => Class(m)) : m => Struct(m))(
+                    $"{members} [JsonConstructor] public Amount(int value) {{ {set} {Check} }} public int Value => {read}; " +
+                    $"public int Other {{ get => 0; [Unverifiable] init {{ {body} }} }} {Rule}") + " " + helpers,
+                "return !(new Amount(1) with { Other = -1 }).Positive;", "which the rule reads", twin));
+        const string Poke = "public static class Poke { public static void Set(ref int x) => x = -1; public static void Give(out int x) => x = -1; }";
+
+        Add("write assignment", "_v = value;");
+        Add("write compound", "_v += value - 1;");
+        Add("write coalesce", "_n ??= value;", "private readonly int? _n;", "_n ?? 1", set: "");
+        Add("write increment", "_v--; _v--;");
+        Add("write deconstruction", "(_v, _) = (value, 0);");
+        Add("write ref argument", "Poke.Set(ref _v);", helpers: Poke);
+        Add("write out argument", "Poke.Give(out _v);", helpers: Poke);
+        Add("write ref local", "ref var x = ref _v; x = value;");
+        Add("write mutating struct", "_c.Set(value);", "private readonly Cell _c;", "_c.N", "public struct Cell { public int N; public void Set(int v) => N = v; }", "_c.N = value;");
+        Add("write through a struct", "_c.N = value;", "private readonly Cell _c;", "_c.N", "public struct Cell { public int N; }", "_c.N = value;");
+        rows.Add($"write by an indexer/{kind}", new(
+            (isClass ? (Func<string, string>)(m => Class(m)) : m => Struct(m))(
+                $"private readonly int _v; [JsonConstructor] public Amount(int value) {{ _v = value; {Check} }} public int Value => _v; " +
+                $"public int this[int i] {{ get => 0; [Unverifiable] init => _v = value; }} {Rule}"),
+            "return !(new Amount(1) { [0] = -1 }).Positive;", "which the rule reads", twin));
+    }
+
+    /// <summary>Code the answer depends on that is in another part of the type, or that no reading of the source finds.</summary>
+    private static void AddUnreadRows(Dictionary<string, Row> rows, bool isClass)
+    {
+        var kind = isClass ? "class" : "struct";
+        var twin = Twin(isClass);
+        string Type(string members, string extra = "") => (isClass ? Class(members) : Struct(members)) + " " + extra;
+        void Add(string name, Row row) => rows.Add($"{name}/{kind}", row);
+        var leak = Leak.Replace("Amount?", isClass ? "Amount?" : "Amount", StringComparison.Ordinal);
+        const string Store = "public static class Store { public static int N; }";
+
+        Add("partial constructor", new(
+            Type($"[JsonConstructor] public partial Amount(int v); public partial Amount(int v) {{ Value = v; }} {Value} {Rule}"),
+            "return !new Amount(-1).Positive;", "does not end with the check", twin));
+        Add("partial getter leaks this", new(
+            Type($"public Amount(int value) {{ _ = Seen; Value = value; {Check} }} public partial int Seen {{ get; }} " +
+                $"public partial int Seen {{ get {{ Leak.Keep(this); return 0; }} }} {Value} {Rule}", leak),
+            "try { _ = new Amount(-1); } catch (ArgumentException) { } return Leak.Kept is { Positive: false };", "lets `this` out", twin));
+        Add("static through an interface", new(
+            Type($"{Ctor} {Value} private static int Floor<T>() where T : IFloor => T.Floor; [Invariant(\"Above.\")] public bool Positive => Value > Floor<Limits>();",
+                "public interface IFloor { static abstract int Floor { get; } } public sealed class Limits : IFloor { public static int Floor => Store.N; } " + Store),
+            "var a = new Amount(1); Store.N = 5; return !a.Positive;", "cannot be read", twin));
+        Add("foreach", new(
+            Type($"{Ctor} {Value} [Invariant(\"Above.\")] public bool Positive {{ get {{ foreach (var floor in new Floors()) {{ if (Value <= floor) return false; }} return true; }} }}",
+                "public sealed class Floors { public Step GetEnumerator() => new Step(); } public sealed class Step { private bool _done; " +
+                "public int Current => Store.N; public bool MoveNext() { var more = !_done; _done = true; return more; } } " + Store),
+            "var a = new Amount(1); Store.N = 5; return !a.Positive;", "the static `N`", twin));
+        Add("Delegate part", new(
+            Type($"public Amount(Delegate read) {{ Read = read; {Check} }} public Delegate Read {{ get; }} [Invariant(\"Positive.\")] public bool Positive => (int)Read.DynamicInvoke()! > 0;"),
+            "var x = 1; var a = new Amount(new Func<int>(() => x)); x = -1; return !a.Positive;", "may be any", twin));
+        Add("MulticastDelegate part", new(
+            Type($"public Amount(MulticastDelegate read) {{ Read = read; {Check} }} public MulticastDelegate Read {{ get; }} [Invariant(\"Positive.\")] public bool Positive => (int)Read.DynamicInvoke()! > 0;"),
+            "var x = 1; var a = new Amount(new Func<int>(() => x)); x = -1; return !a.Positive;", "may be any", twin));
+        Add("base in another assembly", new(
+            Type($"public Amount(Bag items) {{ Items = items; {Check} }} public Bag Items {{ get; }} [Invariant(\"Positive.\")] public bool Positive => Items[0] > 0;",
+                "public sealed class Bag : List<int> { }"),
+            "var bag = new Bag { 1 }; var a = new Amount(bag); bag[0] = -1; return !a.Positive;", "mutable collection",
+            Twin(isClass, "public Bag Items { get; }", "Items = new Bag(value);", extra: "public sealed record Bag(int N);")));
+        Add("comparer", new(
+            Type($"public Amount(ImmutableHashSet<int> set) {{ Set = set; {Check} }} public ImmutableHashSet<int> Set {{ get; }} [Invariant(\"Has one.\")] public bool Positive => Set.Contains(1);",
+                "public sealed class Loose : IEqualityComparer<int> { public bool Off; public bool Equals(int a, int b) => !Off && a == b; public int GetHashCode(int a) => a; }"),
+            "var loose = new Loose(); var a = new Amount(ImmutableHashSet.Create<int>(loose, 1)); loose.Off = true; return !a.Positive;", "comparer",
+            Twin(isClass, "public ImmutableHashSet<int> Set { get; }", "Set = ImmutableHashSet.Create(value);")));
     }
 
     private static void AddClassRows(Dictionary<string, Row> rows)
@@ -144,6 +224,13 @@ public class RuledShapeTests
             "public abstract record Base { public int Value { get; protected set; } public void Break() => Value = -1; }" +
                 Class($"public Amount(int value) {{ Value = value; {Check} }} {Rule}", "public sealed partial record Amount : Base"),
             "var a = new Amount(1); a.Break(); return !a.Positive;", "base class `Base`", twin));
+        rows.Add("finalizer/class", new(
+            Class($"{Ctor} {Value} ~Amount() => Leak.Kept = this; {Rule}") + Leak,
+            "Fail(); GC.Collect(); GC.WaitForPendingFinalizers(); return Leak.Kept is { Positive: false }; " +
+                "static void Fail() { try { _ = new Amount(-1); } catch (ArgumentException) { } }", "finalizer", twin));
+        rows.Add("copy constructor/class", new(
+            Class($"{Ctor} private Amount(Amount other) {{ Value = -1; }} {Value} {Rule}"),
+            "return !(new Amount(1) with { }).Positive;", "does not end with the check", twin));
         rows.Add("event/class", new(
             Class($"{Ctor} {Value} public event Action? Changed; [Invariant(\"No one listens.\")] public bool Positive => Value > 0 && Changed is null;"),
             "var a = new Amount(1); a.Changed += () => { }; return !a.Positive;", "event `Changed`", twin));
@@ -162,6 +249,13 @@ public class RuledShapeTests
             "var a = new Amount(1); a.Reset(); return !a.Positive;", "write `readonly`", twin));
         rows.Add("no JsonConstructor/struct", new(Struct($"{Ctor.Replace("[JsonConstructor] ", "", StringComparison.Ordinal)} {Value} {Rule}"),
             "return !JsonSerializer.Deserialize<Amount>(\"{\\\"Value\\\":1}\").Positive;", "`[JsonConstructor]`", twin));
+        rows.Add("private JsonConstructor/struct", new(
+            Struct($"[JsonConstructor] private Amount(int value) {{ Value = value; {Check} }} public static Amount Of(int value) => new(value); {Value} {Rule}") +
+                " [JsonSerializable(typeof(Amount))] public partial class Context : JsonSerializerContext { }",
+            "return !((Amount)JsonSerializer.Deserialize(\"{\\\"Value\\\":1}\", typeof(Amount), Context.Default)!).Positive;", "`[JsonConstructor]`", twin));
+        rows.Add("write this/struct", new(
+            Struct($"private readonly int _v; {Ctor.Replace("Value = value;", "_v = value;", StringComparison.Ordinal)} public int Value => _v; public int Other {{ get => 0; [Unverifiable] init => this = default; }} {Rule}"),
+            "return !(new Amount(1) with { Other = -1 }).Positive;", "replaces the whole value", twin));
         rows.Add("ref field/struct", new(
             Struct($"public Amount(ref int value) {{ Value = ref value; {Check} }} public readonly ref int Value; {Rule}", "public readonly ref partial struct Amount"),
             "var x = 1; var a = new Amount(ref x); x = -1; return !a.Positive;", "`ref` field", twin));
@@ -290,6 +384,89 @@ public class RuledShapeTests
         var type = value.GetType();
         var positive = type.GetProperty("Positive") is { } rule ? (bool)rule.GetValue(value)! : (int)type.GetProperty("Value")!.GetValue(value)! > 0;
         return positive && type.GetProperties().All(p => p.PropertyType.IsValueType || p.Name == "Note" || p.GetValue(value) is not null);
+    }
+
+    [Fact]
+    public void ASettableFreeMemberOfAStructOnlyKeepsTheWalk()
+    {
+        var free = ShapeOf(Compile(Struct($"{Ctor} {Value} public string? Note {{ get; init; }} {Rule}")).Compilation);
+        var read = ShapeOf(Compile(Struct($"{Ctor} public int Value {{ get; init; }} {Rule}")).Compilation);
+
+        Assert.False(free.Passes);
+        Assert.Equal(free.Reasons.ToArray(), free.WalkOnly.ToArray());
+        Assert.Empty(read.WalkOnly);
+    }
+
+    /// <summary>The write operations, and the row that shows what each does. Every other operation is named as writing nothing.</summary>
+    private static readonly Dictionary<OperationKind, string> Writes = new()
+    {
+        [OperationKind.SimpleAssignment] = "write assignment",
+        [OperationKind.CompoundAssignment] = "write compound",
+        [OperationKind.CoalesceAssignment] = "write coalesce",
+        [OperationKind.Increment] = "write increment",
+        [OperationKind.Decrement] = "write increment",
+        [OperationKind.DeconstructionAssignment] = "write deconstruction",
+        [OperationKind.Argument] = "write ref argument",
+        [OperationKind.AddressOf] = "write ref local",
+        [OperationKind.EventAssignment] = "event",
+        [OperationKind.Invocation] = "write mutating struct",
+    };
+
+    private const string WritesNothing =
+        "None Invalid Block VariableDeclarationGroup Switch Loop Labeled Branch Empty Return YieldBreak YieldReturn Lock Try Using " +
+        "ExpressionStatement LocalFunction Stop End RaiseEvent Literal Conversion ArrayElementReference LocalReference " +
+        "ParameterReference FieldReference MethodReference PropertyReference EventReference Unary Binary Conditional Coalesce " +
+        "AnonymousFunction ObjectCreation TypeParameterObjectCreation ArrayCreation InstanceReference IsType Await Parenthesized " +
+        "ConditionalAccess ConditionalAccessInstance InterpolatedString AnonymousObjectCreation ObjectOrCollectionInitializer " +
+        "MemberInitializer CollectionElementInitializer NameOf Tuple DynamicObjectCreation DynamicMemberReference DynamicInvocation " +
+        "DynamicIndexerAccess TranslatedQuery DelegateCreation DefaultValue TypeOf SizeOf IsPattern Throw DeclarationExpression " +
+        "OmittedArgument FieldInitializer VariableInitializer PropertyInitializer ParameterInitializer ArrayInitializer " +
+        "VariableDeclarator VariableDeclaration CatchClause CaseClause InterpolatedStringText Interpolation ConstantPattern " +
+        "DeclarationPattern TupleBinary MethodBody ConstructorBody Discard FlowCapture FlowCaptureReference IsNull CaughtException " +
+        "StaticLocalInitializationSemaphore FlowAnonymousFunction Range ReDim ReDimClause RecursivePattern DiscardPattern " +
+        "SwitchExpression SwitchExpressionArm SwitchCase PropertySubpattern UsingDeclaration NegatedPattern BinaryPattern TypePattern " +
+        "RelationalPattern With InterpolatedStringHandlerCreation InterpolatedStringAddition InterpolatedStringAppendLiteral " +
+        "InterpolatedStringAppendFormatted InterpolatedStringAppendInvalid InterpolatedStringHandlerArgumentPlaceholder " +
+        "FunctionPointerInvocation ListPattern SlicePattern ImplicitIndexerReference Utf8String Attribute InlineArrayAccess " +
+        "CollectionExpression Spread";
+
+    /// <summary>The kinds of a member declaration, and a row for each that can hold code or state; a new kind has none.</summary>
+    private static readonly Dictionary<string, string[]> MemberKinds = new(StringComparer.Ordinal)
+    {
+        ["ConstructorDeclarationSyntax"] = ["no check", "chain writes after", "partial constructor", "copy constructor", "private JsonConstructor"],
+        ["DestructorDeclarationSyntax"] = ["finalizer"],
+        ["MethodDeclarationSyntax"] = ["this through a method", "not readonly"],
+        ["OperatorDeclarationSyntax"] = [],
+        ["ConversionOperatorDeclarationSyntax"] = [],
+        ["PropertyDeclarationSyntax"] = ["init on a read member", "partial getter leaks this", "write assignment"],
+        ["IndexerDeclarationSyntax"] = ["write by an indexer"],
+        ["FieldDeclarationSyntax"] = ["writable field", "ref field"],
+        ["EventDeclarationSyntax"] = ["event"],
+        ["EventFieldDeclarationSyntax"] = ["event"],
+        // Types declared inside, whose own members are of the kinds above; and no member of a type.
+        ["ClassDeclarationSyntax"] = [], ["StructDeclarationSyntax"] = [], ["RecordDeclarationSyntax"] = [],
+        ["InterfaceDeclarationSyntax"] = [], ["ExtensionBlockDeclarationSyntax"] = [], ["ExtensionDeclarationSyntax"] = [], ["EnumDeclarationSyntax"] = [],
+        ["EnumMemberDeclarationSyntax"] = [], ["DelegateDeclarationSyntax"] = [], ["NamespaceDeclarationSyntax"] = [],
+        ["FileScopedNamespaceDeclarationSyntax"] = [], ["GlobalStatementSyntax"] = [], ["IncompleteMemberSyntax"] = [],
+    };
+
+    /// <summary>The kinds of constructor: how C# gives a type one, and the row of each.</summary>
+    private static readonly string[] ConstructorKinds =
+        ["no constructor", "positional", "no check", "chain writes after", "partial constructor", "copy constructor", "private JsonConstructor"];
+
+    [Fact]
+    public void EveryWriteKindMemberKindAndConstructorKindHasARow()
+    {
+        var other = WritesNothing.Split(' ').Select(Enum.Parse<OperationKind>).ToHashSet();
+        Assert.DoesNotContain(Writes.Keys, other.Contains);
+        Assert.DoesNotContain(Enum.GetValues<OperationKind>(), kind => !other.Contains(kind) && !Writes.ContainsKey(kind));
+
+        var members = typeof(Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax).Assembly.GetTypes()
+            .Where(t => !t.IsAbstract && t.IsSubclassOf(typeof(Microsoft.CodeAnalysis.CSharp.Syntax.MemberDeclarationSyntax)));
+        Assert.DoesNotContain(members, t => !MemberKinds.ContainsKey(t.Name));
+
+        var named = Writes.Values.Concat(MemberKinds.Values.SelectMany(rows => rows)).Concat(ConstructorKinds);
+        Assert.DoesNotContain(named, name => !Rows.Keys.Any(row => row.StartsWith(name + "/", StringComparison.Ordinal)));
     }
 
     [Fact]

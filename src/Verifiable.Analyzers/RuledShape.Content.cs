@@ -89,21 +89,14 @@ internal static partial class RuledShape
         return visited.Add(named) ? WhyNamedCanChange(compilation, named, shown, visited, openArguments) : null;
     }
 
-    /// <summary>An enum, or one of the built-in values (a number, a <see langword="string"/>) that cannot change.</summary>
-    private static bool IsPlainValue(ITypeSymbol type)
-    {
-        if (type.TypeKind is TypeKind.Enum or TypeKind.Interface)
-        {
-            return type.TypeKind == TypeKind.Enum;
-        }
-
-        return type.SpecialType switch
-        {
-            SpecialType.None or SpecialType.System_Object => false,
-            SpecialType.System_ValueType or SpecialType.System_Enum => false,
-            var other => other != SpecialType.System_Array,
-        };
-    }
+    /// <summary>
+    /// An enum, or one of the built-in values that cannot change. A list of what may pass: the root class, delegates and
+    /// others are special types too.
+    /// </summary>
+    private static bool IsPlainValue(ITypeSymbol type) =>
+        type.TypeKind == TypeKind.Enum ||
+        type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_UIntPtr ||
+        type.SpecialType == SpecialType.System_DateTime;
 
     /// <summary>The types the other rules already list as mutable.</summary>
     private static string? WhyListed(ITypeSymbol type, string shown)
@@ -148,7 +141,7 @@ internal static partial class RuledShape
 
         if (!SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly))
         {
-            return IsRecorded(type, FixedRecord) ? null : $"the build of the library of {shown} did not record that it cannot change";
+            return IsRecorded(type, FixedRecord) ? null : NotRecorded(shown);
         }
 
         return WhyFieldsCanChange(compilation, type, shown, visited, openArguments);
@@ -184,6 +177,12 @@ internal static partial class RuledShape
 
         for (var cur = type; cur is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) }; cur = cur.BaseType)
         {
+            // A base of another assembly is answered whole: its private state is not seen from here.
+            if (!SymbolEqualityComparer.Default.Equals(cur.ContainingAssembly, compilation.Assembly))
+            {
+                return WhyForeignBaseCanChange(compilation, cur);
+            }
+
             if (WhyOwnFieldsCanChange(compilation, cur, shown, visited, openArguments) is { } why)
             {
                 return why;
@@ -192,6 +191,28 @@ internal static partial class RuledShape
 
         return null;
     }
+
+    private static string? WhyForeignBaseCanChange(Compilation compilation, INamedTypeSymbol parent)
+    {
+        var shown = $"`{parent.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}`";
+        if (WhyListed(parent, shown) is { } listed)
+        {
+            return listed;
+        }
+
+        if (ConstructionSets.IsTrusted(parent, compilation))
+        {
+            return CheckedCodeRules.IsContracts(parent) || IsUnchangeableFrameworkType(parent)
+                ? null
+                : $"its base {shown} is a .NET type not known to be unchangeable";
+        }
+
+        return IsRecorded(parent, FixedRecord) ? null : NotRecorded(shown);
+    }
+
+    private static string NotRecorded(string shown) =>
+        $"the build of the library of {shown} did not record that it cannot change: in that library, mark it `[Verifiable]`, " +
+        "`sealed` and get-only, and build it with this version of Verifiable, or declare the type here";
 
     private static string? WhyOwnFieldsCanChange(Compilation compilation, INamedTypeSymbol type, string shown, HashSet<ITypeSymbol> visited, bool openArguments)
     {

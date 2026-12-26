@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -24,15 +25,32 @@ internal static partial class RuledShape
 
         foreach (var constructor in declared)
         {
-            // An alias's generated constructor runs `IsValid`.
-            var written = constructor.DeclaringSyntaxReferences.Select(r => r.GetSyntax(cancellationToken))
-                .Where(s => !GeneratorOutputMarker.HasValidStamp(s.SyntaxTree.GetText(cancellationToken).ToString()));
-            foreach (var syntax in written)
-            {
-                AddConstructorReason(compilation, type, constructor, syntax, reasons, cancellationToken);
-            }
+            AddDeclarationsReasons(compilation, type, constructor, reasons, cancellationToken);
         }
     }
+
+    private static void AddDeclarationsReasons(Compilation compilation, INamedTypeSymbol type, IMethodSymbol constructor, List<string> reasons,
+        CancellationToken cancellationToken)
+    {
+        // Both parts of a partial constructor. An alias's generated constructor runs `IsValid`.
+        var written = StorageAnalysis.Declarations(constructor, cancellationToken).Where(s => !IsGenerated(s.SyntaxTree, cancellationToken)).ToList();
+        var bodies = written.Where(s => s is not ConstructorDeclarationSyntax { Body: null, ExpressionBody: null }).ToList();
+        if (written.Count > 0 && bodies.Count == 0)
+        {
+            reasons.Add("the body of a constructor cannot be read (`extern`, or a partial one with no implementation): write it in C#");
+        }
+
+        foreach (var syntax in bodies)
+        {
+            AddConstructorReason(compilation, type, constructor, syntax, reasons, cancellationToken);
+        }
+    }
+
+    private static readonly ConditionalWeakTable<SyntaxTree, object> Generated = new();
+
+    /// <summary>Whether a Verifiable generator wrote the file. Asked of every declaration, so remembered for each file.</summary>
+    private static bool IsGenerated(SyntaxTree tree, CancellationToken cancellationToken) =>
+        (bool)Generated.GetValue(tree, t => GeneratorOutputMarker.HasValidStamp(t.GetText(cancellationToken).ToString()));
 
     private static void AddConstructorReason(Compilation compilation, INamedTypeSymbol type, IMethodSymbol constructor, SyntaxNode syntax,
         List<string> reasons, CancellationToken cancellationToken)
@@ -42,11 +60,6 @@ internal static partial class RuledShape
             var form = type.IsRecord ? "it is a positional record" : "it has a primary constructor";
             reasons.Add($"{form}: declare get-only properties and an explicit constructor, and {EndWithCheck}");
             return;
-        }
-
-        if (declaration.Body is null && declaration.ExpressionBody is null)
-        {
-            return; // The other part of a partial constructor.
         }
 
         var onlyChains = declaration.Initializer?.IsKind(SyntaxKind.ThisConstructorInitializer) == true &&
@@ -117,9 +130,9 @@ internal static partial class RuledShape
         };
     }
 
-    /// <summary>A property whose accessors only store and read a value: none has a body.</summary>
+    /// <summary>A property whose accessors only store and read a value: none has a body, in either part of a partial one.</summary>
     private static bool IsAutoProperty(IPropertySymbol property) =>
-        property is { IsVirtual: false, IsOverride: false, IsAbstract: false } && !property.DeclaringSyntaxReferences.IsEmpty &&
-        property.DeclaringSyntaxReferences.All(r => r.GetSyntax() is PropertyDeclarationSyntax { ExpressionBody: null, AccessorList: { } list } &&
-            list.Accessors.All(a => a.Body is null && a.ExpressionBody is null));
+        property is { IsVirtual: false, IsOverride: false, IsAbstract: false, IsExtern: false, DeclaringSyntaxReferences.IsEmpty: false } &&
+        !CheckedCodeRules.IsPartialMember(property) &&
+        property.DeclaringSyntaxReferences.All(r => r.GetSyntax() is PropertyDeclarationSyntax declaration && CheckedCodeRules.IsAutoPropertyDeclaration(declaration));
 }

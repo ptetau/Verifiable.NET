@@ -35,6 +35,7 @@ internal static partial class RuledShape
     internal static ShapeAnswer Of(Compilation compilation, INamedTypeSymbol type, CancellationToken cancellationToken)
     {
         var reasons = new List<string>();
+        var walkOnly = new List<string>();
         // The definition is judged with its type arguments fixed: whoever asks of a constructed type has them judged here.
         if (!SymbolEqualityComparer.Default.Equals(type, type.OriginalDefinition))
         {
@@ -44,16 +45,17 @@ internal static partial class RuledShape
 
         if (SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly))
         {
-            AddSourceReasons(compilation, type, reasons, cancellationToken);
+            AddSourceReasons(compilation, type, reasons, walkOnly, cancellationToken);
         }
         else if (!IsRecorded(type, BuiltRecord))
         {
-            reasons.Add("the build of its library did not record that it has this form, so it cannot be known: build that library with this version of Verifiable");
+            reasons.Add("the build of its library did not record that it has this form, so it cannot be known: in that library, mark it " +
+                "`[Verifiable]`, write the form there until `VER010` says nothing, and build it with this version of Verifiable");
         }
 
         if (IsStructWithoutJsonConstructor(compilation, type))
         {
-            reasons.Add("JSON makes the struct without a constructor: mark a public constructor `[JsonConstructor]`");
+            reasons.Add("JSON makes the struct without a constructor: mark a `public` constructor `[JsonConstructor]`");
         }
 
         if (type.IsSerializable || HasAttribute(type, DataContract))
@@ -64,6 +66,7 @@ internal static partial class RuledShape
         var strict = new CageEntrySettings(ClosedEnums: true, NonDefaultArrays: true);
         return new ShapeAnswer(
             [.. reasons.Distinct(StringComparer.Ordinal)],
+            [.. walkOnly],
             type.IsValueType,
             type.IsValueType && StorageAnalysis.InstanceFields(type).Any(f => StorageAnalysis.DefaultMayBreakAFact(f.AssociatedSymbol ?? f, f.Type, strict)));
     }
@@ -78,9 +81,9 @@ internal static partial class RuledShape
 
     private static bool IsStructWithoutJsonConstructor(Compilation compilation, INamedTypeSymbol type) =>
         type.IsValueType && !IsAlias(type) && compilation.GetTypeByMetadataName(JsonConstructor) is not null &&
-        !type.InstanceConstructors.Any(c => HasAttribute(c, JsonConstructor) ||
-            // JSON runs a struct's own `new()`, which is checked.
-            c is { Parameters.IsEmpty: true, IsImplicitlyDeclared: false, DeclaredAccessibility: Accessibility.Public });
+        // A source-generated context cannot call a private constructor. JSON runs a struct's own `new()`, which is checked.
+        !type.InstanceConstructors.Any(c => c is { IsImplicitlyDeclared: false, DeclaredAccessibility: Accessibility.Public } &&
+            (c.Parameters.IsEmpty || HasAttribute(c, JsonConstructor)));
 
     private static bool HasAttribute(ISymbol symbol, string name) =>
         symbol.GetAttributes().Any(a => string.Equals(a.AttributeClass?.ToDisplayString(), name, StringComparison.Ordinal));
@@ -95,7 +98,8 @@ internal static partial class RuledShape
         return StorageAnalysis.GetInvariantMembers(type).Any(rule => TrustClassifier.Classify(rule, context) == TrustClass.ProvedHere);
     }
 
-    private static void AddSourceReasons(Compilation compilation, INamedTypeSymbol type, List<string> reasons, CancellationToken cancellationToken)
+    private static void AddSourceReasons(Compilation compilation, INamedTypeSymbol type, List<string> reasons, List<string> walkOnly,
+        CancellationToken cancellationToken)
     {
         if (!IsAlias(type) && !HasAProvedRule(compilation, type))
         {
@@ -104,12 +108,20 @@ internal static partial class RuledShape
 
         AddDeclarationReasons(type, reasons);
         AddConstructorReasons(compilation, type, reasons, cancellationToken);
-        AddMemberReasons(compilation, type, reasons, cancellationToken);
+        var reads = Read(compilation, type, cancellationToken);
+        AddReadReasons(reads, reasons);
+        AddMemberReasons(type, reads, reasons, walkOnly, cancellationToken);
+        AddWriteReasons(compilation, type, reads, reasons, cancellationToken);
         AddContentReasons(compilation, type, reasons);
     }
 
     private static void AddDeclarationReasons(INamedTypeSymbol type, List<string> reasons)
     {
+        if (type.GetMembers().OfType<IMethodSymbol>().Any(m => m.MethodKind == MethodKind.Destructor))
+        {
+            reasons.Add("its finalizer runs on a value whose check failed, and can keep it: remove the finalizer");
+        }
+
         if (type.IsValueType)
         {
             if (!type.IsReadOnly)

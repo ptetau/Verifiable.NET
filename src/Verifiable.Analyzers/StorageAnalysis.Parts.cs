@@ -150,7 +150,7 @@ internal static partial class StorageAnalysis
     /// The declarations of <paramref name="method"/>: its own, and those of the part that implements it when it is a partial
     /// method or an accessor of a partial property, where its code is written.
     /// </summary>
-    private static IEnumerable<SyntaxNode> Declarations(IMethodSymbol method, CancellationToken cancellationToken)
+    internal static IEnumerable<SyntaxNode> Declarations(IMethodSymbol method, CancellationToken cancellationToken)
     {
         var parts = method.PartialImplementationPart is { } implementation ? new[] { method, implementation } : new[] { method };
         foreach (var reference in parts.SelectMany(p => p.DeclaringSyntaxReferences))
