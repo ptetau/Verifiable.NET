@@ -175,11 +175,11 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         EquatableArray<Diagnostic> Refusals);
 
     /// <summary>What one parameter's type walk has found: its gates, and the parts no port can carry.</summary>
-    private sealed class Walk
+    private sealed class Walk(Dictionary<string, GateModel> gates, HashSet<ITypeSymbol> visiting)
     {
-        public Dictionary<string, GateModel> Gates { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, GateModel> Gates { get; } = gates;
 
-        public HashSet<ITypeSymbol> Visiting { get; } = new(SymbolEqualityComparer.Default);
+        public HashSet<ITypeSymbol> Visiting { get; } = visiting;
 
         public string Path { get; set; } = string.Empty;
 
@@ -297,7 +297,9 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         var models = ImmutableArray.CreateBuilder<DomainMemberModel>(method.Parameters.Length);
         foreach (var p in method.Parameters)
         {
-            var walk = new Walk { Path = p.Name };
+            var gates = new Dictionary<string, GateModel>(StringComparer.Ordinal);
+            var visiting = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+            var walk = new Walk(gates, visiting) { Path = p.Name };
             var isNonDefault = TypeRefHelper.HasNonDefaultAttribute(p);
             var shape = BuildTypeShapeModel(p.Type, forCollectionItem: false, isNonDefault, usings, walk);
             models.Add(new DomainMemberModel(p.Name, shape));
@@ -306,12 +308,9 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
                 walk.Refusals.Add($"`{p.Name}` is passed by reference, and a port cannot hand a value back. Fix: take `{p.Name}` by value and return the new value");
             }
 
-            foreach (var gate in walk.Gates)
+            foreach (var gate in gates.Where(g => !discoveredGates.ContainsKey(g.Key)))
             {
-                if (!discoveredGates.ContainsKey(gate.Key))
-                {
-                    discoveredGates.Add(gate.Key, gate.Value);
-                }
+                discoveredGates.Add(gate.Key, gate.Value);
             }
 
             foreach (var refusal in walk.Refusals)
@@ -1587,7 +1586,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
 
     /// <summary>
     /// The raw form says which side it is, and holds that side only. A missing side, both sides, or no flag is a
-    /// violation: no <c>Result</c> is built from a guess, and none is ever a <c>default</c> one.
+    /// violation: no <c>Result</c> is built from a guess, and none is ever a <see langword="default"/> one.
     /// </summary>
     private static void EmitResult(StringBuilder sb, TypeShapeModel result, Site site, ref int counter)
     {

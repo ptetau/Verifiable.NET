@@ -286,10 +286,10 @@ internal static class TypeRefHelper
     }
 
     /// <summary>
-    /// The .NET types a port carries, besides the primitives, <c>string</c> and enums. Any other .NET type is refused
+    /// The .NET types a port carries, besides the primitives, <see langword="string"/> and enums. Any other .NET type is refused
     /// (VER210): a gate built from its constructor would lose what the type holds.
     /// </summary>
-    internal static readonly ImmutableDictionary<string, WireKind> WireTypes = new Dictionary<string, WireKind>
+    internal static readonly ImmutableDictionary<string, WireKind> WireTypes = new Dictionary<string, WireKind>(StringComparer.Ordinal)
     {
         ["System.Guid"] = WireKind.Scalar,
         ["System.DateTimeOffset"] = WireKind.Scalar,

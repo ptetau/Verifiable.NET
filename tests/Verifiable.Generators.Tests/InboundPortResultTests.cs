@@ -106,13 +106,13 @@ public class InboundPortResultTests
         CSharpGeneratorDriver
             .Create([new TypeAliasGenerator().AsSourceGenerator(), new InboundPortGenerator().AsSourceGenerator()], parseOptions: parseOptions)
             .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generatorDiagnostics);
-        var diagnostics = generatorDiagnostics.AddRange(output.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning && d.Id != "CS1701"));
-        Assert.True(diagnostics.IsEmpty, string.Join("\n", diagnostics));
+        var diagnostics = generatorDiagnostics.AddRange(output.GetDiagnostics().Where(static d => d.Severity >= DiagnosticSeverity.Warning && !string.Equals(d.Id, "CS1701", StringComparison.Ordinal)));
+        Assert.True(diagnostics.IsEmpty, string.Join('\n', diagnostics));
         using var stream = new MemoryStream();
         var emitted = output.Emit(stream);
-        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
         stream.Position = 0;
-        return new AssemblyLoadContext(null, isCollectible: true).LoadFromStream(stream);
+        return new AssemblyLoadContext(name: null, isCollectible: true).LoadFromStream(stream);
     }
 
     private static MethodInfo Port(string name) => Built.Value.GetType("Domain.EnginePort")!.GetMethod(name)!;
@@ -130,7 +130,7 @@ public class InboundPortResultTests
 
     private static object Ok(dynamic result)
     {
-        Assert.True((bool)result.IsValid, string.Join(";", (ImmutableArray<ContractViolation>)result.Violations));
+        Assert.True((bool)result.IsValid, string.Join(';', (ImmutableArray<ContractViolation>)result.Violations));
         return (object)result.Value;
     }
 
@@ -180,7 +180,7 @@ public class InboundPortResultTests
     {
         dynamic result = Call(method, json);
         Assert.False((bool)result.IsValid);
-        Assert.Contains(field, (string[])Fields(result));
+        Assert.Contains(field, (string[])Fields(result), StringComparer.Ordinal);
     }
 
     [Theory]

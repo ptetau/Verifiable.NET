@@ -18,6 +18,26 @@ internal static class PortTypeRules
 {
     private const string UseARecord = "declare a record of your own with the parts you need, and take that";
 
+    /// <summary>The immutable collection to take for a .NET collection of each name.</summary>
+    private static readonly Dictionary<string, string> Immutable = new(StringComparer.Ordinal)
+    {
+        ["List"] = "ImmutableList",
+        ["IList"] = "ImmutableList",
+        ["ICollection"] = "ImmutableList",
+        ["IEnumerable"] = "ImmutableList",
+        ["IReadOnlyCollection"] = "ImmutableList",
+        ["Dictionary"] = "ImmutableDictionary",
+        ["IDictionary"] = "ImmutableDictionary",
+        ["IReadOnlyDictionary"] = "ImmutableDictionary",
+        ["SortedDictionary"] = "ImmutableDictionary",
+        ["IImmutableDictionary"] = "ImmutableDictionary",
+        ["HashSet"] = "ImmutableHashSet",
+        ["ISet"] = "ImmutableHashSet",
+        ["IReadOnlySet"] = "ImmutableHashSet",
+        ["SortedSet"] = "ImmutableHashSet",
+        ["IImmutableSet"] = "ImmutableHashSet",
+    };
+
     public static bool IsResult(ITypeSymbol type) =>
         type is INamedTypeSymbol named &&
         string.Equals(CheckedCodeRules.ContractsDefinitionName(named), "Verifiable.Contracts.Result<T, TError>", StringComparison.Ordinal);
@@ -29,7 +49,7 @@ internal static class PortTypeRules
     public static List<IPropertySymbol> PublicProperties(INamedTypeSymbol type) =>
         SelfAndBases(type)
             .SelectMany(static t => t.GetMembers().OfType<IPropertySymbol>())
-            .Where(static p => !p.IsStatic && !p.IsIndexer && p.DeclaredAccessibility == Accessibility.Public && p.Name != "EqualityContract")
+            .Where(static p => !p.IsStatic && !p.IsIndexer && p.DeclaredAccessibility == Accessibility.Public && !string.Equals(p.Name, "EqualityContract", StringComparison.Ordinal))
             .GroupBy(static p => p.Name, StringComparer.Ordinal)
             .Select(static g => g.First())
             .ToList();
@@ -60,13 +80,17 @@ internal static class PortTypeRules
             : WhyNotBuilt(named);
     }
 
+    /// <summary>Whether the port takes <paramref name="type"/> apart by a rule of its own, not by its constructor.</summary>
     private static bool IsKnown(INamedTypeSymbol type) =>
-        !type.IsTupleType &&
-        (type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ||
-         IsResult(type) ||
-         TypeRefHelper.TryGetConstrainedUnderlyingType(type, out _) ||
-         TypeRefHelper.IsScalarOrKnownBclType(type) ||
-         TypeRefHelper.WireKindOf(type) is not null);
+        !type.IsTupleType && (HasItsOwnRule(type) || IsValueOfTheWire(type));
+
+    private static bool HasItsOwnRule(INamedTypeSymbol type) =>
+        IsResult(type) || TypeRefHelper.TryGetConstrainedUnderlyingType(type, out _);
+
+    private static bool IsValueOfTheWire(INamedTypeSymbol type) =>
+        type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ||
+        TypeRefHelper.IsScalarOrKnownBclType(type) ||
+        TypeRefHelper.WireKindOf(type) is not null;
 
     private static string InsteadOfFramework(INamedTypeSymbol type)
     {
@@ -75,17 +99,18 @@ internal static class PortTypeRules
             return "take a concrete type: a primitive, a record, or a closed record union";
         }
 
-        var arguments = string.Join(", ", type.TypeArguments.Select(Show));
-        return type.Name switch
+        if (string.Equals(type.Name, "Array", StringComparison.Ordinal))
         {
-            "List" or "IList" or "ICollection" or "IEnumerable" or "IReadOnlyCollection" =>
-                $"take `ImmutableList<{(arguments.Length > 0 ? arguments : "T")}>`",
-            "Dictionary" or "IDictionary" or "IReadOnlyDictionary" or "SortedDictionary" or "IImmutableDictionary" =>
-                $"take `ImmutableDictionary<{arguments}>`",
-            "HashSet" or "ISet" or "IReadOnlySet" or "SortedSet" or "IImmutableSet" => $"take `ImmutableHashSet<{arguments}>`",
-            "Array" => "take `ImmutableArray<T>`",
-            _ => UseARecord,
-        };
+            return "take `ImmutableArray<T>`";
+        }
+
+        if (!Immutable.TryGetValue(type.Name, out var immutable))
+        {
+            return UseARecord;
+        }
+
+        var arguments = type.TypeArguments.Length > 0 ? string.Join(", ", type.TypeArguments.Select(Show)) : "T";
+        return $"take `{immutable}<{arguments}>`";
     }
 
     /// <summary>Whether a gate can build <paramref name="type"/> and give it all it holds.</summary>
@@ -122,7 +147,7 @@ internal static class PortTypeRules
             .SelectMany(static t => t.GetMembers().OfType<IFieldSymbol>())
             .Where(static f => !f.IsStatic && !f.IsConst && !IsGhost(f))
             .ToList();
-        var loose = fields.FirstOrDefault(f => f.DeclaredAccessibility == Accessibility.Public && !f.IsReadOnly && !parameters.Contains(f.Name));
+        var loose = fields.Find(f => f.DeclaredAccessibility == Accessibility.Public && !f.IsReadOnly && !parameters.Contains(f.Name));
         if (loose is not null)
         {
             return $"make the field `{type.Name}.{loose.Name}` a property `{{ get; init; }}`";
@@ -130,7 +155,7 @@ internal static class PortTypeRules
 
         var properties = PublicProperties(type).Where(static p => !IsGhost(p) && !TypeRefHelper.HasInvariantAttribute(p)).ToList();
         // A list the type makes for itself and that a caller fills: the raw form has no place for what goes in it.
-        var filled = properties.FirstOrDefault(p =>
+        var filled = properties.Find(p =>
             p.SetMethod is not { DeclaredAccessibility: Accessibility.Public } && !parameters.Contains(p.Name) && IsMutableCollection(p.Type) &&
             fields.Exists(f => SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, p)));
         if (filled is not null)
@@ -149,7 +174,7 @@ internal static class PortTypeRules
 
     private static bool IsMutableCollection(ITypeSymbol type) =>
         type is IArrayTypeSymbol ||
-        (type.TypeKind == TypeKind.Class && CheckedCodeRules.FrameworkNamespace(type) == "System.Collections.Generic");
+        (type.TypeKind == TypeKind.Class && string.Equals(CheckedCodeRules.FrameworkNamespace(type), "System.Collections.Generic", StringComparison.Ordinal));
 
     private static bool IsGhost(ISymbol member) =>
         TypeRefHelper.HasGhostAttribute(member) ||

@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -36,7 +37,7 @@ public class InboundPortRefusalTests
         CSharpGeneratorDriver
             .Create([new TypeAliasGenerator().AsSourceGenerator(), new InboundPortGenerator().AsSourceGenerator()], parseOptions: parseOptions)
             .RunGeneratorsAndUpdateCompilation(compilation, out var output, out var diagnostics);
-        return (output, diagnostics, output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray());
+        return (output, diagnostics, output.GetDiagnostics().Where(static d => d.Severity is DiagnosticSeverity.Error).ToArray());
     }
 
     private static string Program(string parameterType, string declarations = "", string modifier = "") => $$"""
@@ -60,9 +61,9 @@ public class InboundPortRefusalTests
     {
         using var stream = new MemoryStream();
         var emitted = output.Emit(stream);
-        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
         stream.Position = 0;
-        return new AssemblyLoadContext(null, isCollectible: true).LoadFromStream(stream);
+        return new AssemblyLoadContext(name: null, isCollectible: true).LoadFromStream(stream);
     }
 
     private static void AssertRefused(string parameterType, string declarations, string modifier, params string[] mentions)
@@ -72,9 +73,9 @@ public class InboundPortRefusalTests
         Assert.Equal("VER210", refusal.Id);
         Assert.Equal(DiagnosticSeverity.Error, refusal.Severity);
         Assert.Equal("p", refusal.Location.SourceTree!.GetText().ToString(refusal.Location.SourceSpan));
-        var message = refusal.GetMessage();
-        Assert.Contains("Fix:", message);
-        Assert.All(mentions, m => Assert.Contains(m, message));
+        var message = refusal.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("Fix:", message, StringComparison.Ordinal);
+        Assert.All(mentions, m => Assert.Contains(m, message, StringComparison.Ordinal));
         Assert.Empty(errors);
         Assert.Null(output.GetTypeByMetadataName("Domain.EnginePort"));
     }
@@ -132,7 +133,7 @@ public class InboundPortRefusalTests
             """);
         Assert.Equal("VER210", Assert.Single(diagnostics).Id);
         Assert.Empty(errors);
-        Assert.Equal(["Good"], output.GetTypeByMetadataName("EnginePort")!.GetMembers().OfType<IMethodSymbol>().Select(m => m.Name));
+        Assert.Equal(["Good"], output.GetTypeByMetadataName("EnginePort")!.GetMembers().OfType<IMethodSymbol>().Select(m => m.Name), StringComparer.Ordinal);
     }
 
     [Theory]
@@ -140,7 +141,9 @@ public class InboundPortRefusalTests
     [InlineData("Shape", "public abstract record Shape { public string Name { get; init; } = \"\"; public sealed record Dot(int Age) : Shape; }", """{"Kind":"Dot","Dot":{"Name":"Ann","Age":3}}""")]
     public void InheritedProperties_AreCarried(string type, string declarations, string json)
     {
-        var (output, diagnostics, errors) = Compile(Program(type, declarations).Replace("public static int Read(", "public static Domain.TYPE Read(").Replace("TYPE", type).Replace(" p) => 0;", " p) => p;"));
+        var (output, diagnostics, errors) = Compile(Program(type, declarations)
+            .Replace("public static int Read(", $"public static Domain.{type} Read(", StringComparison.Ordinal)
+            .Replace(" p) => 0;", " p) => p;", StringComparison.Ordinal));
         Assert.Empty(diagnostics);
         Assert.Empty(errors);
         var port = Load(output).GetType("Domain.EnginePort")!.GetMethod("Read")!;
@@ -248,16 +251,16 @@ public class InboundPortRefusalTests
             var arguments = symbol.Arity == 0 ? string.Empty : "<" + string.Join(", ", Enumerable.Repeat("int", symbol.Arity)) + ">";
             var type = "global::" + symbol.ContainingNamespace.ToDisplayString() + "." + symbol.Name + arguments;
             var source = Program(type);
-            if (Compile(source.Replace("[InboundPort]", string.Empty)).Errors.Length > 0)
+            if (Compile(source.Replace("[InboundPort]", string.Empty, StringComparison.Ordinal)).Errors.Length > 0)
             {
                 continue; // Not a type a parameter can have (void, a static class, an internal type).
             }
 
             seen++;
             var (output, diagnostics, errors) = Compile(source);
-            Assert.True(errors.Length == 0, type + ": " + string.Join("\n", errors.Select(e => e.ToString())));
+            Assert.True(errors.Length == 0, type + ": " + string.Join('\n', errors.Select(e => e.ToString())));
             var carried = output.GetTypeByMetadataName("Domain.EnginePort") is not null;
-            Assert.True(carried ? diagnostics.IsEmpty : diagnostics is [{ Id: "VER210" }], type + ": " + string.Join("\n", diagnostics));
+            Assert.True(carried ? diagnostics.IsEmpty : diagnostics is [{ Id: "VER210" }], type + ": " + string.Join('\n', diagnostics));
         }
 
         Assert.True(seen > 30, seen.ToString(System.Globalization.CultureInfo.InvariantCulture));
