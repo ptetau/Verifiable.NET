@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -274,37 +275,63 @@ internal static class TypeRefHelper
     public static bool HasNonDefaultAttribute(ISymbol symbol) =>
         symbol.GetAttributes().Any(a => string.Equals(Verifiable.Shared.CheckedCodeRules.ContractsName(a.AttributeClass), NonDefaultAttributeMetadataName, StringComparison.Ordinal));
 
+    /// <summary>How an <c>[InboundPort]</c> port carries a .NET type it knows by name.</summary>
+    internal enum WireKind
+    {
+        Scalar,
+        Memory,
+        Collection,
+        Dictionary,
+        Parts,
+    }
+
+    /// <summary>
+    /// The .NET types a port carries, besides the primitives, <c>string</c> and enums. Any other .NET type is refused
+    /// (VER210): a gate built from its constructor would lose what the type holds.
+    /// </summary>
+    internal static readonly ImmutableDictionary<string, WireKind> WireTypes = new Dictionary<string, WireKind>
+    {
+        ["System.Guid"] = WireKind.Scalar,
+        ["System.DateTimeOffset"] = WireKind.Scalar,
+        ["System.DateOnly"] = WireKind.Scalar,
+        ["System.TimeOnly"] = WireKind.Scalar,
+        ["System.TimeSpan"] = WireKind.Scalar,
+        ["System.Half"] = WireKind.Scalar,
+        ["System.Int128"] = WireKind.Scalar,
+        ["System.UInt128"] = WireKind.Scalar,
+        ["System.Index"] = WireKind.Scalar,
+        ["System.Range"] = WireKind.Scalar,
+        ["System.ReadOnlyMemory<T>"] = WireKind.Memory,
+        ["System.Collections.Immutable.ImmutableList<T>"] = WireKind.Collection,
+        ["System.Collections.Immutable.ImmutableArray<T>"] = WireKind.Collection,
+        ["System.Collections.Immutable.ImmutableHashSet<T>"] = WireKind.Collection,
+        ["System.Collections.Immutable.ImmutableSortedSet<T>"] = WireKind.Collection,
+        ["System.Collections.Immutable.ImmutableStack<T>"] = WireKind.Collection,
+        ["System.Collections.Immutable.ImmutableQueue<T>"] = WireKind.Collection,
+        ["System.Collections.Immutable.IImmutableList<T>"] = WireKind.Collection,
+        ["System.Collections.Generic.IReadOnlyList<T>"] = WireKind.Collection,
+        ["System.Collections.Immutable.ImmutableDictionary<TKey, TValue>"] = WireKind.Dictionary,
+        ["System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>"] = WireKind.Dictionary,
+        ["System.Collections.Generic.KeyValuePair<TKey, TValue>"] = WireKind.Parts,
+    }.ToImmutableDictionary(StringComparer.Ordinal);
+
+    /// <summary>The kind of the .NET type <paramref name="type"/> in <see cref="WireTypes"/>, or null when it is not there.</summary>
+    internal static WireKind? WireKindOf(ITypeSymbol type) =>
+        // Only .NET's own types (#250): any assembly may declare a type of one of these names.
+        WireTypes.TryGetValue(Verifiable.Shared.CheckedCodeRules.FrameworkName(type), out var kind) ? kind : null;
+
     public static bool IsImmutableCollection(
         ITypeSymbol type,
         out string kind,
         out ITypeSymbol? elemOrKeyType,
         out ITypeSymbol? valueType)
     {
-        if (type is INamedTypeSymbol named && named.IsGenericType)
+        if (type is INamedTypeSymbol named && WireKindOf(named) is WireKind.Collection or WireKind.Dictionary)
         {
-            // Only .NET's own collections (#250): any assembly may declare a type of one of these names.
-            var orig = Verifiable.Shared.CheckedCodeRules.FrameworkName(named);
-            switch (orig)
-            {
-                case "System.Collections.Immutable.ImmutableList<T>":
-                case "System.Collections.Immutable.ImmutableArray<T>":
-                case "System.Collections.Immutable.ImmutableHashSet<T>":
-                case "System.Collections.Immutable.ImmutableSortedSet<T>":
-                case "System.Collections.Immutable.ImmutableStack<T>":
-                case "System.Collections.Immutable.ImmutableQueue<T>":
-                case "System.Collections.Immutable.IImmutableList<T>":
-                case "System.Collections.Generic.IReadOnlyList<T>":
-                    kind = named.Name;
-                    elemOrKeyType = named.TypeArguments[0];
-                    valueType = null;
-                    return true;
-                case "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>":
-                case "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>":
-                    kind = named.Name;
-                    elemOrKeyType = named.TypeArguments[0];
-                    valueType = named.TypeArguments[1];
-                    return true;
-            }
+            kind = named.Name;
+            elemOrKeyType = named.TypeArguments[0];
+            valueType = named.TypeArguments.Length == 2 ? named.TypeArguments[1] : null;
+            return true;
         }
 
         kind = string.Empty;
@@ -315,8 +342,7 @@ internal static class TypeRefHelper
 
     public static bool IsReadOnlyMemory(ITypeSymbol type, out ITypeSymbol? elementType)
     {
-        if (type is INamedTypeSymbol { IsGenericType: true } named &&
-            string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(named), "System.ReadOnlyMemory<T>", StringComparison.Ordinal))
+        if (type is INamedTypeSymbol named && WireKindOf(named) == WireKind.Memory)
         {
             elementType = named.TypeArguments[0];
             return true;
@@ -357,31 +383,10 @@ internal static class TypeRefHelper
         return false;
     }
 
-    public static bool IsScalarOrKnownBclType(ITypeSymbol type)
-    {
-        if (type.SpecialType != SpecialType.None)
-        {
-            return true;
-        }
-
-        if (type.TypeKind == TypeKind.Enum)
-        {
-            return true;
-        }
-
-        var full = Verifiable.Shared.CheckedCodeRules.FrameworkName(type);
-        return full is "System.Guid"
-            or "System.DateTime"
-            or "System.DateTimeOffset"
-            or "System.DateOnly"
-            or "System.TimeOnly"
-            or "System.TimeSpan"
-            or "System.Half"
-            or "System.Int128"
-            or "System.UInt128"
-            or "System.Index"
-            or "System.Range";
-    }
+    public static bool IsScalarOrKnownBclType(ITypeSymbol type) =>
+        type.SpecialType is >= SpecialType.System_Boolean and <= SpecialType.System_UIntPtr or SpecialType.System_DateTime
+        || type.TypeKind == TypeKind.Enum
+        || WireKindOf(type) == WireKind.Scalar;
 
     public static IReadOnlyList<string> CollectUsings(SyntaxTree? tree)
     {

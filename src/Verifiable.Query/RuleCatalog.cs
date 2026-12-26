@@ -170,6 +170,11 @@ internal static class RuleCatalog
             "The effects union is closed, so the shell's Handle covers every case. A type that derives from it would compile but fail when handled.",
             "Add the effect to the [Effects] interface instead; the generator makes its case.",
             null, null),
+        ["VER210"] = new(
+            "A port is the way into proved code, so what it takes must arrive whole and checked. For a type it cannot carry it would lose part of the input, or pass it on unchecked, without a word.",
+            "Take a type a port carries: a primitive, an enum, a string, a type alias, a Result, an immutable collection, a closed record union, or a record whose public constructor and settable properties hold all of it. The message names the part and what to write instead.",
+            "[Verifiable]\npublic static class Api\n{\n    [InboundPort]\n    public static int Count(int[] rows) => rows.Length;\n}",
+            "[Verifiable]\npublic static class Api\n{\n    [InboundPort]\n    public static int Count(ImmutableArray<int> rows) => rows.Length;\n}"),
         ["VER211"] = new(
             "Callers in other assemblies are proved against the contract metadata. A precondition, a type rule (IsValid, [Invariant]) or a computed property's value that cannot be written there (it uses a private helper, for example) cannot bind them, so their calls, constructions of the type, or reads are refused (VER006) rather than proved against a weaker contract.",
             "Make every helper the contract uses public (or internal, with [InternalsVisibleTo] for the calling assembly), or write the condition inline with public members. For a property accessor, or a method with ref, in or out parameters, put the precondition on a plain public [Verifiable] method instead.",

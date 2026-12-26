@@ -75,7 +75,7 @@ public partial class RuntimeEntryGuardTests
         var errors = await Build(source).ConfigureAwait(true);
         Assert.True(errors.Length == 1 && string.Equals(errors[0].Id, "VER008", StringComparison.Ordinal) && errors[0].Message.Contains("`r.Value` is not null", StringComparison.Ordinal), Shown(errors));
         // The report wraps its lines.
-        Assert.Contains("only a `[Verifiable]` caller can pass one. An `[InboundPort]` does not carry a `Result` today (the value is lost), so otherwise make the parameter the payload itself.", string.Join(' ', errors[0].Message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal);
+        Assert.Contains("only a `[Verifiable]` caller can pass one. Unverified code gets one there only through an `[InboundPort]`: its `*Port` takes the `Result` as a `RawResult` and checks the payload.", string.Join(' ', errors[0].Message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal);
 
         var thrown = Assert.Throws<PreconditionViolationException>(() => Load(Emit(Compile(source, Symbol)))());
         Assert.Contains("`r.Value` is not null", thrown.Because, StringComparison.Ordinal);

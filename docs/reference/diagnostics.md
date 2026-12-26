@@ -75,7 +75,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 
 **For agents.** With `VERIFIABLE_AGENT=1`, `VER102` also ends with one line of JSON inside `<verifiable-counterexample>...</verifiable-counterexample>`. See the [agent guide](../agents.md).
 
-`VER112`–`VER114`, `VER204`–`VER209` and `VER401`–`VER408` have plain one-paragraph messages with no banner. `VER408` starts with `HOLE:`.
+`VER112`–`VER114`, `VER204`–`VER210` and `VER401`–`VER408` have plain one-paragraph messages with no banner. `VER408` starts with `HOLE:`.
 
 ## Summary table
 
@@ -113,6 +113,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER207`](#ver207) | error | Invalid dated rule | `[EffectiveFrom]` versions cannot be dispatched. |
 | [`VER208`](#ver208) | error | Invalid effects declaration | A malformed `[Effects]` interface. |
 | [`VER209`](#ver209) | error | Type derives from a closed effects union | A hand-written case of a generated union. |
+| [`VER210`](#ver210) | error | Port parameter cannot be carried | An `[InboundPort]` would lose or not check part of a parameter. |
 | [`VER211`](#ver211) | warning | `PRECONDITION NOT EXPORTED`, `TYPE RULE NOT EXPORTED`, `PROPERTY NOT EXPORTED` | Other assemblies will be refused. |
 | [`VER212`](#ver212) | info | `POSTCONDITION NOT EXPORTED`, `TYPE RULE NOT EXPORTED` | Other assemblies cannot rely on it. |
 | [`VER301`](#ver301) | info | `COMPLEX CONTRACT` | Too many `&&` clauses in one contract. |
@@ -270,7 +271,7 @@ Calls, constructors, `with`, property and indexer access, user operators and con
 
 **Not checked:** a member that nothing sets in a library's type is not reported, neither at `new H()` of a library's class nor in a consumer's class derived from a library's (open on #364).
 
-**Fix:** route the call through `<Type>Port.<Method>`, or validate with `<Type>Gate.TryMarshal(...)`. A fact about the payload of a `Result` is met by no value unverified code makes: only a `[Verifiable]` caller can pass one. A port or a gate does not carry a `Result` today (the value is lost), so otherwise make the parameter the payload itself. A code fix rewrites direct port calls. See [Boundaries](../guides/inbound-ports.md#enforce-the-boundary-ver008).
+**Fix:** route the call through `<Type>Port.<Method>`, or validate with `<Type>Gate.TryMarshal(...)`. A fact about the payload of a `Result` is met by no value unverified code makes: only a `[Verifiable]` caller can pass one. Unverified code gets one there only through an `[InboundPort]`: its `*Port` takes the `Result` as a [`RawResult`](../guides/inbound-ports.md#result-parameters) and checks the payload. A code fix rewrites direct port calls. See [Boundaries](../guides/inbound-ports.md#enforce-the-boundary-ver008).
 
 ### VER009
 
@@ -620,6 +621,23 @@ An `[Effects]` interface is not a non-nested partial interface, or an effect is 
 A type in the project derives from a generated effects union. The shell's `Handle` would not know it, and the union's copy constructor throws for it.
 
 **Fix:** add an effect to the `[Effects]` interface instead. The generator makes its case.
+
+### VER210
+
+**Port parameter cannot be carried. Error.**
+
+An `[InboundPort]` method takes a parameter that a port cannot carry: it would lose part of the input, or pass it on unchecked. The message names the part, such as `p.Rows[]`, and what to write instead. No port is written for that method.
+
+| The part is | Write |
+| --- | --- |
+| An array | `ImmutableArray<T>` |
+| `List<T>`, `IEnumerable<T>` and the like, `Dictionary<K, V>`, `HashSet<T>` | `ImmutableList<T>`, `ImmutableDictionary<K, V>`, `ImmutableHashSet<T>` |
+| `object`, `dynamic`, a pointer, a type parameter | A concrete type |
+| An interface, a delegate, an abstract class, a tuple, another .NET type | A record of your own, or a closed record union |
+| A class or struct whose constructor and settable properties do not hold all of it | A positional record, or `{ get; init; }` properties |
+| A `ref` or `out` parameter | The value itself, and return the new one |
+
+**Fix:** as the message says. See [Supported wire types](../guides/inbound-ports.md#supported-wire-types).
 
 ### VER211
 

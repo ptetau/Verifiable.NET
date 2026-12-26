@@ -73,8 +73,36 @@ For a record parameter such as `TodoBoard`, the generator also writes a wire DTO
 | Collections | `ImmutableArray<T>`, `ImmutableList<T>`, `IImmutableList<T>`, `IReadOnlyList<T>`, `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `ImmutableDictionary<K, V>`, `ImmutableSortedDictionary<K, V>`, `ImmutableStack<T>` (top-first order), `ImmutableQueue<T>`. |
 | Memory | `ReadOnlyMemory<char>` (bound as `string?`) and `ReadOnlyMemory<T>` (`List<RawT>?`). |
 | Unions | Closed abstract record unions: an `abstract record` with a private constructor and sealed derived cases, marshaled as `Kind` plus the case payload. |
+| Results | `Result<T, TError>` with any types of this table inside, marshaled as [`RawResult`](#result-parameters). |
+| Records, classes and structs | A type of your own whose public constructor and public settable properties, inherited ones included, hold all of it. |
+| .NET pairs | `KeyValuePair<K, V>`. |
 
 `[Ghost]` fields and properties are left out of the generated raw DTOs.
+
+A port never drops part of its input without a message. A parameter it cannot carry, such as an array, a `List<T>`, `object`, an interface or another .NET type, is [`VER210`](../reference/diagnostics.md#ver210), which says what to write instead.
+
+### Result parameters
+
+A `Result<T, TError>` arrives as `RawResult<RawT, RawError>`, with `IsSuccess`, `Value` and `Error`. For a method `Ship(Result<Quantity, string> order)`:
+
+```json
+{ "IsSuccess": true, "Value": 3 }
+{ "IsSuccess": false, "Error": "Out of stock." }
+```
+
+The side that is present is checked like any other value. The other side must be absent, and is not asked for. Each of these is a `ContractViolation`, never a silent choice:
+
+| Raw form | Field |
+| --- | --- |
+| No result at all, for a parameter that is not `Result<...>?` | `order` |
+| No `IsSuccess` | `order.IsSuccess` |
+| `IsSuccess` true without a `Value`, unless `T` is nullable | `order.Value` |
+| `IsSuccess` false without an `Error`, unless `TError` is nullable | `order.Error` |
+| `IsSuccess` true with an `Error`, or false with a `Value` | The side that must be absent |
+
+So a port never builds `default(Result<T, TError>)`, which is a failure without an error, where the error is required.
+
+`RawResult` is a plain class, so `System.Text.Json` reads it by reflection, or with a source-generated context when the payloads are types you can name in it. The context cannot name a generated `Raw*` DTO of its own project, because one source generator does not see another's types.
 
 ### HTTP error responses
 
