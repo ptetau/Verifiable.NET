@@ -43,7 +43,7 @@ public class RuledShapeTests
             $"[JsonConstructor] public Amount(int value) {{ Value = value; {set} {Check} }} {Value} {parts} {rule}") + " " + extra;
 
     /// <summary>A reason, the program that shows the value it lets exist (<c>Attack</c> returns whether it broke), and the twin.</summary>
-    private sealed record Row(string Bad, string Attack, string Reason, string Twin);
+    private sealed record Row(string Bad, string Attack, string Reason, string Accepted);
 
     private static readonly Dictionary<string, Row> Rows = BuildRows();
 
@@ -213,7 +213,7 @@ public class RuledShapeTests
         var assembly = context.LoadFromStream(image);
         try
         {
-            return (assembly.GetType("Probe", throwOnError: true)!.GetMethod("Run")!.Invoke(null, null), null);
+            return (assembly.GetType("Probe", throwOnError: true)!.GetMethod("Run")!.Invoke(obj: null, parameters: null), null);
         }
         catch (TargetInvocationException ex)
         {
@@ -234,7 +234,7 @@ public class RuledShapeTests
         Assert.Empty(bad.Errors);
         var (broke, failure) = Run(bad.Compilation);
         Assert.Null(failure);
-        Assert.Equal(true, broke);
+        Assert.True(Assert.IsType<bool>(broke));
 
         var reasons = ShapeOf(bad.Compilation).Reasons;
         Assert.Contains(reasons, reason => reason.Contains(row.Reason, StringComparison.Ordinal));
@@ -252,7 +252,7 @@ public class RuledShapeTests
     [MemberData(nameof(Names))]
     public void TheAcceptedFormPassesAndNoRouteBreaksIt(string name)
     {
-        var twin = Rows[name].Twin;
+        var twin = Rows[name].Accepted;
         var alias = name.EndsWith("/alias", StringComparison.Ordinal);
         var declared = Compile(twin);
         Assert.Empty(declared.Errors);
@@ -308,6 +308,10 @@ public class RuledShapeTests
     [InlineData("int", true)]
     [InlineData("int[]", false)]
     [InlineData("System.Collections.Generic.List<int>", false)]
+    [InlineData("System.Guid", true)]
+    [InlineData("System.Collections.Immutable.ImmutableList<int>", true)]
+    [InlineData("System.Collections.Immutable.ImmutableList<int[]>", false)]
+    [InlineData("System.Random", false)]
     public void AGenericTypesArgumentsAreJudgedWhereItIsConstructed(string argument, bool passes)
     {
         var compiled = Compile(
@@ -333,11 +337,11 @@ public class RuledShapeTests
             $"public static class Probe {{ public static bool Run() => ((Amount){read}!).Positive; }}");
 
         Assert.Empty(program.Errors);
-        Assert.Equal(true, Run(program.Compilation).Value);
+        Assert.True(Assert.IsType<bool>(Run(program.Compilation).Value));
         Assert.Empty(ShapeOf(program.Compilation).Reasons);
     }
 
-    private static MetadataReference Library(string source, bool recorded)
+    private static PortableExecutableReference Library(string source, bool recorded)
     {
         var compiled = AnalyzerTestHarness.LibraryCompilation(
             Usings + source, "Ruled", buildProperties: null,

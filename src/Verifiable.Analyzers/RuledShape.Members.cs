@@ -18,9 +18,9 @@ internal static partial class RuledShape
     /// <summary>What the rule of a type reads of it, and the statics it reads that can change.</summary>
     private sealed class RuleReads
     {
-        public HashSet<ISymbol> Members { get; } = new(SymbolEqualityComparer.Default);
+        public HashSet<ISymbol> Members { get; } = [with(SymbolEqualityComparer.Default)];
 
-        public HashSet<ISymbol> MutableStatics { get; } = new(SymbolEqualityComparer.Default);
+        public HashSet<ISymbol> MutableStatics { get; } = [with(SymbolEqualityComparer.Default)];
 
         /// <summary>Whether the value itself is handed to code that is not followed, which may read all of it.</summary>
         public bool All { get; set; }
@@ -59,31 +59,30 @@ internal static partial class RuledShape
             return null;
         }
 
-        var (stored, settable) = member switch
-        {
-            IFieldSymbol field => (field.Type, !field.IsReadOnly),
-            IPropertySymbol property => (property.Type, property.SetMethod is not null),
-            _ => (null!, false),
-        };
         var included = HasAttribute(member, JsonInclude);
-        if (!settable && !(read && included))
-        {
-            return null;
-        }
-
+        var settable = member is IFieldSymbol { IsReadOnly: false } or IPropertySymbol { SetMethod: not null };
         if (read)
         {
-            return included
-                ? $"the rule reads `{member.Name}`, which `[JsonInclude]` can write after the check: remove the attribute"
-                : $"the rule reads `{member.Name}`, which can be written outside the constructor (`with`, an initializer or a method): " +
-                  "make it get-only (`{ get; }` or `readonly`), and change it by building a new value";
+            return settable || included ? ReadMemberReason(member.Name, included) : null;
         }
 
+        return settable ? FreeMemberReason(type, member) : null;
+    }
+
+    private static string ReadMemberReason(string name, bool included) => included
+        ? $"the rule reads `{name}`, which `[JsonInclude]` can write after the check: remove the attribute"
+        : $"the rule reads `{name}`, which can be written outside the constructor (`with`, an initializer or a method): " +
+          "make it get-only (`{ get; }` or `readonly`), and change it by building a new value";
+
+    /// <summary>Why a member the rule does not read may still not be settable.</summary>
+    private static string? FreeMemberReason(INamedTypeSymbol type, ISymbol member)
+    {
         if (type.IsValueType)
         {
             return $"`default({type.Name}) with {{ {member.Name} = ... }}` makes a value no constructor saw: make `{member.Name}` get-only";
         }
 
+        var stored = member is IFieldSymbol field ? field.Type : ((IPropertySymbol)member).Type;
         var strict = new CageEntrySettings(ClosedEnums: true, NonDefaultArrays: true);
         return StorageAnalysis.DefaultMayBreakAFact(member, stored, strict) || StorageAnalysis.ClosedEnumValues(stored, closedEnums: true) is not null
             ? $"`with` can set `{member.Name}` to a value its type does not allow, past the check: make it get-only"
@@ -201,7 +200,7 @@ internal static partial class RuledShape
         return false;
     }
 
-    /// <summary>Whether <c>this</c> is used only to reach one member whose reading is followed.</summary>
+    /// <summary>Whether <see langword="this"/> is used only to reach one member whose reading is followed.</summary>
     private static bool ReadsOneMember(Compilation compilation, IInstanceReferenceOperation self, CancellationToken cancellationToken) => self.Parent switch
     {
         IFieldReferenceOperation field => field.Instance == self,

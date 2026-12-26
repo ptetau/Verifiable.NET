@@ -76,19 +76,33 @@ internal static partial class RuledShape
             return listed;
         }
 
-        if (type.TypeKind == TypeKind.Enum || type.SpecialType != SpecialType.None && type.TypeKind != TypeKind.Interface)
+        if (IsPlainValue(type))
         {
-            return type.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum or SpecialType.System_Array
-                ? $"{shown} may hold any object: use a type that cannot change"
-                : null;
+            return null;
         }
 
-        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct } named)
+        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, SpecialType: SpecialType.None } named)
         {
-            return $"{shown} may be any implementation, a mutable one too: use an immutable type, such as `ImmutableArray<T>`";
+            return $"{shown} may be any implementation or object, a mutable one too: use an immutable type, such as `ImmutableArray<T>`";
         }
 
         return visited.Add(named) ? WhyNamedCanChange(compilation, named, shown, visited, openArguments) : null;
+    }
+
+    /// <summary>An enum, or one of the built-in values (a number, a <see langword="string"/>) that cannot change.</summary>
+    private static bool IsPlainValue(ITypeSymbol type)
+    {
+        if (type.TypeKind is TypeKind.Enum or TypeKind.Interface)
+        {
+            return type.TypeKind == TypeKind.Enum;
+        }
+
+        return type.SpecialType switch
+        {
+            SpecialType.None or SpecialType.System_Object => false,
+            SpecialType.System_ValueType or SpecialType.System_Enum => false,
+            var other => other != SpecialType.System_Array,
+        };
     }
 
     /// <summary>The types the other rules already list as mutable.</summary>
@@ -119,14 +133,12 @@ internal static partial class RuledShape
             }
         }
 
-        if (CheckedCodeRules.IsContracts(type))
+        // The contracts library's types, and .NET's: only their type arguments, judged above, and which .NET type it is.
+        if (ConstructionSets.IsTrusted(type, compilation))
         {
-            return null;
-        }
-
-        if (DotNetIdentity.Declares(type))
-        {
-            return IsUnchangeableFrameworkType(type) ? null : $"{shown} is a .NET type not known to be unchangeable";
+            return CheckedCodeRules.IsContracts(type) || IsUnchangeableFrameworkType(type)
+                ? null
+                : $"{shown} is a .NET type not known to be unchangeable";
         }
 
         if (type is { TypeKind: TypeKind.Class, IsSealed: false })
@@ -148,11 +160,18 @@ internal static partial class RuledShape
     /// </summary>
     private static bool IsUnchangeableFrameworkType(INamedTypeSymbol type)
     {
+        if (type.ContainingType is not null)
+        {
+            return false;
+        }
+
         var space = type.ContainingNamespace.ToDisplayString();
-        return type.ContainingType is null &&
-            (space is "System.Collections.Immutable" or "System.Collections.Frozen" ||
-             type.IsValueType && (space is "System" or "System.Numerics" || type.MetadataName == "KeyValuePair`2") ||
-             type.ToDisplayString() is "System.Uri" or "System.Version");
+        if (space is "System.Collections.Immutable" or "System.Collections.Frozen" || type.ToDisplayString() is "System.Uri" or "System.Version")
+        {
+            return true;
+        }
+
+        return type.IsValueType && (space is "System" or "System.Numerics" || string.Equals(type.MetadataName, "KeyValuePair`2", StringComparison.Ordinal));
     }
 
     private static string? WhyFieldsCanChange(Compilation compilation, INamedTypeSymbol type, string shown, HashSet<ITypeSymbol> visited, bool openArguments)
@@ -165,29 +184,42 @@ internal static partial class RuledShape
 
         for (var cur = type; cur is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) }; cur = cur.BaseType)
         {
-            // A struct is stored by value, so only what its fields refer to can change. A class is one object, and a
-            // parameter a class's primary constructor captures is state no field shows.
-            var shared = !cur.IsValueType;
-            if (shared && (cur.GetMembers().OfType<IEventSymbol>().Any(e => !e.IsStatic) ||
-                !cur.IsRecord && cur.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is ClassDeclarationSyntax { ParameterList: not null })))
+            if (WhyOwnFieldsCanChange(compilation, cur, shown, visited, openArguments) is { } why)
             {
-                return $"{shown} holds state that can change";
-            }
-
-            foreach (var field in cur.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst))
-            {
-                if (field.RefKind != RefKind.None || shared && !field.IsReadOnly)
-                {
-                    return $"{shown} has `{field.AssociatedSymbol?.Name ?? field.Name}`, which can change: make it get-only or `readonly`";
-                }
-
-                if (WhyContentCanChange(compilation, field.Type, visited, openArguments) is { } why)
-                {
-                    return why;
-                }
+                return why;
             }
         }
 
         return null;
     }
+
+    private static string? WhyOwnFieldsCanChange(Compilation compilation, INamedTypeSymbol type, string shown, HashSet<ITypeSymbol> visited, bool openArguments)
+    {
+        // A struct is stored by value, so only what its fields refer to can change. A class is one object.
+        var shared = !type.IsValueType;
+        if (shared && HoldsHiddenState(type))
+        {
+            return $"{shown} holds state that can change";
+        }
+
+        foreach (var field in type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst))
+        {
+            if (field.RefKind != RefKind.None || shared && !field.IsReadOnly)
+            {
+                return $"{shown} has `{field.AssociatedSymbol?.Name ?? field.Name}`, which can change: make it get-only or `readonly`";
+            }
+
+            if (WhyContentCanChange(compilation, field.Type, visited, openArguments) is { } why)
+            {
+                return why;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>State no field shows: an event, or a parameter a class's primary constructor captures.</summary>
+    private static bool HoldsHiddenState(INamedTypeSymbol type) =>
+        type.GetMembers().OfType<IEventSymbol>().Any(e => !e.IsStatic) ||
+        !type.IsRecord && type.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is ClassDeclarationSyntax { ParameterList: not null });
 }

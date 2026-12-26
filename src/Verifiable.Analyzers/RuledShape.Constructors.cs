@@ -24,13 +24,12 @@ internal static partial class RuledShape
 
         foreach (var constructor in declared)
         {
-            foreach (var syntax in constructor.DeclaringSyntaxReferences.Select(r => r.GetSyntax(cancellationToken)))
+            // An alias's generated constructor runs `IsValid`.
+            var written = constructor.DeclaringSyntaxReferences.Select(r => r.GetSyntax(cancellationToken))
+                .Where(s => !GeneratorOutputMarker.HasValidStamp(s.SyntaxTree.GetText(cancellationToken).ToString()));
+            foreach (var syntax in written)
             {
-                // An alias's generated constructor runs `IsValid`.
-                if (!GeneratorOutputMarker.HasValidStamp(syntax.SyntaxTree.GetText(cancellationToken).ToString()))
-                {
-                    AddConstructorReason(compilation, type, constructor, syntax, reasons, cancellationToken);
-                }
+                AddConstructorReason(compilation, type, constructor, syntax, reasons, cancellationToken);
             }
         }
     }

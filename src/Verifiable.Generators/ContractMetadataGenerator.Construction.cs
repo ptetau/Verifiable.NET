@@ -70,15 +70,24 @@ partial class ContractMetadataGenerator
         }
     }
 
+    private static bool CanRecordAShape(Compilation compilation, INamedTypeSymbol type, bool allowInternal)
+    {
+        if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct) || type.IsStatic || !IsExternallyExportable(type, allowInternal))
+        {
+            return false;
+        }
+
+        return TypeRefHelper.TryGetConstrainedUnderlyingType(type, out _, out _) ||
+            TrustContext.ForBuild(compilation.Assembly, isRecorded: static (_, _) => false).Classify(type) == TrustClass.ProvedHere;
+    }
+
     /// <summary>
     /// The <c>Shape</c> entries of <paramref name="type"/> (#366): that it never changes, and that a value of it exists only
     /// through its construction check. Another assembly cannot see its bodies or private fields, and takes no entry as no.
     /// </summary>
     private static IEnumerable<ExportedEntry> ShapeEntries(Compilation compilation, INamedTypeSymbol type, bool allowInternal)
     {
-        if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct) || type.IsStatic || !IsExternallyExportable(type, allowInternal) ||
-            !(IsInVerifiableScope(type) || TypeRefHelper.TryGetConstrainedUnderlyingType(type, out _, out _)) ||
-            type.GetDocumentationCommentId() is not { Length: > 0 } id)
+        if (!CanRecordAShape(compilation, type, allowInternal) || type.GetDocumentationCommentId() is not { Length: > 0 } id)
         {
             yield break;
         }
@@ -94,7 +103,7 @@ partial class ContractMetadataGenerator
             yield return Shape(RuledShape.BuiltRecord);
         }
 
-        ExportedEntry Shape(string record) => new(id, RuledShape.Kind, MarkerExpression, Description: null, 0, CheckedTree, null, record);
+        ExportedEntry Shape(string record) => new(id, RuledShape.Kind, MarkerExpression, Description: null, 0, CheckedTree, NotExported: null, record);
     }
 
     /// <summary>

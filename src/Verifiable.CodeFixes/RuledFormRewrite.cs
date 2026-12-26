@@ -74,8 +74,7 @@ internal sealed partial class RuledFormRewrite
 
         rewrite.AddPartial();
         await rewrite.AddSealedAsync().ConfigureAwait(false);
-        // Already in the form: VER010 reports something else about the type, which this does not write.
-        if (rewrite._edits.Count == 0 || await rewrite.EditsGeneratedCodeAsync().ConfigureAwait(false))
+        if (await rewrite.HasNoEditToOfferAsync().ConfigureAwait(false))
         {
             return null;
         }
@@ -83,6 +82,12 @@ internal sealed partial class RuledFormRewrite
         var changed = await rewrite.ApplyAsync().ConfigureAwait(false);
         return await rewrite.CompilesAsBeforeAsync(changed).ConfigureAwait(false) ? changed : null;
     }
+
+    /// <summary>
+    /// Whether there is nothing to write (the type is in the form, and <c>VER010</c> reports something this does not
+    /// change), or an edit would land in generated code.
+    /// </summary>
+    private async Task<bool> HasNoEditToOfferAsync() => _edits.Count == 0 || await EditsGeneratedCodeAsync().ConfigureAwait(false);
 
     /// <summary>The <c>[Invariant]</c> members: with a base class refused, the type's own.</summary>
     private IEnumerable<ISymbol> Rules() => _type.GetMembers().Where(m => Has(m, "Invariant"));

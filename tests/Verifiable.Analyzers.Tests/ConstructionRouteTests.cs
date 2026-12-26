@@ -203,7 +203,8 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         }
 
         // `closed`: the class is sealed, as the shape asks.
-        var usual = kind == Kind.Struct ? "public readonly record struct Amount" : closed ? "public sealed record Amount" : "public record Amount";
+        var reference = closed ? "public sealed record Amount" : "public record Amount";
+        var usual = kind == Kind.Struct ? "public readonly record struct Amount" : reference;
         var declaration = s.Declaration.Length > 0 ? s.Declaration : usual;
         if (built)
         {
@@ -712,8 +713,8 @@ public class ConstructionRouteTests(ITestOutputHelper output)
     }
 
     /// <summary>The cells whose type, as its route writes it (a class sealed), does not pass the shape of #366, S5.</summary>
-    private static readonly IReadOnlySet<(Route Route, Kind Kind)> FailsTheShape = new HashSet<(Route, Kind)>
-    {
+    private static readonly HashSet<(Route Route, Kind Kind)> FailsTheShape =
+    [
         (Route.CopyConstructor, Kind.Class), (Route.CopyConstructor, Kind.Struct), (Route.CopyConstructor, Kind.Alias),
         (Route.WithInUnverifiedMember, Kind.Alias), (Route.ThisReassigned, Kind.Struct),
         (Route.ThisEscape, Kind.Class), (Route.ThisEscape, Kind.Struct), (Route.WriteThroughRef, Kind.Class),
@@ -721,19 +722,19 @@ public class ConstructionRouteTests(ITestOutputHelper output)
         (Route.MutablePartChanged, Kind.Class), (Route.MutablePartChanged, Kind.Struct), (Route.MutablePartChanged, Kind.Alias),
         (Route.DataContractSerializer, Kind.Class), (Route.DataContractSerializer, Kind.Struct), (Route.DataContractSerializer, Kind.Alias),
         (Route.UncheckedAssembly, Kind.Class), (Route.UncheckedAssembly, Kind.Struct), (Route.UncheckedAssembly, Kind.Alias),
-    };
+    ];
 
     /// <summary>The routes whose value is <see langword="null"/> or <see langword="default"/>: the entry check asks those.</summary>
-    private static readonly IReadOnlySet<Route> MakesADefault = new HashSet<Route>
-    {
+    private static readonly HashSet<Route> MakesADefault =
+    [
         Route.NewWithNoArguments, Route.DefaultInUnprovedCode, Route.DefaultInProvedCode, Route.GenericDefault,
         Route.GenericDefaultInProvedCode, Route.GenericNew, Route.CollectionExpression, Route.ArrayElement, Route.StackAlloc,
         Route.InlineArray, Route.LibraryMadeElement, Route.UnsetMember, Route.UnsetMemberInLibrary, Route.StaticInitializerOrder,
         Route.OutDefault, Route.OrDefaultResult, Route.ActivatorDefault, Route.XmlSerializer,
-    };
+    ];
 
     /// <summary>Reflection, which #366 leaves out of scope: an entry that stops at the type no longer catches these.</summary>
-    private static readonly IReadOnlySet<Route> ByReflection = new HashSet<Route> { Route.UninitializedObject, Route.ReflectionWrite };
+    private static readonly HashSet<Route> ByReflection = [Route.UninitializedObject, Route.ReflectionWrite];
 
     public static TheoryData<Route, Kind> AllCells() => Cells();
 
