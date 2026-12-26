@@ -176,8 +176,10 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         EquatableArray<Diagnostic> Refusals);
 
     /// <summary>What one parameter's type walk has found: its gates, and the parts no port can carry.</summary>
-    private sealed class Walk(Dictionary<string, GateModel> gates, HashSet<ITypeSymbol> visiting)
+    private sealed class Walk(Dictionary<string, GateModel> gates, HashSet<ITypeSymbol> visiting, Compilation compilation)
     {
+        public Compilation Compilation { get; } = compilation;
+
         public Dictionary<string, GateModel> Gates { get; } = gates;
 
         public HashSet<ITypeSymbol> Visiting { get; } = visiting;
@@ -234,7 +236,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         var usings = TypeRefHelper.CollectUsings(context.TargetNode.SyntaxTree);
         var discoveredGates = new Dictionary<string, GateModel>(StringComparer.Ordinal);
         var refusals = ImmutableArray.CreateBuilder<Diagnostic>();
-        var paramModels = BuildParameters(method, usings, discoveredGates, refusals);
+        var paramModels = BuildParameters(method, context.SemanticModel.Compilation, usings, discoveredGates, refusals);
 
         var requiresExprs = TypeRefHelper.GetLeadingSpecRequiresExpressions(method);
         var requiresModels = ImmutableArray.CreateBuilder<RequiresClauseModel>(requiresExprs.Count);
@@ -291,6 +293,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
 
     private static ImmutableArray<DomainMemberModel> BuildParameters(
         IMethodSymbol method,
+        Compilation compilation,
         IReadOnlyList<string> usings,
         Dictionary<string, GateModel> discoveredGates,
         ImmutableArray<Diagnostic>.Builder refusals)
@@ -300,7 +303,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         {
             var gates = new Dictionary<string, GateModel>(StringComparer.Ordinal);
             var visiting = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-            var walk = new Walk(gates, visiting) { Path = p.Name };
+            var walk = new Walk(gates, visiting, compilation) { Path = p.Name };
             var isNonDefault = TypeRefHelper.HasNonDefaultAttribute(p);
             var shape = BuildTypeShapeModel(p.Type, forCollectionItem: false, isNonDefault, usings, walk);
             models.Add(new DomainMemberModel(p.Name, shape));
@@ -615,7 +618,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
 
     private static TypeShapeModel? RefusedOrResult(ITypeSymbol type, bool forCollectionItem, IReadOnlyList<string> usings, Walk walk)
     {
-        if (PortTypeRules.WhyNotCarried(type) is { } why)
+        if (PortTypeRules.WhyNotCarried(type, walk.Compilation) is { } why)
         {
             return Refused(walk, type, why);
         }
@@ -916,7 +919,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             {
                 var outer = walk.Path;
                 walk.Path = outer + "." + c.Name;
-                if (PortTypeRules.WhyNotCarried(c) is { } why)
+                if (PortTypeRules.WhyNotCarried(c, walk.Compilation) is { } why)
                 {
                     Refused(walk, c, why);
                 }

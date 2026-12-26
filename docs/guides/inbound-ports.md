@@ -81,12 +81,15 @@ For a record parameter such as `TodoBoard`, the generator also writes a wire DTO
 
 A port never drops part of its input without a message. A parameter it cannot carry, such as an array, a `List<T>`, `object`, an interface or another .NET type, is [`VER210`](../reference/diagnostics.md#ver210), which says what to write instead.
 
-For a type of your own, each thing it stores must be fed or fixed:
+For a type of your own, a gate must know where each stored value comes from. Each field, the type's own and its base types', is carried only if one of these holds:
 
-- **Fed:** a parameter of the public constructor with the most parameters, or a public `set` or `init` property, has its name (`_name` and `m_name` stand for `name`).
-- **Fixed:** nothing can give it another value later. It is `readonly` or get-only, it is not a public field, and it holds no collection that can be filled in place.
+- **Set:** it is the store of an auto-property with a public `set` or `init` that the raw form fills. A base property that a `new` one hides is not filled by it.
+- **Stored:** the constructor the gate calls (the public one with the most parameters) puts a parameter in it as it came: a positional record property, a captured primary-constructor parameter, or an assignment or initializer whose value is the parameter (brackets, casts, `!` and `??` allowed). `: this(...)` and `: base(...)` are followed.
+- **Fixed:** it is `readonly` or get-only and not a public field, no other constructor writes it, it has no non-public `set` or `init`, and its type holds nothing to change: a number, `string`, an enum, a type alias, a type of the tables above, or a nullable of these, with type arguments of these kinds too.
 
-Anything else is `VER210`, which names the member. So `{ get; private set; }` next to a settable property is refused, and so is a private `List<T>` shown as `IReadOnlyList<T>`. A referenced assembly shows no private setter, so there every auto-property must be fed. It also shows no private field, so a value that a type keeps only in one is not seen: declare such a type in the project of the port.
+Anything else is `VER210`, which names the member. A name alone says nothing: `_value` is not fed by a parameter called `value` unless the constructor assigns it. A referenced assembly has no constructor bodies to read, so there a stored value needs a public `set` or `init`, or a constructor parameter of its name and type. It shows no private field, so a value that a type keeps only in one is not seen: declare such a type in the project of the port.
+
+A .NET value such as `Index` gets its raw class in the .NET namespace (`System.RawIndex`). Two assemblies that each have such a port, one referencing the other, give the warning `CS0436`, and a third that names the class gets `CS0433`.
 
 ### Result parameters
 

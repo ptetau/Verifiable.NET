@@ -58,11 +58,11 @@ internal static class PortTypeRules
     /// What to write instead of <paramref name="type"/>, or null when a port carries it. The parts of a carried type are
     /// asked about in their turn.
     /// </summary>
-    public static string? WhyNotCarried(ITypeSymbol type)
+    public static string? WhyNotCarried(ITypeSymbol type, Compilation compilation)
     {
         if (type is IArrayTypeSymbol)
         {
-            return $"take `{Instead(type)}`";
+            return $"take `{Instead(type, compilation)}`";
         }
 
         if (type is not INamedTypeSymbol named || type.TypeKind == TypeKind.Dynamic)
@@ -76,8 +76,8 @@ internal static class PortTypeRules
         }
 
         return CheckedCodeRules.FrameworkName(named).Length > 0 || named.IsTupleType
-            ? InsteadOfFramework(named)
-            : WhyNotBuilt(named);
+            ? InsteadOfFramework(named, compilation)
+            : WhyNotBuilt(named, compilation);
     }
 
     /// <summary>Whether the port takes <paramref name="type"/> apart by a rule of its own, not by its constructor.</summary>
@@ -92,7 +92,7 @@ internal static class PortTypeRules
         TypeRefHelper.IsScalarOrKnownBclType(type) ||
         TypeRefHelper.WireKindOf(type) is not null;
 
-    private static string InsteadOfFramework(INamedTypeSymbol type)
+    private static string InsteadOfFramework(INamedTypeSymbol type, Compilation compilation)
     {
         if (type.SpecialType == SpecialType.System_Object)
         {
@@ -104,33 +104,51 @@ internal static class PortTypeRules
             return "take `ImmutableArray<T>`, with `T` a type a port carries";
         }
 
-        return Immutable.ContainsKey(type.Name) ? $"take `{Instead(type)}`" : UseARecord;
+        return Immutable.ContainsKey(type.Name) ? $"take `{Instead(type, compilation)}`" : UseARecord;
     }
 
     /// <summary>
     /// The type to take where <paramref name="type"/> was written: its collections made immutable ones of the same meaning,
     /// at any depth, and <c>T</c> where no type name can be offered.
     /// </summary>
-    private static string Instead(ITypeSymbol type)
+    private static string Instead(ITypeSymbol type, Compilation compilation)
     {
         if (type is IArrayTypeSymbol array)
         {
-            return OfArray(array);
+            return OfArray(array, compilation);
         }
 
         var named = type as INamedTypeSymbol;
         if (named is not null && CollectionNameOf(named) is { } collection)
         {
-            return named.TypeArguments.Length == 0 ? $"{collection}<T>" : $"{collection}<{string.Join(", ", named.TypeArguments.Select(Instead))}>";
+            return named.TypeArguments.Length == 0 ? $"{collection}<T>" : $"{collection}<{string.Join(", ", named.TypeArguments.Select(a => Instead(a, compilation)))}>";
         }
 
-        return WhyNotCarried(type) is null ? Show(type) : "T";
+        return WhyNotCarried(type, compilation) is null ? Show(type) : "T";
+    }
+
+    /// <summary>The type to write for a stored value of <paramref name="type"/>: one a port carries, where one means the same.</summary>
+    public static string Writable(ITypeSymbol type, Compilation compilation)
+    {
+        // A builder is written as what it builds.
+        if (type is INamedTypeSymbol { Name: "Builder", ContainingType: { } built } && CheckedCodeRules.FrameworkName(built).Length > 0)
+        {
+            return Show(built);
+        }
+
+        if (string.Equals(CheckedCodeRules.FrameworkName(type), "System.Text.StringBuilder", StringComparison.Ordinal))
+        {
+            return "string";
+        }
+
+        var instead = Instead(type, compilation);
+        return string.Equals(instead, "T", StringComparison.Ordinal) ? Show(type) : instead;
     }
 
     // A multi-dimensional array is rows of rows: a flat list would lose its sizes.
-    private static string OfArray(IArrayTypeSymbol array)
+    private static string OfArray(IArrayTypeSymbol array, Compilation compilation)
     {
-        var element = Instead(array.ElementType);
+        var element = Instead(array.ElementType, compilation);
         if (array.Rank == 1)
         {
             return $"ImmutableArray<{element}>";
@@ -150,7 +168,7 @@ internal static class PortTypeRules
     }
 
     /// <summary>Whether a gate can build <paramref name="type"/> and give it all it holds.</summary>
-    private static string? WhyNotBuilt(INamedTypeSymbol type)
+    private static string? WhyNotBuilt(INamedTypeSymbol type, Compilation compilation)
     {
         if (type.TypeKind is not (TypeKind.Class or TypeKind.Struct) || type.IsRefLikeType)
         {
@@ -170,7 +188,7 @@ internal static class PortTypeRules
         var constructor = ChosenConstructor(type);
         return constructor is null
             ? $"give `{type.Name}` a public constructor that takes all it holds (a positional record)"
-            : WhatIsLeftOut(type, constructor);
+            : PortStoredMembers.WhyLeftOut(type, constructor, compilation);
     }
 
     /// <summary>The constructor a gate calls: the public one with the most parameters.</summary>
@@ -181,77 +199,7 @@ internal static class PortTypeRules
             .OrderByDescending(static c => c.Parameters.Length)
             .FirstOrDefault();
 
-    /// <summary>
-    /// The first stored member that the raw form does not feed and that can still come to hold something else, or null.
-    /// Fed: a parameter of the chosen constructor, or a property with a public <see langword="set"/> or <see langword="init"/>, has its name.
-    /// </summary>
-    private static string? WhatIsLeftOut(INamedTypeSymbol type, IMethodSymbol constructor)
-    {
-        var fed = new HashSet<string>(constructor.Parameters.Select(static p => p.Name), StringComparer.OrdinalIgnoreCase);
-        fed.UnionWith(PublicProperties(type)
-            .Where(static p => p.SetMethod is { DeclaredAccessibility: Accessibility.Public } && !IsGhost(p) && !TypeRefHelper.HasInvariantAttribute(p))
-            .Select(static p => p.Name));
-        var left = SelfAndBases(type).SelectMany(StoredMembers).FirstOrDefault(m => !m.Fixed && !IsFed(fed, m.Member.Name));
-        if (left.Member is null)
-        {
-            return null;
-        }
-
-        var kind = Instead(left.Type);
-        var written = string.Equals(kind, "T", StringComparison.Ordinal) ? Show(left.Type) : kind;
-        // The property's own name, or the one a field stands behind.
-        var name = left.Member.Name.StartsWith("m_", StringComparison.Ordinal) ? left.Member.Name.Substring(2) : left.Member.Name.TrimStart('_');
-        var property = char.ToUpperInvariant(name[0]) + name.Substring(1);
-        return $"make `{left.Member.ContainingType.Name}.{left.Member.Name}` the property `public {written} {property} {{ get; init; }}`, or take it in the constructor";
-    }
-
-    // `_name` and `m_name` are the usual names of the field behind `Name`.
-    private static bool IsFed(HashSet<string> fed, string name) =>
-        fed.Contains(name) || fed.Contains(name.StartsWith("m_", StringComparison.Ordinal) ? name.Substring(2) : name.TrimStart('_'));
-
-    /// <summary>
-    /// What a type stores, and whether nothing can give it another value. A referenced assembly shows no private field and
-    /// no private setter, so there an auto-property is never taken to be fixed.
-    /// </summary>
-    private static IEnumerable<(ISymbol Member, ITypeSymbol Type, bool Fixed)> StoredMembers(INamedTypeSymbol type)
-    {
-        foreach (var field in type.GetMembers().OfType<IFieldSymbol>().Where(static f => !f.IsStatic && !f.IsConst && !IsGhost(f)))
-        {
-            var isFixed = field.IsReadOnly && field.DeclaredAccessibility != Accessibility.Public && !CanBeFilled(field.Type);
-            yield return (field.AssociatedSymbol ?? field, field.Type, isFixed);
-        }
-
-        if (type.Locations.Any(static l => l.IsInSource))
-        {
-            yield break;
-        }
-
-        foreach (var property in type.GetMembers().OfType<IPropertySymbol>().Where(static p => !p.IsStatic && IsStored(p) && !IsGhost(p)))
-        {
-            yield return (property, property.Type, false);
-        }
-    }
-
-    private static bool IsStored(IPropertySymbol property) =>
-        property.DeclaredAccessibility == Accessibility.Public &&
-        property.GetMethod is { } getter &&
-        getter.GetAttributes().Any(static a => string.Equals(
-            CheckedCodeRules.FrameworkName(a.AttributeClass), "System.Runtime.CompilerServices.CompilerGeneratedAttribute", StringComparison.Ordinal));
-
-    /// <summary>Whether what <paramref name="type"/> holds can be changed in place.</summary>
-    private static bool CanBeFilled(ITypeSymbol type) =>
-        type is IArrayTypeSymbol ||
-        (type.TypeKind is TypeKind.Class or TypeKind.Interface &&
-         type.SpecialType != SpecialType.System_String &&
-         TypeRefHelper.WireKindOf(type) is null &&
-         !string.Equals(CheckedCodeRules.FrameworkNamespace(type), "System.Collections.Immutable", StringComparison.Ordinal) &&
-         type.AllInterfaces.Any(static i => i.SpecialType == SpecialType.System_Collections_IEnumerable));
-
-    private static bool IsGhost(ISymbol member) =>
-        TypeRefHelper.HasGhostAttribute(member) ||
-        (member is IFieldSymbol { AssociatedSymbol: { } property } && TypeRefHelper.HasGhostAttribute(property));
-
-    private static IEnumerable<INamedTypeSymbol> SelfAndBases(INamedTypeSymbol type)
+    public static IEnumerable<INamedTypeSymbol> SelfAndBases(INamedTypeSymbol type)
     {
         for (var current = type;
              current is not null && current.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType);
