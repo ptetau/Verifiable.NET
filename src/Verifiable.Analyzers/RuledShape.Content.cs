@@ -129,9 +129,7 @@ internal static partial class RuledShape
         // The contracts library's types, and .NET's: only their type arguments, judged above, and which .NET type it is.
         if (ConstructionSets.IsTrusted(type, compilation))
         {
-            return CheckedCodeRules.IsContracts(type) || IsUnchangeableFrameworkType(type)
-                ? null
-                : $"{shown} is a .NET type not known to be unchangeable";
+            return CheckedCodeRules.IsContracts(type) || IsUnchangeableFrameworkType(type) ? null : NotKnownUnchangeable(type, shown);
         }
 
         // A variable that holds it can be changed by any code run on it, such as a method, `foreach` or `await`.
@@ -151,6 +149,12 @@ internal static partial class RuledShape
         }
 
         return WhyFieldsCanChange(compilation, type, shown, visited, openArguments);
+    }
+
+    private static string NotKnownUnchangeable(INamedTypeSymbol type, string shown)
+    {
+        var fix = type is { IsValueType: true, IsReadOnly: false } ? ": hold the values in a `readonly` struct of your own" : "";
+        return $"{shown} is a .NET type not known to be unchangeable{fix}";
     }
 
     /// <summary>

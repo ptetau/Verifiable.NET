@@ -96,16 +96,18 @@ internal static partial class RuledShape
             parent = use.Parent;
         }
 
-        // The compiler calls a member it finds by name with the variable itself, which an extension may take by `ref`, and no
-        // operation shows it. One of the type's own wins, and cannot change the value.
+        // `fixed` hands out a pointer into the variable.
         if (Unwrapped(use.Syntax).Parent is EqualsValueClauseSyntax { Parent.Parent.Parent: FixedStatementSyntax })
         {
-            return IsLeftToAnExtension(use.Type, "GetPinnableReference");
+            return use.Type is { IsReferenceType: false };
         }
 
         return parent switch
         {
-            ISpreadOperation => IsLeftToAnExtension(use.Type, "GetEnumerator"),
+            // The compiler may call an extension on the variable itself, by `ref`, with no operation that shows it. Which member it
+            // takes is not predicted: only `IEnumerable` always comes before an extension.
+            ISpreadOperation => use.Type is { IsReferenceType: false } type &&
+                !type.AllInterfaces.Any(i => i.SpecialType == SpecialType.System_Collections_IEnumerable),
             IImplicitIndexerReferenceOperation element when element.Instance == use =>
                 IsExtensionReceiver(use, element.LengthSymbol) || IsExtensionReceiver(use, element.IndexerSymbol),
             // A field of a struct, or a tuple element, is stored in it. `this.X` is judged as `X`.
@@ -117,13 +119,6 @@ internal static partial class RuledShape
             _ => IsAssigned(use),
         };
     }
-
-    /// <summary>Whether a call of <paramref name="name"/> on a value of <paramref name="type"/> finds no member of its own.</summary>
-    private static bool IsLeftToAnExtension(ITypeSymbol? type, string name) =>
-        type is { IsReferenceType: false } && !type.AllInterfaces.Append(type).Any(t => t.GetMembers(name).Any(IsCallable));
-
-    private static bool IsCallable(ISymbol member) =>
-        member is IMethodSymbol { IsStatic: false, DeclaredAccessibility: Accessibility.Public, Parameters.IsEmpty: true };
 
     /// <summary>The expression, with what around it is still the same variable: parentheses, <c>!</c> and <see langword="checked"/>.</summary>
     private static SyntaxNode Unwrapped(SyntaxNode node)

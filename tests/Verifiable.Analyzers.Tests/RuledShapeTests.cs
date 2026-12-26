@@ -188,6 +188,16 @@ public class RuledShapeTests
         const string Items = "c = new Cell(-1); return ((System.Collections.Generic.IEnumerable<int>)Array.Empty<int>()).GetEnumerator();";
         AddCalled("write by a ref spread", "int[] x = [.. _c];",
             $"public static System.Collections.Generic.IEnumerator<int> GetEnumerator(this ref Cell c) {{ {Items} }}");
+        // Own members that the compiler does not take for a spread, so it takes the extension.
+        void AddSkipped(string name, string part) => Add(name, "int[] x = [.. _c];", "private readonly Cell _c;", "_c.N",
+            part + " public static class Ext { public static System.Collections.Generic.List<int>.Enumerator GetEnumerator(this ref Cell c) " +
+                "{ c = new Cell(-1); return new System.Collections.Generic.List<int>().GetEnumerator(); } }", "_c = new Cell(value);",
+            ("which the rule reads", held));
+        AddSkipped("write by a spread past an explicit member",
+            "public interface IFoo { System.Collections.Generic.List<int>.Enumerator GetEnumerator(); } " +
+            "public readonly record struct Cell(int N) : IFoo { System.Collections.Generic.List<int>.Enumerator IFoo.GetEnumerator() => default; }");
+        AddSkipped("write by a spread past a generic member",
+            "public readonly record struct Cell(int N) { public int GetEnumerator<T>() => 0; }");
         AddCalled("write by a ref block spread", "int[] x = [.. _c];",
             $"extension(ref Cell c) {{ public System.Collections.Generic.IEnumerator<int> GetEnumerator() {{ {Items} }} }}");
         AddCalled("write by fixed", "unsafe { fixed (int* p = _c) { } }",
@@ -586,6 +596,14 @@ public class RuledShapeTests
         return MetadataReference.CreateFromImage(image.ToArray());
     }
 
+    [Fact]
+    public void ADotNetStructThatCanChangeSaysWhatToDo()
+    {
+        var program = Compile(Class($"{Ctor} {Value} public System.Numerics.Vector3 Point {{ get; }} {Rule}"));
+
+        Assert.Contains(ShapeOf(program.Compilation).Reasons, reason => reason.Contains("`readonly` struct of your own", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData(true, true, true)]
     [InlineData(true, false, false)]
@@ -624,16 +642,20 @@ public class RuledShapeTests
             "ReadOnlySpan<char> j = _s; var k = _t.N + _t.Twice(); var (l, m) = _p; foreach (var n in _a) { } var o = (long)_v; var q = _a.Length + _a.AsSpan()[0]; " +
             "Func<string> r = _v.ToString; var u = _t with { }; var (x, y) = (_v, _v); var w = a switch { 0 => _v, _ => 0 }; " +
             "switch (a) { case var z when _f: break; } Span<int> st = stackalloc int[_v]; var last = _a[^1]; var rest = _a[0..]; " +
-            "try { } catch when (_f) { } int[] all = [.. _a]; var some = _a[1..];";
+            "try { } catch when (_f) { } int[] all = [.. _a]; var some = _a[1..]; int[] bag = [.. _g];";
         var members =
             "private readonly int _v; private readonly string _s; private readonly Part _t; private readonly (int, int) _p; " +
-            "private readonly ImmutableArray<int> _a; private readonly bool _f; " +
-            $"public Amount(int value) {{ _v = value; _s = \"a\"; _t = new Part(1); _p = (1, 2); _a = ImmutableArray.Create(1); _f = true; {Check} }} " +
+            "private readonly ImmutableArray<int> _a; private readonly bool _f; private readonly Bag _g; " +
+            $"public Amount(int value) {{ _v = value; _s = \"a\"; _t = new Part(1); _p = (1, 2); _a = ImmutableArray.Create(1); _f = true; _g = new Bag(1); {Check} }} " +
             $"public int Value => _v; private static void Take(in int x) {{ }} public void Use() {{ {Reads} }} " +
             $"public int Other {{ get => 0; init {{ {Reads} }} }} " +
             "[Invariant(\"All.\")] public bool Positive => _v > 0 && _s.Length > 0 && _t.N > 0 && _p.Item1 > 0 && _a.Length > 0 && _f;";
         var source = (isClass ? Class(members) : Struct(members)) + " public readonly record struct Part(int N) { public int Twice() => N * 2; } " +
-            "public static class Ext { public static System.Collections.Generic.IEnumerator<int> GetEnumerator(this in ImmutableArray<int> a) => null!; }";
+            "public static class Ext { public static System.Collections.Generic.IEnumerator<int> GetEnumerator(this in ImmutableArray<int> a) => null!; " +
+            "public static System.Collections.Generic.IEnumerator<int> GetEnumerator(this ref Bag b) => null!; } " +
+            "public readonly record struct Bag(int N) : System.Collections.Generic.IEnumerable<int> { " +
+            "public System.Collections.Generic.IEnumerator<int> GetEnumerator() => null!; " +
+            "System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => null!; }";
         var program = Compile(source);
 
         Assert.Empty(program.Errors);
