@@ -169,6 +169,14 @@ public class InboundPortRefusalTests
     [InlineData("public field assigned from a parameter", "public sealed class T { public readonly int Code; public T(int number) { Code = number; } }", """{"Number":1}""")]
     [InlineData("property initialised from a parameter", "public sealed record T(int N) { public int Twice { get; } = N * 2; }", """{"N":1}""")]
     [InlineData("field initialised", "public sealed class T(int n) { public readonly int Code = n; }", """{"N":1}""")]
+    [InlineData("base constructor", "public class P { protected P(int id) { Id = id; } public int Id { get; } } public sealed class T : P { public T(int customerId) : base(customerId) { } }", """{"CustomerId":5}""")]
+    [InlineData("this(...)", "public sealed class T { public T(int w, int h) { W = w; H = h; } public T(int side, bool square, int pad) : this(side, side) { } public int W { get; } public int H { get; } }", """{"Side":2}""")]
+    [InlineData("named arguments", "public class P { protected P(int x, int y) { X = x; } public int X { get; } } public sealed class T : P { public T(int a) : base(y: 0, x: a) { } }", """{"A":2}""")]
+    [InlineData("primary base", "public class P(int amount) { public int Amount { get; } = amount; } public sealed class T(int a) : P(a);", """{"A":2}""")]
+    [InlineData("sorted cache", "public sealed class T { private ImmutableList<int>? _sorted; public ImmutableList<int> Items { get; init; } = ImmutableList<int>.Empty; public ImmutableList<int> Sorted => _sorted ??= Items.Sort(); }", """{"Items":[2,1]}""")]
+    [InlineData("computed cache", "public sealed class T { private int? _hash; public int Id { get; init; } public int Hash => _hash ??= Compute(); private int Compute() => Id * 31; }", """{"Id":1}""")]
+    [InlineData("cache filled by ref", "public sealed class T { private List<int>? _all; public int Id { get; init; } public IReadOnlyList<int> All => System.Threading.LazyInitializer.EnsureInitialized(ref _all, () => new List<int> { Id }); }", """{"Id":1}""")]
+    [InlineData("a count and a lazy text", "public sealed class T { private readonly List<int> _items = new(); private readonly Lazy<string> _text = new(() => \"x\"); public int Id { get; init; } public int Count => _items.Count; public string Text => _text.Value; }", """{"Id":1}""")]
     public void PrivateState_IsNotInput(string branch, string declarations, string json) => Assert.NotNull(AssertCarried("T", declarations, json) ?? branch);
 
     [Fact]
@@ -190,17 +198,35 @@ public class InboundPortRefusalTests
     [InlineData("list", "public sealed class T { private readonly List<int> _items = new(); public IReadOnlyList<int> Items => _items; }", "T._items")]
     [InlineData("builder", "public sealed class T { private readonly ImmutableList<int>.Builder _items = ImmutableList.CreateBuilder<int>(); public ImmutableList<int>.Builder Items => _items; }", "T._items")]
     [InlineData("copy", "public sealed class T { private readonly ImmutableList<int>.Builder _items = ImmutableList.CreateBuilder<int>(); public ImmutableList<int> Items => _items.ToImmutable(); }", "T._items")]
-    [InlineData("view", "public sealed class T { private readonly List<int> _items = new(); public object Items { get { return this._items.AsReadOnly(); } } }", "T._items")]
+    [InlineData("view", "public sealed class T { private readonly List<int> _items = new(); public IReadOnlyList<int> Items { get { return this._items.AsReadOnly(); } } }", "T._items")]
     [InlineData("copy by constructor", "public sealed class T { private readonly List<int> _items = new(); public IReadOnlyList<int> Items => new List<int>(_items); }", "T._items")]
     [InlineData("copy by spread", "public sealed class T { private readonly List<int> _items = new(); public int[] Items => [.. _items]; }", "T._items")]
     [InlineData("public field", "public sealed class T { public int Count; }", "T.Count")]
     [InlineData("parentheses, cast and !", "public sealed class T { private readonly List<int>? _items = new(); public object Items => (object)(_items!); }", "T._items")]
     [InlineData("assigned from a parameter by another constructor", "public sealed class T { private readonly List<int> _items; public T() { _items = new(); } private T(List<int> x) : this() { _items = x; } public List<int> Items => _items; }", "T._items")]
     [InlineData("a parameter that is not a constructor's", "public sealed class T { private readonly List<int> _items; public T() { _items = System.Linq.Enumerable.Range(0, 3).Select(x => x).ToList(); } public List<int> Items => _items; }", "T._items")]
+    [InlineData("a constant passed to base", "public class P { protected P(int id) { Id = id; } public int Id { get; } } public sealed class T : P { public T(int n) : base(0) { } }", "P.Id")]
+    [InlineData("made when first read", "public sealed class T { private List<int>? _items; public List<int> Items => _items ??= new(); public void Add(int x) => Items.Add(x); }", "T._items")]
+    [InlineData("made in an if", "public sealed class T { private List<int>? _items; public IReadOnlyList<int> Items { get { if (_items == null) _items = []; return _items; } } }", "T._items")]
+    [InlineData("values of a dictionary", "public sealed class T { private readonly Dictionary<int, int> _lines = new(); public IEnumerable<int> Lines => _lines.Values; }", "T._lines")]
+    [InlineData("ordered copy", "public sealed class T { private readonly List<int> _l = new(); public IReadOnlyList<int> Lines => _l.OrderBy(x => x).ToList(); }", "T._l")]
+    [InlineData("handed to a method", "public sealed class T { private readonly List<int> _l = new(); public IReadOnlyList<int> Lines => Copy(_l); private static int[] Copy(List<int> x) => x.ToArray(); }", "T._l")]
+    [InlineData("a field or a default", "public sealed class T { private string? _name; public string Name => _name ?? \"\"; public void Rename(string n) => _name = n; }", "T._name")]
+    [InlineData("a constant filled in", "public sealed class T { private string? _name; public string Name => _name ??= \"x\"; }", "T._name")]
     public void AShownValueWithNoPlaceInTheRawForm_IsVER210(string branch, string declarations, string member)
     {
         var (_, diagnostics, _) = Compile(Program("T", declarations));
         Assert.True(diagnostics is [{ Id: "VER210" }] && diagnostics[0].GetMessage(CultureInfo.InvariantCulture).Contains(member, StringComparison.Ordinal), branch + ": " + string.Join('\n', diagnostics));
+    }
+
+    [Fact]
+    public void TheAdviceForAMemberABaseConstructorAssigns_IsCarried()
+    {
+        const string refused = "public class P { protected P() { Id = 7; } public int Id { get; } } public sealed class T : P { public T(int n) { } }";
+        var message = Assert.Single(Compile(Program("T", refused)).Generator).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("a parameter `id` that it stores in `P.Id`", message, StringComparison.Ordinal);
+        dynamic carried = AssertCarried("T", "public class P { protected P(int id) { Id = id; } public int Id { get; } } public sealed class T : P { public T(int id) : base(id) { } }", """{"Id":5}""");
+        Assert.Equal(5, (int)carried.Id);
     }
 
     /// <summary>Each advice compiles, and the value then arrives through JSON (0003).</summary>
@@ -212,12 +238,16 @@ public class InboundPortRefusalTests
     [InlineData("public int Count; public void Bump() => Count++;", "`public int Count { get; set; }`", "public int Count { get; set; } public void Bump() => Count++;", """{"Count":7}""", "Count", "7")]
     [InlineData("private int _retries; public int Retries => _retries; public void Set(int r) => _retries = r;", "a parameter `retries` that it stores in `T._retries`",
         "private int _retries; public T(int retries) { _retries = retries; } public int Retries => _retries; public void Set(int r) => _retries = r;", """{"Retries":7}""", "Retries", "7")]
+    [InlineData("public int Id { get; } public T(int n, bool b) { Id = 7; }", "a parameter `id`", "public int Id { get; } public T(int id) { Id = id; }", """{"Id":5}""", "Id", "5")]
+    [InlineData("public int Count; public void Bump() => System.Threading.Interlocked.Increment(ref Count);", "a parameter `count`",
+        "public int Count; public T(int count) { Count = count; } public void Bump() => System.Threading.Interlocked.Increment(ref Count);", """{"Count":7}""", "Count", "7")]
+    [InlineData("public int Count { get; private set; } public static T One() => new() { Count = 1 };", "`public int Count { get; init; }`", "public int Count { get; init; } public static T One() => new() { Count = 1 };", """{"Count":7}""", "Count", "7")]
     public void EachAdvice_Compiles_AndCarriesTheValue(string refused, string advice, string rewritten, string json, string member, string expected)
     {
         var message = Assert.Single(Compile(Program("T", "public sealed class T { " + refused + " }")).Generator).GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains(advice, message, StringComparison.Ordinal);
         object carried = AssertCarried("T", "public sealed class T { " + rewritten + " }", json);
-        Assert.Equal(expected, Convert.ToString(carried.GetType().GetProperty(member)!.GetValue(carried), CultureInfo.InvariantCulture));
+        Assert.Equal(expected, Convert.ToString(carried.GetType().GetProperty(member)?.GetValue(carried) ?? carried.GetType().GetField(member)!.GetValue(carried), CultureInfo.InvariantCulture));
     }
 
     [Theory]

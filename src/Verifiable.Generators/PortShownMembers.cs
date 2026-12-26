@@ -37,9 +37,9 @@ internal static class PortShownMembers
     private static string? WhyShown(ISymbol member, IMethodSymbol chosen, Compilation compilation)
     {
         var isAuto = member is IPropertySymbol property && IsAuto(property);
-        var held = member is IPropertySymbol computed && !isAuto ? HandedOut(computed, compilation) : null;
+        var held = member is IPropertySymbol computed && !isAuto ? HandedOut(computed, chosen, compilation) : null;
         var stored = member is IFieldSymbol || isAuto ? member : held;
-        if (stored is null || IsFromAParameter(stored, chosen, compilation))
+        if (stored is null || (held is null && IsFromAParameter(stored, chosen, compilation)))
         {
             return null;
         }
@@ -63,15 +63,18 @@ internal static class PortShownMembers
         }
 
         var type = PortTypeRules.Writable(member is IFieldSymbol field ? field.Type : ((IPropertySymbol)member).Type, compilation);
-        var later = IsWrittenLater(member, compilation);
+        var nodes = member.ContainingType.DeclaringSyntaxReferences.SelectMany(static r => r.GetSyntax().DescendantNodes()).Where(n => Writes(n, member, compilation, deep: false)).ToList();
+        var later = nodes.Exists(static n => n.FirstAncestorOrSelf<ConstructorDeclarationSyntax>() is null);
+
+        // A constructor that assigns it, or a method that hands it on by reference, needs the member it has.
+        if (nodes.Exists(static n => n is ArgumentSyntax || n.FirstAncestorOrSelf<ConstructorDeclarationSyntax>() is not null) || (later && member is IPropertySymbol))
+        {
+            return $"give the constructor a parameter `{parameter}` that it stores in `{owner}.{member.Name}`";
+        }
+
         if (member is IFieldSymbol)
         {
             return $"make `{owner}.{member.Name}` the property `public {type} {member.Name} {{ get; {(later ? "set" : "init")}; }}`";
-        }
-
-        if (later)
-        {
-            return $"give the constructor a parameter `{parameter}` that it stores in `{owner}.{member.Name}`";
         }
 
         var computed = ((IPropertySymbol)member).SetMethod is null ? $", or, if it is computed from others, `public {type} {member.Name} => ...;`" : string.Empty;
@@ -84,19 +87,27 @@ internal static class PortShownMembers
         (property.GetMethod?.GetAttributes().Any(static a => string.Equals(
             Verifiable.Shared.CheckedCodeRules.FrameworkName(a.AttributeClass), "System.Runtime.CompilerServices.CompilerGeneratedAttribute", StringComparison.Ordinal)) ?? false);
 
-    /// <summary>The field a getter returns, itself or as a copy or view of the collection it holds, unless the getter fills it.</summary>
-    private static IFieldSymbol? HandedOut(IPropertySymbol property, Compilation compilation)
+    /// <summary>
+    /// A field the getter shows and no constructor parameter makes: one it returns, or, for a collection, any collection
+    /// field it reads. A field it fills from another member is a cache.
+    /// </summary>
+    private static IFieldSymbol? HandedOut(IPropertySymbol property, IMethodSymbol chosen, Compilation compilation)
     {
         foreach (var declaration in Declarations(property, compilation).OfType<PropertyDeclarationSyntax>())
         {
             var getter = declaration.AccessorList?.Accessors.FirstOrDefault(static a => a.IsKind(SyntaxKind.GetAccessorDeclaration));
-            SyntaxNode? body = declaration.ExpressionBody ?? (SyntaxNode?)getter;
-            var returned = body?.DescendantNodes().OfType<ReturnStatementSyntax>().Select(static r => r.Expression).ToList() ?? [];
+            SyntaxNode body = declaration.ExpressionBody ?? (SyntaxNode)getter!;
+            var returned = body.DescendantNodes().OfType<ReturnStatementSyntax>().Select(static r => r.Expression).ToList();
             returned.Add(declaration.ExpressionBody?.Expression ?? getter?.ExpressionBody?.Expression);
-            var field = returned.Select(e => e is null ? null : Held(e, compilation)).FirstOrDefault(static f => f is not null);
-            if (field is not null && !Writes(body!, field, compilation))
+            var read = IsCollection(property.Type)
+                ? body.DescendantNodes().OfType<SimpleNameSyntax>().Select(n => Symbol(n, compilation) as IFieldSymbol).Where(static f => f is not null && IsCollection(f.Type))
+                : [];
+            var shown = read.Concat(returned.Select(e => e is null ? null : Held(e, compilation))).FirstOrDefault(f =>
+                f is { IsStatic: false, IsConst: false } && PortTypeRules.SelfAndBases(property.ContainingType).Contains(f.ContainingType, SymbolEqualityComparer.Default) &&
+                !IsCache(body, f, compilation) && !IsFromAParameter(f, chosen, compilation));
+            if (shown is not null)
             {
-                return field;
+                return shown;
             }
         }
 
@@ -108,45 +119,75 @@ internal static class PortShownMembers
         ParenthesizedExpressionSyntax inner => Held(inner.Expression, compilation),
         CastExpressionSyntax cast => Held(cast.Expression, compilation),
         PostfixUnaryExpressionSyntax sure => Held(sure.Operand, compilation),
-        IdentifierNameSyntax or MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } =>
-            Symbol(value, compilation) as IFieldSymbol is { IsConst: false, IsStatic: false } field ? field : null,
-        _ => CopiedFrom(value).Select(source => Held(source, compilation)).FirstOrDefault(static f => f is { Type.SpecialType: not SpecialType.System_String } &&
-            f.Type.AllInterfaces.Any(static i => i.SpecialType == SpecialType.System_Collections_IEnumerable)),
+        BinaryExpressionSyntax { RawKind: (int)SyntaxKind.CoalesceExpression } or => Held(or.Left, compilation),
+        AssignmentExpressionSyntax filled => Held(filled.Left, compilation),
+        IdentifierNameSyntax or MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } => Symbol(value, compilation) as IFieldSymbol,
+        _ => null,
     };
 
-    /// <summary>What a collection copy or view is made from: <c>x.ToList()</c>, <c>x.AsReadOnly()</c>, <c>new(x)</c>, <c>[.. x]</c>.</summary>
-    private static IEnumerable<ExpressionSyntax> CopiedFrom(ExpressionSyntax value) => value switch
-    {
-        InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax call } invocation when IsCopyName(call.Name.Identifier.ValueText) =>
-            invocation.ArgumentList.Arguments.Select(static a => a.Expression).Prepend(call.Expression),
-        BaseObjectCreationExpressionSyntax { ArgumentList: { } passed } => passed.Arguments.Select(static a => a.Expression),
-        CollectionExpressionSyntax collection => collection.Elements.OfType<SpreadElementSyntax>().Select(static s => s.Expression),
-        _ => [],
-    };
+    private static bool IsCollection(ITypeSymbol type) =>
+        type.SpecialType != SpecialType.System_String &&
+        (type.SpecialType == SpecialType.System_Collections_IEnumerable || type.AllInterfaces.Any(static i => i.SpecialType == SpecialType.System_Collections_IEnumerable));
 
-    private static bool IsCopyName(string name) =>
-        (name.StartsWith("To", StringComparison.Ordinal) && !string.Equals(name, "ToString", StringComparison.Ordinal)) || name.StartsWith("As", StringComparison.Ordinal) || string.Equals(name, "CreateRange", StringComparison.Ordinal);
+    /// <summary>Whether what the getter writes into the field is read from another member of the object.</summary>
+    private static bool IsCache(SyntaxNode body, IFieldSymbol field, Compilation compilation) =>
+        body.DescendantNodesAndSelf().Where(n => Writes(n, field, compilation, deep: false))
+            .Select(static n => n is AssignmentExpressionSyntax assignment ? (SyntaxNode)assignment.Right : n.Parent!)
+            .SelectMany(static value => value.DescendantNodesAndSelf().OfType<SimpleNameSyntax>())
+            .Any(n => Symbol(n, compilation) is { IsStatic: false, Kind: SymbolKind.Field or SymbolKind.Property or SymbolKind.Method } other &&
+                      !SymbolEqualityComparer.Default.Equals(other, field) &&
+                      PortTypeRules.SelfAndBases(field.ContainingType).Contains(other.ContainingType, SymbolEqualityComparer.Default));
 
-    /// <summary>Whether the chosen constructor or an initializer gives what is stored a value made from a constructor parameter.</summary>
+    /// <summary>
+    /// Whether what is stored is given a value made from a parameter of the chosen constructor: by an initializer, or by
+    /// that constructor or one it calls, which the parameter reaches through the arguments.
+    /// </summary>
     private static bool IsFromAParameter(ISymbol stored, IMethodSymbol chosen, Compilation compilation)
     {
-        var assigned = Declarations(chosen, compilation).SelectMany(static d => d is ConstructorDeclarationSyntax c ? c.DescendantNodes().OfType<AssignmentExpressionSyntax>() : [])
-            .Where(a => Writes(a, stored, compilation))
-            .Select(static a => a.Right);
-        var initial = Declarations(stored, compilation).Select(static d => d switch
+        var inputs = new List<ISymbol>(chosen.Parameters.Select(static p => p.OriginalDefinition));
+        var values = Declarations(stored, compilation).Select(static d => d switch
         {
             VariableDeclaratorSyntax variable => variable.Initializer?.Value,
             PropertyDeclarationSyntax property => property.Initializer?.Value,
             _ => null,
-        });
-        return assigned.Concat(initial).Any(value => value is not null && value.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
-            .Any(n => Symbol(n, compilation) is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } }));
+        }).ToList();
+        var constructor = chosen;
+        var called = new List<IMethodSymbol>();
+        while (constructor is not null && !called.Contains(constructor, SymbolEqualityComparer.Default))
+        {
+            called.Add(constructor);
+            SyntaxNode? call = null;
+            ArgumentListSyntax? passed = null;
+            foreach (var declaration in Declarations(constructor, compilation))
+            {
+                if (declaration is ConstructorDeclarationSyntax written)
+                {
+                    values.AddRange(written.DescendantNodes().OfType<AssignmentExpressionSyntax>().Where(a => Writes(a, stored, compilation)).Select(static a => a.Right));
+                    (call, passed) = (written.Initializer, written.Initializer?.ArgumentList);
+                }
+                else if (declaration is TypeDeclarationSyntax primary)
+                {
+                    var basis = primary.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault();
+                    (call, passed) = (basis, basis?.ArgumentList);
+                }
+            }
+
+            constructor = call is null ? null : Symbol(call, compilation) as IMethodSymbol;
+            if (constructor is not null)
+            {
+                var reached = constructor.Parameters.Where((p, i) => passed!.Arguments
+                    .Where((a, j) => a.NameColon is { } named ? string.Equals(named.Name.Identifier.ValueText, p.Name, StringComparison.Ordinal) : i == j)
+                    .Any(a => Mentions(a.Expression, inputs, compilation))).ToList();
+                inputs.AddRange(reached.Select(static p => p.OriginalDefinition));
+            }
+        }
+
+        return values.Exists(value => value is not null && Mentions(value, inputs, compilation));
     }
 
-    private static bool IsWrittenLater(ISymbol member, Compilation compilation) =>
-        member.ContainingType.DeclaringSyntaxReferences.Select(static r => r.GetSyntax())
-            .SelectMany(static t => t.DescendantNodes(static n => n is not ConstructorDeclarationSyntax))
-            .Any(n => Writes(n, member, compilation, deep: false));
+    private static bool Mentions(ExpressionSyntax value, List<ISymbol> inputs, Compilation compilation) =>
+        value.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
+            .Any(n => Symbol(n, compilation) is IParameterSymbol parameter && inputs.Contains(parameter.OriginalDefinition, SymbolEqualityComparer.Default));
 
     private static bool Writes(SyntaxNode node, ISymbol member, Compilation compilation, bool deep = true) =>
         (deep ? node.DescendantNodesAndSelf() : [node]).Select(static n => n switch

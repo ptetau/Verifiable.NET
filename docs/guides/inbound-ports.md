@@ -87,13 +87,16 @@ The raw form has a member for each parameter of the public constructor with the 
 
 - an auto-property (`{ get; }`, `{ get; private set; }`, `{ get; private init; }`);
 - a public field;
-- a property that returns a field, or a copy or view of a collection field (`Items => _items`, `_items.ToImmutable()`, `_items.AsReadOnly()`), unless the getter fills the field (a cache).
+- a property of a collection type whose getter reads a collection field (`Items => _items`, `_items.ToImmutable()`, `_lines.Values`, `_items ??= new()`);
+- any other property that returns a field itself, also through brackets, a cast, `!` or `?? x` (`Name => _name ?? ""`).
 
-None of these is `VER210` when that constructor, or an initializer, gives what is stored a value made from a constructor parameter (`Key = id`, `Twice { get; } = N * 2`): the input arrives. A constant, such as `At = DateTime.UnixEpoch`, is not made from one.
+A field that the getter fills from another member of the object is a cache (`_sorted ??= Items.Sort()`); filling it with `new()`, `[]` or a constant is not.
 
-**Limit:** only a field that a getter returns directly, or copies with `To...`, `As...`, `CreateRange`, `new` or `[.. ]`, is seen. A getter that hands it to a method of your own (`=> Copy(_items)`), picks it with a conditional or indexes it is taken to compute something new, so what it shows can be lost.
+None of these is `VER210` when what is stored is given a value made from a parameter of that constructor, by an initializer or by the constructor or one it calls with `this(...)` or `base(...)` (`Key = id`, `Twice { get; } = N * 2`): the input arrives. A constant, such as `At = DateTime.UnixEpoch`, is not made from one.
 
 Every other computed property is free: `Full => First + Last`, `Count => _items.Count`, `Text => _lazy.Value`.
+
+**Limit:** an explicit interface property is not looked at, and a property that is not a collection and computes from a field, such as `Text => _text.ToString()`, is taken to compute something new, so what either shows can be lost.
 
 A type of a referenced assembly or project has no bodies to read. Its auto-properties and public fields are held to the rule; a property that returns a private field is not seen, so what it shows can be lost. Declare such a type in the project of the port.
 
