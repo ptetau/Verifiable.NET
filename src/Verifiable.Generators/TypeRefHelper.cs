@@ -285,40 +285,69 @@ internal static class TypeRefHelper
         Parts,
     }
 
-    /// <summary>
-    /// The .NET types a port carries, besides the primitives, <see langword="string"/> and enums. Any other .NET type is refused
-    /// (VER210): a gate built from its constructor would lose what the type holds.
-    /// </summary>
-    internal static readonly ImmutableDictionary<string, WireKind> WireTypes = new Dictionary<string, WireKind>(StringComparer.Ordinal)
+    /// <summary>A row of <see cref="WireTypes"/>: how the type is carried, and for <see cref="WireKind.Parts"/> the members
+    /// that are its raw form, in the order its constructor takes them.</summary>
+    internal sealed class Wire(WireKind kind, params string[] parts)
     {
-        ["System.Guid"] = WireKind.Scalar,
-        ["System.DateTimeOffset"] = WireKind.Scalar,
-        ["System.DateOnly"] = WireKind.Scalar,
-        ["System.TimeOnly"] = WireKind.Scalar,
-        ["System.TimeSpan"] = WireKind.Scalar,
-        ["System.Half"] = WireKind.Scalar,
-        ["System.Int128"] = WireKind.Scalar,
-        ["System.UInt128"] = WireKind.Scalar,
-        ["System.Index"] = WireKind.Scalar,
-        ["System.Range"] = WireKind.Scalar,
-        ["System.ReadOnlyMemory<T>"] = WireKind.Memory,
-        ["System.Collections.Immutable.ImmutableList<T>"] = WireKind.Collection,
-        ["System.Collections.Immutable.ImmutableArray<T>"] = WireKind.Collection,
-        ["System.Collections.Immutable.ImmutableHashSet<T>"] = WireKind.Collection,
-        ["System.Collections.Immutable.ImmutableSortedSet<T>"] = WireKind.Collection,
-        ["System.Collections.Immutable.ImmutableStack<T>"] = WireKind.Collection,
-        ["System.Collections.Immutable.ImmutableQueue<T>"] = WireKind.Collection,
-        ["System.Collections.Immutable.IImmutableList<T>"] = WireKind.Collection,
-        ["System.Collections.Generic.IReadOnlyList<T>"] = WireKind.Collection,
-        ["System.Collections.Immutable.ImmutableDictionary<TKey, TValue>"] = WireKind.Dictionary,
-        ["System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>"] = WireKind.Dictionary,
-        ["System.Collections.Generic.KeyValuePair<TKey, TValue>"] = WireKind.Parts,
+        public WireKind Kind { get; } = kind;
+
+        public ImmutableArray<string> Parts { get; } = ImmutableArray.Create(parts);
+    }
+
+    /// <summary>
+    /// The .NET types a port carries, besides the primitives, <see langword="string"/> and enums. Any other .NET type is
+    /// refused (VER210): a gate built from its constructor would lose what the type holds. That a row keeps all of its
+    /// type's value is shown by its round-trip test, not by its name.
+    /// </summary>
+    internal static readonly ImmutableDictionary<string, Wire> WireTypes = new Dictionary<string, Wire>(StringComparer.Ordinal)
+    {
+        ["System.Guid"] = new(WireKind.Scalar),
+        ["System.DateTimeOffset"] = new(WireKind.Scalar),
+        ["System.DateOnly"] = new(WireKind.Scalar),
+        ["System.TimeOnly"] = new(WireKind.Scalar),
+        ["System.TimeSpan"] = new(WireKind.Scalar),
+        ["System.Half"] = new(WireKind.Scalar),
+        ["System.Int128"] = new(WireKind.Scalar),
+        ["System.UInt128"] = new(WireKind.Scalar),
+        ["System.ReadOnlyMemory<T>"] = new(WireKind.Memory),
+        ["System.Collections.Immutable.ImmutableList<T>"] = new(WireKind.Collection),
+        ["System.Collections.Immutable.ImmutableArray<T>"] = new(WireKind.Collection),
+        ["System.Collections.Immutable.ImmutableHashSet<T>"] = new(WireKind.Collection),
+        ["System.Collections.Immutable.ImmutableSortedSet<T>"] = new(WireKind.Collection),
+        ["System.Collections.Immutable.ImmutableStack<T>"] = new(WireKind.Collection),
+        ["System.Collections.Immutable.ImmutableQueue<T>"] = new(WireKind.Collection),
+        ["System.Collections.Immutable.IImmutableList<T>"] = new(WireKind.Collection),
+        ["System.Collections.Generic.IReadOnlyList<T>"] = new(WireKind.Collection),
+        ["System.Collections.Immutable.ImmutableDictionary<TKey, TValue>"] = new(WireKind.Dictionary),
+        ["System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>"] = new(WireKind.Dictionary),
+        ["System.Index"] = new(WireKind.Parts, "Value", "IsFromEnd"),
+        ["System.Range"] = new(WireKind.Parts, "Start", "End"),
+        ["System.Text.Rune"] = new(WireKind.Parts, "Value"),
+        ["System.Numerics.Complex"] = new(WireKind.Parts, "Real", "Imaginary"),
+        ["System.Numerics.Vector2"] = new(WireKind.Parts, "X", "Y"),
+        ["System.Drawing.Point"] = new(WireKind.Parts, "X", "Y"),
+        ["System.Drawing.Size"] = new(WireKind.Parts, "Width", "Height"),
+        ["System.Collections.Generic.KeyValuePair<TKey, TValue>"] = new(WireKind.Parts, "Key", "Value"),
+        ["System.Tuple<T1>"] = new(WireKind.Parts, "Item1"),
+        ["System.Tuple<T1, T2>"] = new(WireKind.Parts, "Item1", "Item2"),
+        ["System.Tuple<T1, T2, T3>"] = new(WireKind.Parts, "Item1", "Item2", "Item3"),
+        ["System.Tuple<T1, T2, T3, T4>"] = new(WireKind.Parts, "Item1", "Item2", "Item3", "Item4"),
+        ["System.Tuple<T1, T2, T3, T4, T5>"] = new(WireKind.Parts, "Item1", "Item2", "Item3", "Item4", "Item5"),
+        ["System.Tuple<T1, T2, T3, T4, T5, T6>"] = new(WireKind.Parts, "Item1", "Item2", "Item3", "Item4", "Item5", "Item6"),
+        ["System.Tuple<T1, T2, T3, T4, T5, T6, T7>"] = new(WireKind.Parts, "Item1", "Item2", "Item3", "Item4", "Item5", "Item6", "Item7"),
     }.ToImmutableDictionary(StringComparer.Ordinal);
 
-    /// <summary>The kind of the .NET type <paramref name="type"/> in <see cref="WireTypes"/>, or null when it is not there.</summary>
-    internal static WireKind? WireKindOf(ITypeSymbol type) =>
+    /// <summary>The row of <see cref="WireTypes"/> for the .NET type <paramref name="type"/>, or null when it has none.</summary>
+    internal static Wire? WireOf(ITypeSymbol type) =>
         // Only .NET's own types (#250): any assembly may declare a type of one of these names.
-        WireTypes.TryGetValue(Verifiable.Shared.CheckedCodeRules.FrameworkName(type), out var kind) ? kind : null;
+        WireTypes.TryGetValue(Verifiable.Shared.CheckedCodeRules.FrameworkName(type), out var wire) ? wire : null;
+
+    internal static WireKind? WireKindOf(ITypeSymbol type) => WireOf(type)?.Kind;
+
+    /// <summary>The name of a type as generated code writes it: its type arguments keep their nullable modifiers.</summary>
+    public static string ToAnnotatedName(ITypeSymbol type) =>
+        type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(
+            SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
 
     public static bool IsImmutableCollection(
         ITypeSymbol type,

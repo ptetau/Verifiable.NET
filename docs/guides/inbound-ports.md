@@ -67,7 +67,7 @@ For a record parameter such as `TodoBoard`, the generator also writes a wire DTO
 
 | Kind | Types |
 | --- | --- |
-| Primitives and known framework types | The numeric types, `Half`, `Int128`, `UInt128`, `Index`, `Range`, enums, `Guid`, the date and time types. |
+| Primitives and known framework types | The numeric types, `Half`, `Int128`, `UInt128`, enums, `Guid`, the date and time types. |
 | Constrained types | `[TypeAlias<T>]`, `[Refined<T>]`. |
 | Nullables | Nullable references and `Nullable<T>`. |
 | Collections | `ImmutableArray<T>`, `ImmutableList<T>`, `IImmutableList<T>`, `IReadOnlyList<T>`, `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `ImmutableDictionary<K, V>`, `ImmutableSortedDictionary<K, V>`, `ImmutableStack<T>` (top-first order), `ImmutableQueue<T>`. |
@@ -75,11 +75,18 @@ For a record parameter such as `TodoBoard`, the generator also writes a wire DTO
 | Unions | Closed abstract record unions: an `abstract record` with a private constructor and sealed derived cases, marshaled as `Kind` plus the case payload. |
 | Results | `Result<T, TError>` with any types of this table inside, marshaled as [`RawResult`](#result-parameters). |
 | Records, classes and structs | A type of your own whose public constructor and public settable properties, inherited ones included, hold all of it. |
-| .NET pairs | `KeyValuePair<K, V>`. |
+| .NET values, by their parts | `Index` (`Value`, `IsFromEnd`), `Range` (`Start`, `End`), `Rune` (`Value`), `Complex` (`Real`, `Imaginary`), `Vector2` (`X`, `Y`), `Point` (`X`, `Y`), `Size` (`Width`, `Height`), `KeyValuePair<K, V>` (`Key`, `Value`), `Tuple<...>` of up to seven items (`Item1`, ...). A part the type refuses, such as a negative `Index`, is a violation. |
 
 `[Ghost]` fields and properties are left out of the generated raw DTOs.
 
 A port never drops part of its input without a message. A parameter it cannot carry, such as an array, a `List<T>`, `object`, an interface or another .NET type, is [`VER210`](../reference/diagnostics.md#ver210), which says what to write instead.
+
+For a type of your own, each thing it stores must be fed or fixed:
+
+- **Fed:** a parameter of the public constructor with the most parameters, or a public `set` or `init` property, has its name (`_name` and `m_name` stand for `name`).
+- **Fixed:** nothing can give it another value later. It is `readonly` or get-only, it is not a public field, and it holds no collection that can be filled in place.
+
+Anything else is `VER210`, which names the member. So `{ get; private set; }` next to a settable property is refused, and so is a private `List<T>` shown as `IReadOnlyList<T>`. A referenced assembly shows no private setter, so there every auto-property must be fed. It also shows no private field, so a value that a type keeps only in one is not seen: declare such a type in the project of the port.
 
 ### Result parameters
 

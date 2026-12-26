@@ -21,7 +21,7 @@ namespace Verifiable.Generators.Tests;
 /// </summary>
 public class InboundPortRefusalTests
 {
-    private static (Compilation Output, ImmutableArray<Diagnostic> Generator, Diagnostic[] Errors) Compile(string source)
+    private static (Compilation Output, ImmutableArray<Diagnostic> Generator, Diagnostic[] Errors) Compile(string source, params MetadataReference[] extra)
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
         var refs = AppDomain.CurrentDomain.GetAssemblies()
@@ -29,6 +29,7 @@ public class InboundPortRefusalTests
             .Select(a => MetadataReference.CreateFromFile(a.Location))
             .ToList<MetadataReference>();
         refs.Add(MetadataReference.CreateFromFile(typeof(VerifiableAttribute).Assembly.Location));
+        refs.AddRange(extra);
         var compilation = CSharpCompilation.Create(
             "PortRefusal_" + Guid.NewGuid().ToString("N"),
             [CSharpSyntaxTree.ParseText(source, parseOptions, path: "Domain.cs")],
@@ -109,8 +110,105 @@ public class InboundPortRefusalTests
     [InlineData("Result<int, Exception>", "", "p.Error")]
     [InlineData("int[]?", "", "ImmutableArray<")]
     [InlineData("Shape", "public abstract record Shape { public sealed record Odd(int[] Sides) : Shape; }", "p.Odd.Sides")]
+    [InlineData("Money", "public sealed class Money { public string Currency { get; set; } = \"\"; public decimal Amount { get; private set; } }", "Money.Amount")]
+    [InlineData("Account", "public sealed class Account { public Account(string owner) { Owner = owner; } public string Owner { get; } public decimal Balance { get; private set; } }", "Account.Balance")]
+    [InlineData("Rec", "public sealed record Rec(string Name) { public int Version { get; internal set; } }", "Rec.Version")]
+    [InlineData("Fld", "public sealed class Fld { public readonly int Code; public int Id { get; set; } }", "Fld.Code")]
+    [InlineData("St", "public struct St { public int A { get; set; } public int B { get; private set; } }", "St.B")]
+    [InlineData("Ledger", "public sealed class Ledger { private readonly List<int> _items = new(); public Ledger(string name) { Name = name; } public string Name { get; } public IReadOnlyList<int> Entries => _items; }", "Ledger._items")]
+    [InlineData("Cfg", "public sealed class Cfg { public string Name { get; init; } = \"\"; private int _retries; public int Retries => _retries; public void Set(int r) => _retries = r; }", "Cfg._retries")]
+    [InlineData("Order", "public sealed record Order(string Id) { public ImmutableList<string> Lines { get; private set; } = ImmutableList<string>.Empty; }", "Order.Lines")]
+    [InlineData("Seen", "public sealed class Seen { public int Id { get; set; } public readonly HashSet<int> Ids = new(); }", "Seen.Ids")]
+    [InlineData("Child", "public class Parent { public int Kept { get; private set; } } public sealed class Child : Parent { public int Id { get; set; } }", "Kept")]
+    [InlineData("Result<Money, string>", "public sealed class Money { public string Currency { get; set; } = \"\"; public decimal Amount { get; private set; } }", "Money.Amount")]
+    [InlineData("SortedSet<int>", "", "ImmutableSortedSet<int>")]
+    [InlineData("SortedDictionary<int, int>", "", "ImmutableSortedDictionary<int, int>")]
+    [InlineData("int[,]", "", "ImmutableList<ImmutableList<int>>")]
+    [InlineData("List<int[]>", "", "ImmutableList<ImmutableArray<int>>")]
     public void AParameterAPortCannotCarry_IsVER210AtTheParameter(string type, string declarations, string mention) =>
         AssertRefused(type, declarations, "", mention);
+
+    [Theory]
+    [InlineData("public sealed record T(int N) { public int Twice => N * 2; }", """{"N":1}""")]
+    [InlineData("public sealed record T(int N) { public int Twice { get; } = N * 2; }", """{"N":1}""")]
+    [InlineData("public sealed class T { private readonly string _name; public T(string label) { _name = label; } public string Name => _name; }", """{"Label":"a"}""")]
+    [InlineData("public sealed class T { private int _count; public int Count { get => _count; set => _count = value; } }", """{"Count":1}""")]
+    [InlineData("public sealed class T { public T(int balance) { Balance = balance; } public int Balance { get; private set; } }", """{"Balance":1}""")]
+    [InlineData("public sealed class T { public ImmutableList<int> Fixed { get; } = ImmutableList<int>.Empty; public int Id { get; set; } }", """{"Id":1}""")]
+    public void StateThatNothingCanChange_OrThatTheRawFormFeeds_IsCarried(string declarations, string json) => AssertCarried("T", declarations, json);
+
+    /// <summary>VER210 names the member and what to make of it: the code it asks for is carried (0003).</summary>
+    [Theory]
+    [InlineData("public sealed class T { public string Currency { get; set; } = \"\"; public decimal Amount { get; private set; } }")]
+    [InlineData("public sealed class T { public int Id { get; init; } private int _retries; public int Twice => _retries * 2; public void Set(int r) => _retries = r; }")]
+    [InlineData("public sealed class T { public int Id { get; init; } public readonly HashSet<int> Codes = new(); }")]
+    [InlineData("public sealed class T { public int Id { get; init; } private readonly List<int> _items = new(); public IReadOnlyList<int> Entries => _items; }")]
+    public void TheMemberTheMessageAsksFor_IsCarried(string declarations)
+    {
+        var message = Assert.Single(Compile(Program("T", declarations)).Generator).GetMessage(CultureInfo.InvariantCulture);
+        var advice = System.Text.RegularExpressions.Regex.Match(message, "make `T\\.(\\w+)` the property `([^`]+)`");
+        var member = advice.Groups[1].Value;
+        var fixedForm = System.Text.RegularExpressions.Regex.Replace(
+            declarations, $@"(public|private)( readonly)? [^ ;]+ {member}(?![\w])( \{{[^}}]*\}}|[^;]*;)", advice.Groups[2].Value);
+        if (member.StartsWith('_'))
+        {
+            var use = char.ToUpperInvariant(member[1]) + member[2..];
+            fixedForm = System.Text.RegularExpressions.Regex.Replace(fixedForm, @"public [^;{]+=> " + member + @"[^;]*;|public void Set[^;]*;", string.Empty)
+                .Replace(member, use, StringComparison.Ordinal);
+        }
+
+        var (output, diagnostics, errors) = Compile(Program("T", fixedForm));
+        Assert.True(diagnostics.IsEmpty && errors.Length == 0, fixedForm + string.Join('\n', diagnostics) + string.Join('\n', errors.Select(static e => e.ToString())));
+        Assert.NotNull(output.GetTypeByMetadataName("Domain.EnginePort"));
+    }
+
+    [Theory]
+    [InlineData("SortedSet<int>")]
+    [InlineData("SortedDictionary<int, string>")]
+    [InlineData("List<int>")]
+    [InlineData("Dictionary<string, List<int>>")]
+    [InlineData("HashSet<int[]>")]
+    [InlineData("int[]")]
+    [InlineData("int[,]")]
+    [InlineData("int[][]")]
+    [InlineData("IEnumerable<SortedSet<string>>")]
+    public void TheCollectionTypeTheMessageAdvises_IsCarried(string type)
+    {
+        var message = Assert.Single(Compile(Program(type)).Generator).GetMessage(CultureInfo.InvariantCulture);
+        var advised = System.Text.RegularExpressions.Regex.Match(message, "Fix: take `([^`]+)`").Groups[1].Value;
+        var (output, diagnostics, errors) = Compile(Program(advised));
+        Assert.Empty(diagnostics);
+        Assert.Empty(errors);
+        Assert.NotNull(output.GetTypeByMetadataName("Domain.EnginePort"));
+    }
+
+    [Theory]
+    [InlineData("public sealed class Money { public string Currency { get; set; } = \"\"; public decimal Amount { get; private set; } }", "Money.Amount")]
+    [InlineData("public sealed class Money { public string Currency { get; set; } = \"\"; public decimal Amount { get; } }", "Money.Amount")]
+    [InlineData("public sealed class Money { public string Currency { get; set; } = \"\"; public readonly int Code; }", "Money.Code")]
+    [InlineData("public sealed record Money(string Currency) { public int Upper => Currency.Length; }", "")]
+    public void ATypeOfAReferencedAssembly_IsHeldToTheSameRule(string declaration, string left)
+    {
+        // A reference assembly, as a project reference gives: no private members, so no private setter either.
+        var references = AppDomain.CurrentDomain.GetAssemblies()
+            .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
+            .Select(a => MetadataReference.CreateFromFile(a.Location));
+        var library = CSharpCompilation.Create("Lib" + Guid.NewGuid().ToString("N"), [CSharpSyntaxTree.ParseText("namespace Lib; " + declaration)], references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        using var image = new MemoryStream();
+        Assert.True(library.Emit(image, options: new Microsoft.CodeAnalysis.Emit.EmitOptions(metadataOnly: true, includePrivateMembers: false)).Success);
+        var (output, diagnostics, errors) = Compile(Program("Lib.Money"), MetadataReference.CreateFromImage(image.ToArray()));
+        Assert.Empty(errors);
+        if (left.Length == 0)
+        {
+            Assert.Empty(diagnostics);
+            Assert.NotNull(output.GetTypeByMetadataName("Domain.EnginePort"));
+        }
+        else
+        {
+            Assert.Contains(left, Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+    }
 
     [Theory]
     [InlineData("ref ")]
@@ -154,31 +252,46 @@ public class InboundPortRefusalTests
 
     // ---- every kind of parameter type is carried or refused ----
 
-    /// <summary>A parameter type for each wire type of the generator's table, with a raw JSON form of it that is good.</summary>
-    private static readonly Dictionary<string, (string Type, string Json)> WireSamples = new(StringComparer.Ordinal)
+    /// <summary>
+    /// For each wire type of the generator's table: a parameter type, a raw JSON form of a value that is not its default,
+    /// and that value. The port's result is what the proof assumes, so what comes out must be what went in.
+    /// </summary>
+    private static readonly Dictionary<string, (string Type, string Json, object Value)> WireSamples = new(StringComparer.Ordinal)
     {
-        ["System.Guid"] = ("System.Guid", "\"0f8fad5b-d9cb-469f-a165-70867728950e\""),
-        ["System.DateTimeOffset"] = ("System.DateTimeOffset", "\"2026-01-02T03:04:05+00:00\""),
-        ["System.DateOnly"] = ("System.DateOnly", "\"2026-01-02\""),
-        ["System.TimeOnly"] = ("System.TimeOnly", "\"03:04:05\""),
-        ["System.TimeSpan"] = ("System.TimeSpan", "\"01:02:03\""),
-        ["System.Half"] = ("System.Half", "1"),
-        ["System.Int128"] = ("System.Int128", "1"),
-        ["System.UInt128"] = ("System.UInt128", "1"),
-        ["System.Index"] = ("System.Index", ""),
-        ["System.Range"] = ("System.Range", ""),
-        ["System.ReadOnlyMemory<T>"] = ("ReadOnlyMemory<int>", "[1]"),
-        ["System.Collections.Immutable.ImmutableList<T>"] = ("ImmutableList<int>", "[1]"),
-        ["System.Collections.Immutable.ImmutableArray<T>"] = ("ImmutableArray<int>", "[1]"),
-        ["System.Collections.Immutable.ImmutableHashSet<T>"] = ("ImmutableHashSet<int>", "[1]"),
-        ["System.Collections.Immutable.ImmutableSortedSet<T>"] = ("ImmutableSortedSet<int>", "[1]"),
-        ["System.Collections.Immutable.ImmutableStack<T>"] = ("ImmutableStack<int>", "[1]"),
-        ["System.Collections.Immutable.ImmutableQueue<T>"] = ("ImmutableQueue<int>", "[1]"),
-        ["System.Collections.Immutable.IImmutableList<T>"] = ("IImmutableList<int>", "[1]"),
-        ["System.Collections.Generic.IReadOnlyList<T>"] = ("IReadOnlyList<int>", "[1]"),
-        ["System.Collections.Immutable.ImmutableDictionary<TKey, TValue>"] = ("ImmutableDictionary<string, int>", """{"a":1}"""),
-        ["System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>"] = ("ImmutableSortedDictionary<string, int>", """{"a":1}"""),
-        ["System.Collections.Generic.KeyValuePair<TKey, TValue>"] = ("KeyValuePair<string, int>", """{"Key":"a","Value":1}"""),
+        ["System.Guid"] = ("System.Guid", "\"0f8fad5b-d9cb-469f-a165-70867728950e\"", Guid.Parse("0f8fad5b-d9cb-469f-a165-70867728950e", CultureInfo.InvariantCulture)),
+        ["System.DateTimeOffset"] = ("System.DateTimeOffset", "\"2026-01-02T03:04:05+02:00\"", new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.FromHours(2))),
+        ["System.DateOnly"] = ("System.DateOnly", "\"2026-01-02\"", new DateOnly(2026, 1, 2)),
+        ["System.TimeOnly"] = ("System.TimeOnly", "\"03:04:05\"", new TimeOnly(3, 4, 5)),
+        ["System.TimeSpan"] = ("System.TimeSpan", "\"01:02:03\"", new TimeSpan(1, 2, 3)),
+        ["System.Half"] = ("System.Half", "1.5", (Half)1.5),
+        ["System.Int128"] = ("System.Int128", "-7", (Int128)(-7)),
+        ["System.UInt128"] = ("System.UInt128", "7", (UInt128)7),
+        ["System.Index"] = ("System.Index", """{"Value":3,"IsFromEnd":true}""", ^3),
+        ["System.Range"] = ("System.Range", """{"Start":{"Value":1},"End":{"Value":2,"IsFromEnd":true}}""", 1..^2),
+        ["System.Text.Rune"] = ("System.Text.Rune", """{"Value":65}""", new System.Text.Rune('A')),
+        ["System.Numerics.Complex"] = ("System.Numerics.Complex", """{"Real":1,"Imaginary":2}""", new System.Numerics.Complex(1, 2)),
+        ["System.Numerics.Vector2"] = ("System.Numerics.Vector2", """{"X":1,"Y":2}""", new System.Numerics.Vector2(1, 2)),
+        ["System.Drawing.Point"] = ("System.Drawing.Point", """{"X":1,"Y":2}""", new System.Drawing.Point(1, 2)),
+        ["System.Drawing.Size"] = ("System.Drawing.Size", """{"Width":1,"Height":2}""", new System.Drawing.Size(1, 2)),
+        ["System.ReadOnlyMemory<T>"] = ("ReadOnlyMemory<int>", "[1,2]", new[] { 1, 2 }),
+        ["System.Collections.Immutable.ImmutableList<T>"] = ("ImmutableList<int>", "[1,2]", new[] { 1, 2 }),
+        ["System.Collections.Immutable.ImmutableArray<T>"] = ("ImmutableArray<int>", "[1,2]", new[] { 1, 2 }),
+        ["System.Collections.Immutable.ImmutableHashSet<T>"] = ("ImmutableHashSet<int>", "[1]", new[] { 1 }),
+        ["System.Collections.Immutable.ImmutableSortedSet<T>"] = ("ImmutableSortedSet<int>", "[2,1]", new[] { 1, 2 }),
+        ["System.Collections.Immutable.ImmutableStack<T>"] = ("ImmutableStack<int>", "[1,2]", new[] { 1, 2 }),
+        ["System.Collections.Immutable.ImmutableQueue<T>"] = ("ImmutableQueue<int>", "[1,2]", new[] { 1, 2 }),
+        ["System.Collections.Immutable.IImmutableList<T>"] = ("IImmutableList<int>", "[1,2]", new[] { 1, 2 }),
+        ["System.Collections.Generic.IReadOnlyList<T>"] = ("IReadOnlyList<int>", "[1,2]", new[] { 1, 2 }),
+        ["System.Collections.Immutable.ImmutableDictionary<TKey, TValue>"] = ("ImmutableDictionary<string, int>", """{"a":1}""", new Dictionary<string, int>(StringComparer.Ordinal) { ["a"] = 1 }),
+        ["System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>"] = ("ImmutableSortedDictionary<string, int>", """{"a":1}""", new Dictionary<string, int>(StringComparer.Ordinal) { ["a"] = 1 }),
+        ["System.Collections.Generic.KeyValuePair<TKey, TValue>"] = ("KeyValuePair<string, int>", """{"Key":"a","Value":1}""", new KeyValuePair<string, int>("a", 1)),
+        ["System.Tuple<T1>"] = ("Tuple<int>", """{"Item1":1}""", Tuple.Create(1)),
+        ["System.Tuple<T1, T2>"] = ("Tuple<int, string>", """{"Item1":1,"Item2":"a"}""", Tuple.Create(1, "a")),
+        ["System.Tuple<T1, T2, T3>"] = ("Tuple<int, int, int>", """{"Item1":1,"Item2":2,"Item3":3}""", Tuple.Create(1, 2, 3)),
+        ["System.Tuple<T1, T2, T3, T4>"] = ("Tuple<int, int, int, int>", """{"Item1":1,"Item2":2,"Item3":3,"Item4":4}""", Tuple.Create(1, 2, 3, 4)),
+        ["System.Tuple<T1, T2, T3, T4, T5>"] = ("Tuple<int, int, int, int, int>", """{"Item1":1,"Item2":2,"Item3":3,"Item4":4,"Item5":5}""", Tuple.Create(1, 2, 3, 4, 5)),
+        ["System.Tuple<T1, T2, T3, T4, T5, T6>"] = ("Tuple<int, int, int, int, int, int>", """{"Item1":1,"Item2":2,"Item3":3,"Item4":4,"Item5":5,"Item6":6}""", Tuple.Create(1, 2, 3, 4, 5, 6)),
+        ["System.Tuple<T1, T2, T3, T4, T5, T6, T7>"] = ("Tuple<int, int, int, int, int, int, int>", """{"Item1":1,"Item2":2,"Item3":3,"Item4":4,"Item5":5,"Item6":6,"Item7":7}""", Tuple.Create(1, 2, 3, 4, 5, 6, 7)),
     };
 
     /// <summary>A parameter type for each way the generator carries one.</summary>
@@ -197,29 +310,88 @@ public class InboundPortRefusalTests
         ["Result"] = ("Result<int, string>", "", """{"IsSuccess":true,"Value":1}"""),
     };
 
-    private static void AssertCarried(string type, string declarations, string json)
+    private static object AssertCarried(string type, string declarations, string json)
     {
         var (output, diagnostics, errors) = Compile(Program(type, declarations));
         Assert.Empty(diagnostics);
         Assert.Empty(errors);
         var port = Load(output).GetType("Domain.EnginePort")!.GetMethod("Read")!;
-        var rawType = port.GetParameters()[0].ParameterType;
-        // Index and Range have no JSON form of their own: their default is passed.
-        var raw = json.Length == 0 ? Activator.CreateInstance(rawType) : JsonSerializer.Deserialize(json, rawType);
+        var raw = JsonSerializer.Deserialize(json, port.GetParameters()[0].ParameterType);
         dynamic result = port.Invoke(null, [raw])!;
         Assert.True((bool)result.IsValid, type);
+        return result.Value;
     }
 
     [Fact]
-    public void EveryWireTypeOfTheGenerator_IsCarried()
+    public void EveryWireTypeOfTheGenerator_ComesOutAsItWentIn()
     {
         var table = (IDictionary)typeof(InboundPortGenerator).Assembly.GetType("Verifiable.Generators.TypeRefHelper")!
             .GetField("WireTypes", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!;
         foreach (string name in table.Keys)
         {
             Assert.True(WireSamples.ContainsKey(name), "No sample for the wire type " + name);
-            AssertCarried(WireSamples[name].Type, "", WireSamples[name].Json);
+            var (type, json, value) = WireSamples[name];
+            var (output, diagnostics, errors) = Compile(Program(type)
+                .Replace("public static int Read(", $"public static {type} Read(", StringComparison.Ordinal)
+                .Replace(" p) => 0;", " p) => p;", StringComparison.Ordinal));
+            Assert.True(diagnostics.IsEmpty && errors.Length == 0, type + ": " + string.Join('\n', diagnostics) + string.Join('\n', errors.Select(e => e.ToString())));
+            var port = Load(output).GetType("Domain.EnginePort")!.GetMethod("Read")!;
+            dynamic result = port.Invoke(null, [JsonSerializer.Deserialize(json, port.GetParameters()[0].ParameterType)])!;
+            Assert.True((bool)result.IsValid, type);
+            object carried = result.Value;
+            if (carried is ReadOnlyMemory<int> memory)
+            {
+                carried = memory.ToArray();
+            }
+
+            Assert.Equal(value, carried);
         }
+    }
+
+    [Theory]
+    [InlineData("System.Index", """{"Value":-1}""")]
+    [InlineData("System.Text.Rune", """{"Value":55296}""")]
+    public void APartTheTypeItselfRefuses_IsAViolation(string type, string json)
+    {
+        var (output, _, _) = Compile(Program(type));
+        var port = Load(output).GetType("Domain.EnginePort")!.GetMethod("Read")!;
+        dynamic result = port.Invoke(null, [JsonSerializer.Deserialize(json, port.GetParameters()[0].ParameterType)])!;
+        Assert.False((bool)result.IsValid);
+        Assert.Equal("p", (string)result.Violations[0].Field);
+    }
+
+    [Fact]
+    public void TheGeneratedCode_HasNoNullableWarning_ForAnyKind()
+    {
+        const string R = "public sealed record R(int X);";
+        var rows = KindSamples.Values.Select(static s => (s.Type, s.Declarations)).Concat(new[]
+        {
+            ("Result<R?, string>?", R), ("Result<R, string?>", R), ("ImmutableList<R?>", R), ("ImmutableList<R?>?", R),
+            ("ImmutableList<ImmutableList<R?>>", R), ("ImmutableList<string?>?", ""), ("ImmutableDictionary<string, R?>", R),
+            ("ReadOnlyMemory<R?>", R), ("ImmutableList<Result<R?, string>?>", R), ("KeyValuePair<string?, R?>", R),
+            ("W<R?>", R + " public sealed record W<T>(T Item);"), ("Tuple<R?, string?>?", R),
+        });
+        foreach (var (type, declarations) in rows)
+        {
+            var (output, diagnostics, errors) = Compile(Program(type, declarations).Replace("using System;", "#nullable enable\nusing System;", StringComparison.Ordinal));
+            Assert.Empty(diagnostics);
+            Assert.Empty(errors);
+            var warnings = output.GetDiagnostics().Where(static d => d.Id.StartsWith("CS8", StringComparison.Ordinal) && d.Severity >= DiagnosticSeverity.Warning).ToArray();
+            Assert.True(warnings.Length == 0, type + ": " + string.Join('\n', warnings.Select(static w => w.ToString())));
+        }
+    }
+
+    [Theory]
+    [InlineData("KeyValuePair<int, int>", "KeyValuePair<string, int>", "")]
+    [InlineData("W<int>", "W<string>", "public sealed record W<T>(T Item);")]
+    [InlineData("W<W<int>>", "W<int?>", "public sealed record W<T>(T Item);")]
+    [InlineData("Result<W<int>, W<string>>", "Tuple<int, string>", "public sealed record W<T>(T Item);")]
+    [InlineData("Tuple<int, int>", "Tuple<string, int>", "")]
+    public void TwoInstantiationsOfOneGenericType_EachHaveAGate(string first, string second, string declarations)
+    {
+        var (_, diagnostics, errors) = Compile(Program(first, declarations).Replace(" p) => 0;", $" p, {second} q) => 0;", StringComparison.Ordinal));
+        Assert.Empty(diagnostics);
+        Assert.Empty(errors);
     }
 
     [Fact]
