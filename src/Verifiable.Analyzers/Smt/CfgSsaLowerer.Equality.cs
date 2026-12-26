@@ -677,7 +677,6 @@ internal sealed partial class CfgSsaLowerer
         IReadOnlyList<Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionSyntax> statements, BlockEnv calleeEnv, string gamma,
         bool emitObligations, int inlineDepth)
     {
-        var askedBefore = _obligations.Count;
         // Keyed by slot accessor, as LowerStoredConstruction reads it: two slots may share a member name (#249).
         var assigned = new Dictionary<string, SmtTypedTerm>(StringComparer.Ordinal);
         foreach (var statement in statements)
@@ -710,11 +709,6 @@ internal sealed partial class CfgSsaLowerer
             assigned[field.AccessorName] = _translator.ConvertTo(LowerExpression(assign.Value, gamma, calleeEnv, emitObligations, inlineDepth + 1), field.Type);
         }
 
-        if (_definingHelper > 0)
-        {
-            // What the constructor's own code must show (a call it makes) is shown where it is proved, not by each caller.
-            _obligations.RemoveRange(askedBefore, _obligations.Count - askedBefore);
-        }
         return assigned;
     }
 

@@ -231,7 +231,7 @@ public partial class RuledConstructionTests
             }
             """;
         var errors = await Errors(Claim(types, "public static T Map() => new T(-1);", "Maps.Map().Low", 5));
-        Assert.Equal(1, errors.Split('\n').Count(e => e.StartsWith("VER102 Precondition", StringComparison.Ordinal)));
+        Assert.Equal(1, errors.Split('\n').Count(e => e.StartsWith("VER102 Precondition of Maps.Map fails: Positive.;", StringComparison.Ordinal)));
         Assert.Contains("VER102 Postcondition of Caller.Check", errors, StringComparison.Ordinal);
     }
 

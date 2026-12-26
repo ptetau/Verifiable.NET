@@ -119,7 +119,10 @@ internal sealed partial class CfgSsaLowerer
         {
             if (UncheckedLocalStaticInitializationReason(_compilation, definition) is not { } localReason)
             {
-                return ProveStaticInitialization(definition, used);
+                var unproved = ProveStaticInitialization(definition, used);
+                // Not marked as included when its goals were not: a helper's definition catches the refusal and goes on.
+                if (unproved is not null) _staticInitializationIncluded.Remove(definition);
+                return unproved;
             }
 
             var first = isUsedType ? "" : $" (it runs before '{used.Name}' is first used)";
