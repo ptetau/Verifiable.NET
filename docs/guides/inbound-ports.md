@@ -67,14 +67,56 @@ For a record parameter such as `TodoBoard`, the generator also writes a wire DTO
 
 | Kind | Types |
 | --- | --- |
-| Primitives and known framework types | The numeric types, `Half`, `Int128`, `UInt128`, `Index`, `Range`, enums, `Guid`, the date and time types. |
+| Primitives and known framework types | The numeric types, `Half`, `Int128`, `UInt128`, enums, `Guid`, the date and time types. |
 | Constrained types | `[TypeAlias<T>]`, `[Refined<T>]`. |
 | Nullables | Nullable references and `Nullable<T>`. |
 | Collections | `ImmutableArray<T>`, `ImmutableList<T>`, `IImmutableList<T>`, `IReadOnlyList<T>`, `ImmutableHashSet<T>`, `ImmutableSortedSet<T>`, `ImmutableDictionary<K, V>`, `ImmutableSortedDictionary<K, V>`, `ImmutableStack<T>` (top-first order), `ImmutableQueue<T>`. |
 | Memory | `ReadOnlyMemory<char>` (bound as `string?`) and `ReadOnlyMemory<T>` (`List<RawT>?`). |
 | Unions | Closed abstract record unions: an `abstract record` with a private constructor and sealed derived cases, marshaled as `Kind` plus the case payload. |
+| Results | `Result<T, TError>` with any types of this table inside, marshaled as [`RawResult`](#result-parameters). |
+| Records, classes and structs | A type of your own whose public constructor and public settable properties, inherited ones included, hold all of it. |
+| .NET values, by their parts | `Index` (`Value`, `IsFromEnd`), `Range` (`Start`, `End`), `Rune` (`Value`), `Complex` (`Real`, `Imaginary`), `Vector2` (`X`, `Y`), `Point` (`X`, `Y`), `Size` (`Width`, `Height`), `KeyValuePair<K, V>` (`Key`, `Value`), `Tuple<...>` of up to seven items (`Item1`, ...). A part the type refuses, such as a negative `Index`, is a violation. |
 
 `[Ghost]` fields and properties are left out of the generated raw DTOs.
+
+A port never drops part of its input without a message. A parameter it cannot carry, such as an array, a `List<T>`, `object`, an interface or another .NET type, is [`VER210`](../reference/diagnostics.md#ver210), which says what to write instead.
+
+A port builds a fresh object through your public constructor and public setters. Private state is not input: a lock, a cache, a lazy value or any other private field starts anew, as your constructor and initializers make it. Input is lost only when your type **shows** a value that the raw form has no place for.
+
+The raw form has a member for each parameter of the public constructor with the most parameters, and for each public `set` or `init` property. A public member with one of those names is fine. A public member without one is `VER210` when it is:
+
+- an auto-property (`{ get; }`, `{ get; private set; }`, `{ get; private init; }`), also with an initializer or a constant from the constructor;
+- a public field;
+- a property that returns a field, or a copy or view of a collection field (`Items => _items`, `_items.ToImmutable()`, `_items.AsReadOnly()`), unless the getter fills the field (a cache), or the constructor or an initializer gives the field a value made from a constructor parameter.
+
+Every other computed property is free: `Full => First + Last`, `Count => _items.Count`, `Text => _lazy.Value`.
+
+A type of a referenced assembly or project has no bodies to read. Its auto-properties and public fields are held to the rule; a property that returns a private field is not seen, so what it shows can be lost. Declare such a type in the project of the port.
+
+A .NET value such as `Index` gets its raw class in the .NET namespace (`System.RawIndex`). Two assemblies that each have such a port, one referencing the other, give the warning `CS0436`, and a third that names the class gets `CS0433`.
+
+### Result parameters
+
+A `Result<T, TError>` arrives as `RawResult<RawT, RawError>`, with `IsSuccess`, `Value` and `Error`. For a method `Ship(Result<Quantity, string> order)`:
+
+```json
+{ "IsSuccess": true, "Value": 3 }
+{ "IsSuccess": false, "Error": "Out of stock." }
+```
+
+The side that is present is checked like any other value. The other side must be absent, and is not asked for. Each of these is a `ContractViolation`, never a silent choice:
+
+| Raw form | Field |
+| --- | --- |
+| No result at all, for a parameter that is not `Result<...>?` | `order` |
+| No `IsSuccess` | `order.IsSuccess` |
+| `IsSuccess` true without a `Value`, unless `T` is nullable | `order.Value` |
+| `IsSuccess` false without an `Error`, unless `TError` is nullable | `order.Error` |
+| `IsSuccess` true with an `Error`, or false with a `Value` | The side that must be absent |
+
+So a port never builds `default(Result<T, TError>)`, which is a failure without an error, where the error is required.
+
+`RawResult` is a plain class, so `System.Text.Json` reads it by reflection, or with a source-generated context when the payloads are types you can name in it. The context cannot name a generated `Raw*` DTO of its own project, because one source generator does not see another's types.
 
 ### HTTP error responses
 

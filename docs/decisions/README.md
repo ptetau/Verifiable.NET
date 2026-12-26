@@ -41,7 +41,7 @@ Everything else on a page, and the one-line summaries below, is an explanation w
 | [0009](0009-no-blind-trust.md) | Nothing is trusted because it looks harmless. | Partly |
 | [0010](0010-no-calls-into-unknown-code.md) | A call that may land in unchecked code is refused. | Partly |
 | [0011](0011-code-the-runtime-runs.md) | Startup code must be proved or trusted by name. Finalizers count on verified types only. | Yes |
-| [0012](0012-ports-carry-result.md) | An inbound port carries a `Result`. | Not yet |
+| [0012](0012-ports-carry-result.md) | An inbound port carries a `Result`. | Yes |
 | [0013](0013-recursive-data.md) | Recursive data is to be supported, not only refused politely. | Not yet |
 | [0014](0014-build-time-budget.md) | Sample builds may get up to 10% slower for stronger checks. | Applies to all work |
 | [0015](0015-fix-the-root.md) | Issues name a root problem, and a fix closes the whole category. | Applies to all work |

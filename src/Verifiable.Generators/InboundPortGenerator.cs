@@ -9,6 +9,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 #if VERIFIABLE_ANALYZERS
 namespace Verifiable.Analyzers.GeneratorReplay;
+
+using Verifiable.Generators;
 #else
 namespace Verifiable.Generators;
 #endif
@@ -93,7 +95,8 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         Collection,
         ReadOnlyMemory,
         Composite,
-        ClosedUnion
+        ClosedUnion,
+        Result
     }
 
     private sealed record TypeShapeModel(
@@ -133,6 +136,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         string RawShortName,
         string GateShortName,
         bool IsClosedUnion,
+        bool IsFrameworkValue,
         EquatableArray<DomainMemberModel> ConstructorMembers,
         EquatableArray<DomainMemberModel> InitMembers,
         EquatableArray<UnionCaseModel> UnionCases,
@@ -168,7 +172,28 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         string AccessibilityKeyword,
         EquatableArray<EquatableString> UsingDirectives,
         PortMethodModel Method,
-        EquatableArray<GateModel> Gates);
+        EquatableArray<GateModel> Gates,
+        EquatableArray<Diagnostic> Refusals);
+
+    /// <summary>What one parameter's type walk has found: its gates, and the parts no port can carry.</summary>
+    private sealed class Walk(Dictionary<string, GateModel> gates, HashSet<ITypeSymbol> visiting, Compilation compilation)
+    {
+        public Compilation Compilation { get; } = compilation;
+
+        public Dictionary<string, GateModel> Gates { get; } = gates;
+
+        public HashSet<ITypeSymbol> Visiting { get; } = visiting;
+
+        public string Path { get; set; } = string.Empty;
+
+        public List<string> Refusals { get; } = [];
+    }
+
+    /// <summary>Where one value is marshaled: the raw expression, its field path, and the variable that takes it.</summary>
+    private sealed record Site(string Indent, string Raw, string Path, string Member, string Target);
+
+    /// <summary>One side of a <c>Result</c>: its member, the other one, and how the result is built from it.</summary>
+    private sealed record Side(string Name, string Other, TypeShapeModel Payload, string Factory, string Adjective, string OtherFlag);
 
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -180,13 +205,19 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             .Where(static m => m is not null)
             .Select(static (m, _) => m!);
 
-        var gates = portTransforms
+        context.RegisterSourceOutput(
+            portTransforms.SelectMany(static (result, _) => result.Refusals),
+            static (spc, refusal) => spc.ReportDiagnostic(refusal));
+
+        var carried = portTransforms.Where(static result => result.Refusals.Count == 0);
+
+        var gates = carried
             .Collect()
             .SelectMany(static (results, _) => DeduplicateAndSortGates(results));
 
         context.RegisterSourceOutput(gates, static (spc, gate) => EmitGateFile(spc, gate));
 
-        var portClasses = portTransforms
+        var portClasses = carried
             .Collect()
             .SelectMany(static (results, _) => GroupAndSortPortClasses(results));
 
@@ -204,15 +235,8 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
 
         var usings = TypeRefHelper.CollectUsings(context.TargetNode.SyntaxTree);
         var discoveredGates = new Dictionary<string, GateModel>(StringComparer.Ordinal);
-        var visiting = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-
-        var paramModels = ImmutableArray.CreateBuilder<DomainMemberModel>(method.Parameters.Length);
-        foreach (var p in method.Parameters)
-        {
-            var isNonDefault = TypeRefHelper.HasNonDefaultAttribute(p);
-            var shape = BuildTypeShapeModel(p.Type, forCollectionItem: false, isNonDefault, usings, discoveredGates, visiting);
-            paramModels.Add(new DomainMemberModel(p.Name, shape));
-        }
+        var refusals = ImmutableArray.CreateBuilder<Diagnostic>();
+        var paramModels = BuildParameters(method, context.SemanticModel.Compilation, usings, discoveredGates, refusals);
 
         var requiresExprs = TypeRefHelper.GetLeadingSpecRequiresExpressions(method);
         var requiresModels = ImmutableArray.CreateBuilder<RequiresClauseModel>(requiresExprs.Count);
@@ -239,7 +263,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             method.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(
                 SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier)),
             method.IsStatic,
-            new EquatableArray<DomainMemberModel>(paramModels.ToImmutable()),
+            new EquatableArray<DomainMemberModel>(paramModels),
             new EquatableArray<RequiresClauseModel>(requiresModels.ToImmutable()));
 
         var ns = TypeRefHelper.GetNamespace(declaringType);
@@ -263,7 +287,46 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             accessibility,
             eqUsings,
             methodModel,
-            new EquatableArray<GateModel>(gateBuilder.ToImmutable()));
+            new EquatableArray<GateModel>(gateBuilder.ToImmutable()),
+            new EquatableArray<Diagnostic>(refusals.ToImmutable()));
+    }
+
+    private static ImmutableArray<DomainMemberModel> BuildParameters(
+        IMethodSymbol method,
+        Compilation compilation,
+        IReadOnlyList<string> usings,
+        Dictionary<string, GateModel> discoveredGates,
+        ImmutableArray<Diagnostic>.Builder refusals)
+    {
+        var models = ImmutableArray.CreateBuilder<DomainMemberModel>(method.Parameters.Length);
+        foreach (var p in method.Parameters)
+        {
+            var gates = new Dictionary<string, GateModel>(StringComparer.Ordinal);
+            var visiting = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+            var walk = new Walk(gates, visiting, compilation) { Path = p.Name };
+            var isNonDefault = TypeRefHelper.HasNonDefaultAttribute(p);
+            var shape = BuildTypeShapeModel(p.Type, forCollectionItem: false, isNonDefault, usings, walk);
+            models.Add(new DomainMemberModel(p.Name, shape));
+            if (p.RefKind is not (RefKind.None or RefKind.In))
+            {
+                walk.Refusals.Add($"`{p.Name}` is passed by reference, and a port cannot hand a value back. Fix: take `{p.Name}` by value and return the new value");
+            }
+
+            foreach (var gate in gates.Where(g => !discoveredGates.ContainsKey(g.Key)))
+            {
+                discoveredGates.Add(gate.Key, gate.Value);
+            }
+
+            foreach (var refusal in walk.Refusals)
+            {
+                refusals.Add(Diagnostic.Create(
+                    GeneratorDescriptors.UnsupportedPortParameter,
+                    p.Locations.FirstOrDefault(),
+                    $"`{method.ContainingType.Name}.{method.Name}` gets no port: {refusal}."));
+            }
+        }
+
+        return models.ToImmutable();
     }
 
     private static ImmutableArray<GateModel> DeduplicateAndSortGates(ImmutableArray<PortTransformResult> results)
@@ -335,31 +398,20 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         bool forCollectionItem,
         bool isNonDefault,
         IReadOnlyList<string> usings,
-        Dictionary<string, GateModel> discoveredGates,
-        HashSet<ITypeSymbol> visiting)
+        Walk walk)
     {
-        var targetGlobal = TypeRefHelper.ToGlobalTypeName(type);
+        if (RefusedOrResult(type, forCollectionItem, usings, walk) is { } decided)
+        {
+            return decided;
+        }
+
+        var targetGlobal = TypeRefHelper.ToAnnotatedName(type);
 
         if (type is INamedTypeSymbol nullableNamed &&
             nullableNamed.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T &&
             nullableNamed.TypeArguments.Length == 1)
         {
-            var innerSymbol = nullableNamed.TypeArguments[0];
-            var inner = BuildTypeShapeModel(innerSymbol, forCollectionItem: false, isNonDefault: false, usings, discoveredGates, visiting);
-            var raw = inner.RawTypeName.EndsWith("?", StringComparison.Ordinal) ? inner.RawTypeName : inner.RawTypeName + "?";
-            return new TypeShapeModel(
-                TypeShapeKind.NullableValue,
-                targetGlobal,
-                type.Name,
-                string.Empty,
-                raw,
-                string.Empty,
-                IsNullableValueInRaw: false,
-                IsNonDefault: false,
-                GateGlobalName: string.Empty,
-                ElementOrKeyType: null,
-                ValueType: null,
-                InnerType: inner);
+            return BuildNullableValueShape(nullableNamed, usings, walk);
         }
 
         if (TypeRefHelper.TryGetConstrainedUnderlyingType(type, out var underlying) && underlying is not null)
@@ -387,52 +439,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
 
         if (type.SpecialType == SpecialType.System_String)
         {
-            var raw = isNullableRef
-                ? "string?"
-                : (forCollectionItem ? "string" : "string?");
-            if (isNullableRef)
-            {
-                var nonNullInner = new TypeShapeModel(
-                    TypeShapeKind.String,
-                    "string",
-                    "String",
-                    string.Empty,
-                    raw,
-                    string.Empty,
-                    IsNullableValueInRaw: false,
-                    IsNonDefault: false,
-                    GateGlobalName: string.Empty,
-                    ElementOrKeyType: null,
-                    ValueType: null,
-                    InnerType: null);
-                return new TypeShapeModel(
-                    TypeShapeKind.NullableReference,
-                    "string?",
-                    "String",
-                    string.Empty,
-                    raw,
-                    string.Empty,
-                    IsNullableValueInRaw: false,
-                    IsNonDefault: false,
-                    GateGlobalName: string.Empty,
-                    ElementOrKeyType: null,
-                    ValueType: null,
-                    InnerType: nonNullInner);
-            }
-
-            return new TypeShapeModel(
-                TypeShapeKind.String,
-                "string",
-                "String",
-                string.Empty,
-                raw,
-                string.Empty,
-                IsNullableValueInRaw: false,
-                IsNonDefault: isNonDefault,
-                GateGlobalName: string.Empty,
-                ElementOrKeyType: null,
-                ValueType: null,
-                InnerType: null);
+            return BuildStringShape(isNullableRef, forCollectionItem, isNonDefault);
         }
 
         if (type.TypeKind == TypeKind.Enum)
@@ -471,7 +478,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
 
         if (TypeRefHelper.IsReadOnlyMemory(type, out var memElem) && memElem is not null)
         {
-            var elemModel = BuildTypeShapeModel(memElem, forCollectionItem: true, isNonDefault: false, usings, discoveredGates, visiting);
+            var elemModel = BuildPart(memElem, "[]", usings, walk);
             var isChar = memElem.SpecialType == SpecialType.System_Char;
             var raw = isChar
                 ? (forCollectionItem ? "string" : "string?")
@@ -494,16 +501,16 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
 
         if (TypeRefHelper.IsImmutableCollection(type, out var kind, out var elemOrKey, out var valType) && elemOrKey is not null)
         {
-            var elemModel = BuildTypeShapeModel(elemOrKey, forCollectionItem: true, isNonDefault: false, usings, discoveredGates, visiting);
+            var elemModel = BuildPart(elemOrKey, valType is null ? "[]" : ".Key", usings, walk);
             var valModel = valType is not null
-                ? BuildTypeShapeModel(valType, forCollectionItem: true, isNonDefault: false, usings, discoveredGates, visiting)
+                ? BuildPart(valType, ".Value", usings, walk)
                 : null;
             var isDict = valModel is not null;
             var raw = isDict
                 ? $"global::System.Collections.Generic.Dictionary<{elemModel.RawTypeName}, {valModel!.RawTypeName}>?"
                 : $"global::System.Collections.Generic.List<{elemModel.RawTypeName}>?";
 
-            var nonNullColGlobal = TypeRefHelper.ToGlobalTypeName(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+            var nonNullColGlobal = TypeRefHelper.ToAnnotatedName(type);
             var colModel = new TypeShapeModel(
                 TypeShapeKind.Collection,
                 nonNullColGlobal,
@@ -541,21 +548,21 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         if (type is INamedTypeSymbol named)
         {
             var nonNullNamed = (INamedTypeSymbol)named.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
-            var nonNullGlobal = TypeRefHelper.ToGlobalTypeName(nonNullNamed);
+            var nonNullGlobal = TypeRefHelper.ToAnnotatedName(nonNullNamed);
             var gateGlobal = GetGateGlobalName(nonNullNamed);
             var rawGlobal = GetRawGlobalName(nonNullNamed);
             var isClosedUnion = TypeRefHelper.TryGetClosedUnionCases(nonNullNamed, out var unionCases);
 
-            if (!discoveredGates.ContainsKey(nonNullGlobal) && visiting.Add(nonNullNamed))
+            if (!walk.Gates.ContainsKey(nonNullGlobal) && walk.Visiting.Add(nonNullNamed))
             {
                 try
                 {
-                    var gateModel = BuildGateModel(nonNullNamed, isClosedUnion, unionCases, usings, discoveredGates, visiting);
-                    discoveredGates[nonNullGlobal] = gateModel;
+                    var gateModel = BuildGateModel(nonNullNamed, isClosedUnion, unionCases, usings, walk);
+                    walk.Gates[nonNullGlobal] = gateModel;
                 }
                 finally
                 {
-                    visiting.Remove(nonNullNamed);
+                    walk.Visiting.Remove(nonNullNamed);
                 }
             }
 
@@ -609,14 +616,154 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             InnerType: null);
     }
 
+    private static TypeShapeModel? RefusedOrResult(ITypeSymbol type, bool forCollectionItem, IReadOnlyList<string> usings, Walk walk)
+    {
+        if (PortTypeRules.WhyNotCarried(type, walk.Compilation) is { } why)
+        {
+            return Refused(walk, type, why);
+        }
+
+        return PortTypeRules.IsResult(type) ? BuildResultShape((INamedTypeSymbol)type, forCollectionItem, usings, walk) : null;
+    }
+
+    private static TypeShapeModel BuildNullableValueShape(INamedTypeSymbol type, IReadOnlyList<string> usings, Walk walk)
+    {
+        var inner = BuildTypeShapeModel(type.TypeArguments[0], forCollectionItem: false, isNonDefault: false, usings, walk);
+        return new TypeShapeModel(
+            TypeShapeKind.NullableValue,
+            TypeRefHelper.ToAnnotatedName(type),
+            type.Name,
+            string.Empty,
+            OrNull(inner.RawTypeName),
+            string.Empty,
+            IsNullableValueInRaw: false,
+            IsNonDefault: false,
+            GateGlobalName: string.Empty,
+            ElementOrKeyType: null,
+            ValueType: null,
+            InnerType: inner);
+    }
+
+    private static TypeShapeModel BuildStringShape(bool isNullableRef, bool forCollectionItem, bool isNonDefault)
+    {
+        var raw = isNullableRef
+            ? "string?"
+            : (forCollectionItem ? "string" : "string?");
+        if (isNullableRef)
+        {
+            var nonNullInner = new TypeShapeModel(
+                TypeShapeKind.String,
+                "string",
+                "String",
+                string.Empty,
+                raw,
+                string.Empty,
+                IsNullableValueInRaw: false,
+                IsNonDefault: false,
+                GateGlobalName: string.Empty,
+                ElementOrKeyType: null,
+                ValueType: null,
+                InnerType: null);
+            return new TypeShapeModel(
+                TypeShapeKind.NullableReference,
+                "string?",
+                "String",
+                string.Empty,
+                raw,
+                string.Empty,
+                IsNullableValueInRaw: false,
+                IsNonDefault: false,
+                GateGlobalName: string.Empty,
+                ElementOrKeyType: null,
+                ValueType: null,
+                InnerType: nonNullInner);
+        }
+
+        return new TypeShapeModel(
+            TypeShapeKind.String,
+            "string",
+            "String",
+            string.Empty,
+            raw,
+            string.Empty,
+            IsNullableValueInRaw: false,
+            IsNonDefault: isNonDefault,
+            GateGlobalName: string.Empty,
+            ElementOrKeyType: null,
+            ValueType: null,
+            InnerType: null);
+    }
+
+    private static TypeShapeModel BuildMember(ITypeSymbol type, string suffix, bool isNonDefault, IReadOnlyList<string> usings, Walk walk)
+    {
+        var outer = walk.Path;
+        walk.Path = outer + suffix;
+        var shape = BuildTypeShapeModel(type, forCollectionItem: false, isNonDefault, usings, walk);
+        walk.Path = outer;
+        return shape;
+    }
+
+    /// <summary>The shape of a part of a value, whose refusals name it by <paramref name="suffix"/>.</summary>
+    private static TypeShapeModel BuildPart(ITypeSymbol type, string suffix, IReadOnlyList<string> usings, Walk walk)
+    {
+        var outer = walk.Path;
+        walk.Path = outer + suffix;
+        var shape = BuildTypeShapeModel(type, forCollectionItem: suffix is "[]" or ".Key" or ".Value", isNonDefault: false, usings, walk);
+        walk.Path = outer;
+        return shape;
+    }
+
+    /// <summary>A part no port carries. The method it belongs to gets no port, so the shape is never written.</summary>
+    private static TypeShapeModel Refused(Walk walk, ITypeSymbol type, string why)
+    {
+        walk.Refusals.Add($"a port cannot carry `{type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}` (at `{walk.Path}`), so input would be lost or passed unchecked. Fix: {why}");
+        return new TypeShapeModel(
+            TypeShapeKind.ScalarOrKnownBcl, "object", type.Name, string.Empty, "object", string.Empty,
+            IsNullableValueInRaw: false, IsNonDefault: false, GateGlobalName: string.Empty,
+            ElementOrKeyType: null, ValueType: null, InnerType: null);
+    }
+
+    /// <summary>A <c>Result</c>: its value and its error are marshaled like any other value.</summary>
+    private static TypeShapeModel BuildResultShape(INamedTypeSymbol result, bool forCollectionItem, IReadOnlyList<string> usings, Walk walk)
+    {
+        var outer = walk.Path;
+        walk.Path = outer + ".Value";
+        var value = BuildTypeShapeModel(result.TypeArguments[0], forCollectionItem: false, isNonDefault: false, usings, walk);
+        walk.Path = outer + ".Error";
+        var error = BuildTypeShapeModel(result.TypeArguments[1], forCollectionItem: false, isNonDefault: false, usings, walk);
+        walk.Path = outer;
+
+        var raw = $"global::Verifiable.Contracts.RawResult<{OrNull(value.RawTypeName)}, {OrNull(error.RawTypeName)}>";
+        return new TypeShapeModel(
+            TypeShapeKind.Result,
+            TypeRefHelper.ToAnnotatedName(result),
+            result.Name,
+            string.Empty,
+            forCollectionItem ? raw : raw + "?",
+            string.Empty,
+            IsNullableValueInRaw: false,
+            IsNonDefault: false,
+            GateGlobalName: string.Empty,
+            ElementOrKeyType: value,
+            ValueType: error,
+            InnerType: null);
+    }
+
+    private static string OrNull(string rawTypeName) =>
+        rawTypeName.EndsWith("?", StringComparison.Ordinal) ? rawTypeName : rawTypeName + "?";
+
     private static GateModel BuildGateModel(
         INamedTypeSymbol symbol,
         bool isClosedUnion,
         ImmutableArray<INamedTypeSymbol> unionCases,
         IReadOnlyList<string> baseUsings,
-        Dictionary<string, GateModel> discoveredGates,
-        HashSet<ITypeSymbol> visiting)
+        Walk walk)
     {
+        if (TypeRefHelper.WireOf(symbol) is { Kind: TypeRefHelper.WireKind.Parts } wire)
+        {
+            return BuildPartsGate(symbol, wire.Parts, baseUsings, walk);
+        }
+
         var mergedUsings = baseUsings.ToList();
         foreach (var loc in symbol.Locations)
         {
@@ -630,9 +777,8 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         var ns = TypeRefHelper.GetNamespace(symbol);
         var rawShortName = GetRawTypeShortName(symbol);
         var gateShortName = GetGateShortName(symbol);
-        var targetGlobal = TypeRefHelper.ToGlobalTypeName(symbol);
-        var hintName = TypeRefHelper.SanitizeHintName(
-            string.IsNullOrEmpty(ns) ? GetQualifiedShortName(symbol) : $"{ns}.{GetQualifiedShortName(symbol)}") + ".Gate.g.cs";
+        var targetGlobal = TypeRefHelper.ToAnnotatedName(symbol);
+        var hintName = GetGateHintName(symbol);
 
         var invariants = TypeRefHelper.GetInvariantMembers(symbol)
             .Select(static i => new InvariantModel(i.Name, i.IsMethod, i.Description))
@@ -640,25 +786,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
 
         if (isClosedUnion)
         {
-            var caseModels = ImmutableArray.CreateBuilder<UnionCaseModel>(unionCases.Length);
-            foreach (var c in unionCases)
-            {
-                var caseGlobal = TypeRefHelper.ToGlobalTypeName(c);
-                var caseGateGlobal = GetGateGlobalName(c);
-                var caseRawGlobal = GetRawGlobalName(c);
-                if (!discoveredGates.ContainsKey(caseGlobal) && visiting.Add(c))
-                {
-                    try
-                    {
-                        discoveredGates[caseGlobal] = BuildGateModel(c, isClosedUnion: false, ImmutableArray<INamedTypeSymbol>.Empty, distinctUsings, discoveredGates, visiting);
-                    }
-                    finally
-                    {
-                        visiting.Remove(c);
-                    }
-                }
-                caseModels.Add(new UnionCaseModel(c.Name, caseGlobal, caseGateGlobal, caseRawGlobal));
-            }
+            var caseModels = BuildUnionCases(unionCases, distinctUsings, walk);
 
             return new GateModel(
                 targetGlobal,
@@ -668,17 +796,15 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
                 rawShortName,
                 gateShortName,
                 IsClosedUnion: true,
+                IsFrameworkValue: false,
                 EquatableArray<DomainMemberModel>.Empty,
                 EquatableArray<DomainMemberModel>.Empty,
-                new EquatableArray<UnionCaseModel>(caseModels.ToImmutable()),
+                new EquatableArray<UnionCaseModel>(caseModels),
                 new EquatableArray<InvariantModel>(invariants),
                 ToEquatableStrings(distinctUsings));
         }
 
-        var props = symbol.GetMembers()
-            .OfType<IPropertySymbol>()
-            .Where(p => !p.IsStatic && !p.IsIndexer && p.DeclaredAccessibility == Accessibility.Public && p.Name != "EqualityContract")
-            .ToList();
+        var props = PortTypeRules.PublicProperties(symbol);
 
         var inputProps = props
             .Where(p => !TypeRefHelper.HasGhostAttribute(p) && !TypeRefHelper.HasInvariantAttribute(p))
@@ -690,10 +816,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             propByName[p.Name] = p;
         }
 
-        var bestCtor = symbol.InstanceConstructors
-            .Where(c => c.DeclaredAccessibility == Accessibility.Public && !IsCopyConstructor(symbol, c))
-            .OrderByDescending(c => c.Parameters.Length)
-            .FirstOrDefault();
+        var bestCtor = PortTypeRules.ChosenConstructor(symbol);
 
         var ctorMembers = ImmutableArray.CreateBuilder<DomainMemberModel>();
         var matchedPropNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -710,7 +833,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
 
                 var isNonDefault = TypeRefHelper.HasNonDefaultAttribute(p) ||
                     (matchedProp is not null && TypeRefHelper.HasNonDefaultAttribute(matchedProp));
-                var shape = BuildTypeShapeModel(p.Type, forCollectionItem: false, isNonDefault, distinctUsings, discoveredGates, visiting);
+                var shape = BuildMember(p.Type, "." + propName, isNonDefault, distinctUsings, walk);
                 ctorMembers.Add(new DomainMemberModel(propName, shape));
             }
         }
@@ -726,7 +849,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             if (p.SetMethod is { DeclaredAccessibility: Accessibility.Public })
             {
                 var isNonDefault = TypeRefHelper.HasNonDefaultAttribute(p);
-                var shape = BuildTypeShapeModel(p.Type, forCollectionItem: false, isNonDefault, distinctUsings, discoveredGates, visiting);
+                var shape = BuildMember(p.Type, "." + p.Name, isNonDefault, distinctUsings, walk);
                 initMembers.Add(new DomainMemberModel(p.Name, shape));
             }
         }
@@ -739,6 +862,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             rawShortName,
             gateShortName,
             IsClosedUnion: false,
+            IsFrameworkValue: false,
             new EquatableArray<DomainMemberModel>(ctorMembers.ToImmutable()),
             new EquatableArray<DomainMemberModel>(initMembers.ToImmutable()),
             EquatableArray<UnionCaseModel>.Empty,
@@ -746,8 +870,73 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             ToEquatableStrings(distinctUsings));
     }
 
-    private static bool IsCopyConstructor(INamedTypeSymbol type, IMethodSymbol ctor) =>
-        ctor.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(ctor.Parameters[0].Type, type);
+    /// <summary>The gate of a .NET value: its raw form is the members of its row, given back to its constructor.</summary>
+    private static GateModel BuildPartsGate(INamedTypeSymbol symbol, ImmutableArray<string> parts, IReadOnlyList<string> usings, Walk walk)
+    {
+        var members = parts
+            .Select(name => new DomainMemberModel(name, BuildMember(TypeOfMember(symbol, name), "." + name, isNonDefault: false, usings, walk)))
+            .ToImmutableArray();
+        return new GateModel(
+            TypeRefHelper.ToAnnotatedName(symbol),
+            GetGateHintName(symbol),
+            TypeRefHelper.GetNamespace(symbol),
+            symbol.Name,
+            GetRawTypeShortName(symbol),
+            GetGateShortName(symbol),
+            IsClosedUnion: false,
+            IsFrameworkValue: true,
+            new EquatableArray<DomainMemberModel>(members),
+            EquatableArray<DomainMemberModel>.Empty,
+            EquatableArray<UnionCaseModel>.Empty,
+            EquatableArray<InvariantModel>.Empty,
+            ToEquatableStrings(usings));
+    }
+
+    private static ITypeSymbol TypeOfMember(INamedTypeSymbol symbol, string name) =>
+        symbol.GetMembers(name).First(static m => m is IPropertySymbol or IFieldSymbol) switch
+        {
+            IPropertySymbol property => property.Type,
+            var field => ((IFieldSymbol)field).Type,
+        };
+
+    private static string GetGateHintName(INamedTypeSymbol symbol)
+    {
+        var ns = TypeRefHelper.GetNamespace(symbol);
+        var name = GetQualifiedShortName(symbol);
+        return TypeRefHelper.SanitizeHintName(string.IsNullOrEmpty(ns) ? name : $"{ns}.{name}") + ".Gate.g.cs";
+    }
+
+    private static ImmutableArray<UnionCaseModel> BuildUnionCases(
+        ImmutableArray<INamedTypeSymbol> unionCases,
+        IReadOnlyList<string> usings,
+        Walk walk)
+    {
+        var models = ImmutableArray.CreateBuilder<UnionCaseModel>(unionCases.Length);
+        foreach (var c in unionCases)
+        {
+            var caseGlobal = TypeRefHelper.ToAnnotatedName(c);
+            if (!walk.Gates.ContainsKey(caseGlobal) && walk.Visiting.Add(c))
+            {
+                var outer = walk.Path;
+                walk.Path = outer + "." + c.Name;
+                if (PortTypeRules.WhyNotCarried(c, walk.Compilation) is { } why)
+                {
+                    Refused(walk, c, why);
+                }
+                else
+                {
+                    walk.Gates[caseGlobal] = BuildGateModel(c, isClosedUnion: false, ImmutableArray<INamedTypeSymbol>.Empty, usings, walk);
+                }
+
+                walk.Path = outer;
+                walk.Visiting.Remove(c);
+            }
+
+            models.Add(new UnionCaseModel(c.Name, caseGlobal, GetGateGlobalName(c), GetRawGlobalName(c)));
+        }
+
+        return models.ToImmutable();
+    }
 
     private static EquatableArray<EquatableString> ToEquatableStrings(IEnumerable<string> items) =>
         new(items.Select(static s => new EquatableString(s)).ToImmutableArray());
@@ -985,7 +1174,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
     /// </summary>
     private static void EmitCandidate(StringBuilder sb, string b, GateModel shape, string creation)
     {
-        if (shape.InvariantMembers.Count == 0)
+        if (shape.InvariantMembers.Count == 0 && !shape.IsFrameworkValue)
         {
             sb.Append(b).Append("    var candidate = ").Append(creation).AppendLine(";");
             return;
@@ -996,11 +1185,13 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         sb.Append(b).AppendLine("    {");
         sb.Append(b).Append("        candidate = ").Append(creation).AppendLine(";");
         sb.Append(b).AppendLine("    }");
-        sb.Append(b).AppendLine("    catch (global::System.ArgumentException __ver_refused) when (__ver_refused.Data[\"Verifiable.Rule\"] is string)");
+        var filter = shape.IsFrameworkValue ? string.Empty : " when (__ver_refused.Data[\"Verifiable.Rule\"] is string)";
+        var rule = shape.IsFrameworkValue ? "\"valid\"" : "(string)__ver_refused.Data[\"Verifiable.Rule\"]!";
+        sb.Append(b).Append("    catch (global::System.ArgumentException __ver_refused)").AppendLine(filter);
         sb.Append(b).AppendLine("    {");
         sb.Append(b).Append("        __ver_violations.Add(new global::Verifiable.Contracts.ContractViolation(string.IsNullOrEmpty(path) ? ")
             .Append(TypeRefHelper.EscapeStringLiteral(shape.ShortName))
-            .AppendLine(" : path, (string)__ver_refused.Data[\"Verifiable.Rule\"]!, __ver_refused.Message));");
+            .Append(" : path, ").Append(rule).AppendLine(", __ver_refused.Message));");
         sb.Append(b).Append("        return global::Verifiable.Contracts.MarshalResult<").Append(shape.TargetGlobalName)
             .AppendLine(">.Fail(global::System.Collections.Immutable.ImmutableArray.CreateRange(__ver_violations));");
         sb.Append(b).AppendLine("    }");
@@ -1168,38 +1359,9 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         switch (targetType.Kind)
         {
             case TypeShapeKind.NullableValue:
-            {
-                var innerType = targetType.InnerType!;
-                var innerVar = $"__ver_opt_{id}";
-                sb.Append(indent).Append(targetGlobal).Append(' ').Append(targetVarName).AppendLine(" = null;");
-                sb.Append(indent).Append("if (").Append(rawExpr).AppendLine(" is not null)");
-                sb.Append(indent).AppendLine("{");
-                var innerRawExpr = innerType.IsNullableValueInRaw ? $"{rawExpr}.Value" : rawExpr;
-                EmitMarshalExpression(sb, indent + "    ", innerRawExpr, innerType, fieldPathExpr, memberName, innerVar, ref counter);
-                sb.Append(indent).Append("    ").Append(targetVarName).Append(" = ").Append(innerVar).AppendLine(";");
-                sb.Append(indent).AppendLine("}");
-                return;
-            }
-
             case TypeShapeKind.NullableReference:
-            {
-                var innerType = targetType.InnerType!;
-                if (innerType.Kind == TypeShapeKind.String)
-                {
-                    sb.Append(indent).Append(targetGlobal).Append(' ').Append(targetVarName)
-                        .Append(" = ").Append(rawExpr).AppendLine(";");
-                    return;
-                }
-
-                var innerVar = $"__ver_opt_{id}";
-                sb.Append(indent).Append(targetGlobal).Append(' ').Append(targetVarName).AppendLine(" = null;");
-                sb.Append(indent).Append("if (").Append(rawExpr).AppendLine(" is not null)");
-                sb.Append(indent).AppendLine("{");
-                EmitMarshalExpression(sb, indent + "    ", rawExpr, innerType, fieldPathExpr, memberName, innerVar, ref counter);
-                sb.Append(indent).Append("    ").Append(targetVarName).Append(" = ").Append(innerVar).AppendLine(";");
-                sb.Append(indent).AppendLine("}");
+                EmitOptional(sb, targetType, new Site(indent, rawExpr, fieldPathExpr, memberName, targetVarName), id, ref counter);
                 return;
-            }
 
             case TypeShapeKind.Constrained:
             {
@@ -1427,6 +1589,10 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
                     .Append(" = ").Append(rawExpr).AppendLine(";");
                 return;
 
+            case TypeShapeKind.Result:
+                EmitResult(sb, targetType, new Site(indent, rawExpr, fieldPathExpr, memberName, targetVarName), ref counter);
+                return;
+
             case TypeShapeKind.Composite:
             case TypeShapeKind.ClosedUnion:
             {
@@ -1442,14 +1608,114 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         }
     }
 
+    private static void EmitOptional(StringBuilder sb, TypeShapeModel type, Site site, int id, ref int counter)
+    {
+        var inner = type.InnerType!;
+        if (type.Kind == TypeShapeKind.NullableReference && inner.Kind == TypeShapeKind.String)
+        {
+            sb.Append(site.Indent).Append(type.TargetGlobalName).Append(' ').Append(site.Target)
+                .Append(" = ").Append(site.Raw).AppendLine(";");
+            return;
+        }
+
+        var innerVar = $"__ver_opt_{id}";
+        sb.Append(site.Indent).Append(type.TargetGlobalName).Append(' ').Append(site.Target).AppendLine(" = null;");
+        sb.Append(site.Indent).Append("if (").Append(site.Raw).AppendLine(" is not null)");
+        sb.Append(site.Indent).AppendLine("{");
+        var raw = type.Kind == TypeShapeKind.NullableValue && inner.IsNullableValueInRaw ? $"{site.Raw}.Value" : site.Raw;
+        EmitMarshalExpression(sb, site.Indent + "    ", raw, inner, site.Path, site.Member, innerVar, ref counter);
+        sb.Append(site.Indent).Append("    ").Append(site.Target).Append(" = ").Append(innerVar).AppendLine(";");
+        sb.Append(site.Indent).AppendLine("}");
+    }
+
+    /// <summary>
+    /// The raw form says which side it is, and holds that side only. A missing side, both sides, or no flag is a
+    /// violation: no <c>Result</c> is built from a guess, and none is ever a <see langword="default"/> one.
+    /// </summary>
+    private static void EmitResult(StringBuilder sb, TypeShapeModel result, Site site, ref int counter)
+    {
+        var inner = site.Indent + "    ";
+        var member = site.Member;
+        // A local, so that the compiler's null analysis follows what is tested below.
+        var local = $"__ver_result_{counter++}";
+        sb.Append(site.Indent).Append("var ").Append(local).Append(" = ").Append(site.Raw).AppendLine(";");
+        sb.Append(site.Indent).Append(result.TargetGlobalName).Append(' ').Append(site.Target).AppendLine(" = default;");
+        sb.Append(site.Indent).Append("if (").Append(local).AppendLine(" is null)");
+        sb.Append(site.Indent).AppendLine("{");
+        EmitViolation(sb, inner, site.Path, "!= null", $"Required result '{member}' cannot be null.");
+        sb.Append(site.Indent).AppendLine("}");
+        sb.Append(site.Indent).Append("else if (").Append(local).AppendLine(".IsSuccess is null)");
+        sb.Append(site.Indent).AppendLine("{");
+        EmitViolation(sb, inner, site.Path + " + \".IsSuccess\"", "!= null", $"Say which side the result '{member}' is: IsSuccess true with a Value, or false with an Error.");
+        sb.Append(site.Indent).AppendLine("}");
+        sb.Append(site.Indent).Append("else if (").Append(local).AppendLine(".IsSuccess.Value)");
+        sb.Append(site.Indent).AppendLine("{");
+        var within = site with { Indent = inner, Raw = local };
+        var success = new Side("Value", "Error", result.ElementOrKeyType!, "Ok", "successful", "false");
+        EmitSide(sb, result.TargetGlobalName, success, within, ref counter);
+        sb.Append(site.Indent).AppendLine("}");
+        sb.Append(site.Indent).AppendLine("else");
+        sb.Append(site.Indent).AppendLine("{");
+        var failure = new Side("Error", "Value", result.ValueType!, "Fail", "failed", "true");
+        EmitSide(sb, result.TargetGlobalName, failure, within, ref counter);
+        sb.Append(site.Indent).AppendLine("}");
+    }
+
+    private static void EmitSide(StringBuilder sb, string resultType, Side side, Site site, ref int counter)
+    {
+        sb.Append(site.Indent).Append("if (").Append(site.Raw).Append('.').Append(side.Other).AppendLine(" is not null)");
+        sb.Append(site.Indent).AppendLine("{");
+        EmitViolation(sb, site.Indent + "    ", $"{site.Path} + \".{side.Other}\"", "== null",
+            $"A {side.Adjective} result has no {side.Other}. Leave {side.Other} out, or set IsSuccess to {side.OtherFlag}.");
+        sb.Append(site.Indent).AppendLine("}");
+
+        var required = side.Payload.Kind is not (TypeShapeKind.NullableValue or TypeShapeKind.NullableReference);
+        var indent = required ? site.Indent + "    " : site.Indent;
+        var path = $"{site.Path} + \".{side.Name}\"";
+        if (required)
+        {
+            sb.Append(site.Indent).Append("if (").Append(site.Raw).Append('.').Append(side.Name).AppendLine(" is null)");
+            sb.Append(site.Indent).AppendLine("{");
+            EmitViolation(sb, indent, path, "!= null", $"A {side.Adjective} result needs its {side.Name}.");
+            sb.Append(site.Indent).AppendLine("}");
+            sb.Append(site.Indent).AppendLine("else");
+            sb.Append(site.Indent).AppendLine("{");
+        }
+
+        var payloadVar = $"__ver_side_{counter++}";
+        var raw = $"{site.Raw}.{side.Name}{(side.Payload.IsNullableValueInRaw ? ".Value" : string.Empty)}";
+        EmitMarshalExpression(sb, indent, raw, side.Payload, path, $"{site.Member}.{side.Name}", payloadVar, ref counter);
+        sb.Append(indent).Append(site.Target).Append(" = ").Append(resultType).Append('.').Append(side.Factory)
+            .Append('(').Append(payloadVar).AppendLine(");");
+        if (required)
+        {
+            sb.Append(site.Indent).AppendLine("}");
+        }
+    }
+
+    private static void EmitViolation(StringBuilder sb, string indent, string path, string predicate, string message) =>
+        sb.Append(indent).Append("__ver_violations.Add(new global::Verifiable.Contracts.ContractViolation(")
+            .Append(path).Append(", ").Append(TypeRefHelper.EscapeStringLiteral(predicate)).Append(", ")
+            .Append(TypeRefHelper.EscapeStringLiteral(message)).AppendLine("));");
+
     private static string GetQualifiedShortName(INamedTypeSymbol symbol)
     {
         var parts = new Stack<string>();
         for (var cur = symbol; cur is not null; cur = cur.ContainingType)
         {
-            parts.Push(cur.Name);
+            // Each instantiation of a generic type has a gate of its own, so its name says the type arguments.
+            parts.Push(cur.Name + string.Concat(cur.TypeArguments.Select(static a => "_" + NameOfArgument(a))));
         }
         return string.Join("_", parts);
+    }
+
+    private static string NameOfArgument(ITypeSymbol type)
+    {
+        var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithMiscellaneousOptions(
+                SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions | SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier))
+            .Replace("global::", string.Empty)
+            .Replace("?", "Nullable");
+        return new string(name.Select(static c => char.IsLetterOrDigit(c) ? c : '_').ToArray()).Trim('_');
     }
 
     private static string GetRawTypeShortName(INamedTypeSymbol symbol) =>

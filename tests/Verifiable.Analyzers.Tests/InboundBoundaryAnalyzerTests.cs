@@ -202,6 +202,38 @@ public class InboundBoundaryAnalyzerTests
     }
 
     [Fact]
+    public async Task WhenEnforced_APortWithAResultParameter_IsTheWayIn()
+    {
+        const string source = """
+            using Verifiable.Contracts;
+
+            [TypeAlias<int>("Positive.")]
+            public readonly partial record struct Id { public static bool IsValid(int v) => v > 0; }
+
+            [Verifiable]
+            public static class Ledger
+            {
+                [InboundPort]
+                public static int Read(Result<Id, string> r) => r.IsSuccess ? r.Value.Value : 1;
+            }
+
+            public static class SafeShell
+            {
+                public static MarshalResult<int> Endpoint(RawResult<int?, string> raw) => LedgerPort.Read(raw);
+            }
+            """;
+
+        var diags = await AnalyzerTestHarness.AnalyzeWithOptionsAsync(
+            source,
+            EnforceOpts,
+            new InboundBoundaryAnalyzer(),
+            new VerifiableGatekeeperAnalyzer(),
+            new ContractMetadataAuthorAnalyzer());
+
+        Assert.DoesNotContain(diags, d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Fact]
     public async Task WhenEnforced_CrossAssemblyRequiresBypassReportsVer008()
     {
         const string lib = """

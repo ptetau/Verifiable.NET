@@ -157,6 +157,7 @@ Severity is error unless noted. Full text: `docs/reference/diagnostics.md` or `v
 | `VER112`–`VER114` | `[Migration]` shape, undeclared dropped field, wrong `Drops` entry | See `docs/guides/changing-rules.md` |
 | `VER201`–`VER203` | Bad `[TypeAlias<T>]` declaration, missing `IsValid`, bad `[MapTo]` | Fix the declaration |
 | `VER204`–`VER207` | `[ValueTable]` gap, overlap, unreadable table; bad `[EffectiveFrom]` versions | Fix the rows or versions |
+| `VER210` | A port cannot carry a parameter type | Write the type the message names, such as `ImmutableList<T>` or a record |
 | `VER208`, `VER209` | Bad `[Effects]` interface; a type derives from a generated union | Fix the interface; add an effect instead |
 | `VER211` (warning), `VER212` (info) | A precondition or type rule, or a postcondition, cannot be exported to other assemblies | Make the helpers it uses public |
 | `VER301`, `VER302` (info) | Contract too complex; missing `because` | Split; add the reason |

@@ -30,4 +30,4 @@ More generated code, which needs its own tests ([0009](0009-no-blind-trust.md)).
 
 ## Status
 
-Not built yet. It must be done before 0002 is switched on.
+Built. A port carries a `Result` as `RawResult<TValue, TError>` ([#419](https://github.com/ptetau/Verifiable.NET/issues/419)), and a parameter type that a port cannot carry is `VER210`.

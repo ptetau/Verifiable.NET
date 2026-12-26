@@ -70,6 +70,14 @@ internal static class GeneratorDescriptors
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor UnsupportedPortParameter = new(
+        id: "VER210",
+        title: "Inbound port cannot carry a parameter",
+        messageFormat: "{0}",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     /// <summary>
     /// A precondition of a member other assemblies can call (a method, constructor or property accessor), a rule of a
     /// type they can construct, or the value of a computed property could not be written into the contract metadata
