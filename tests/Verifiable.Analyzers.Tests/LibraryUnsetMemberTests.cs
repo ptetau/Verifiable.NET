@@ -134,23 +134,23 @@ public class LibraryUnsetMemberTests
 
     private const string Shared = "[Verifiable] public sealed record Square(int Side);\npublic static class Flag { public static readonly bool Off; }\n";
 
-    private static (byte[] Image, MetadataReference Reference) Library(string source, bool checkedBuild = true)
+    private static (byte[] Image, MetadataReference Reference) Library(string source, bool checkedBuild = true, MetadataReference? on = null, string name = "Lib")
     {
         var compiled = AnalyzerTestHarness.LibraryCompilation(
-            "#nullable enable\nusing Verifiable.Contracts;\n" + source, "Lib", buildProperties: null,
-            checkedBuild ? AnalyzerTestHarness.CreateLibraryGenerators() : AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null), extraReferences: null);
+            "#nullable enable\nusing Verifiable.Contracts;\n" + source, name, buildProperties: null,
+            checkedBuild ? AnalyzerTestHarness.CreateLibraryGenerators() : AnalyzerTestHarness.CreateDefaultGenerators(extraGenerators: null), on is null ? null : [on]);
         using var emitted = new MemoryStream();
         var result = compiled.Emit(emitted);
         Assert.True(result.Success, string.Join('\n', result.Diagnostics));
         return (emitted.ToArray(), MetadataReference.CreateFromImage(emitted.ToArray()));
     }
 
-    private static CSharpCompilation Consumer(string source, MetadataReference library)
+    private static CSharpCompilation Consumer(string source, params MetadataReference[] libraries)
     {
         var compilation = CSharpCompilation.Create(
             "App",
             [CSharpSyntaxTree.ParseText("#nullable enable\nusing Verifiable.Contracts;\n" + source, path: "App.cs")],
-            AnalyzerTestHarness.CollectDefaultReferences([library]),
+            AnalyzerTestHarness.CollectDefaultReferences(libraries),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         return compilation;
@@ -279,6 +279,78 @@ public class LibraryUnsetMemberTests
             "[Verifiable] public record Mine : H;\n[Verifiable] public static class Probe {\n public static object Make() => new Mine(); }", library);
 
         Assert.Equal(refused, await RefusedIn(consumer, optIn: false), StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// A required member is left to the caller unless the constructor says it sets it. A copy constructor that says so runs
+    /// no initializer, so the member stays unset.
+    /// </summary>
+    [Theory]
+    [InlineData("new H(h)", "leaves `S` unset")]
+    [InlineData("new H { S = new Square(1) }", null)]
+    public async Task ARequiredMemberACopyConstructorSaysItSetsIsUnset(string creation, string? named)
+    {
+        var (_, library) = Library(
+            "#pragma warning disable CS8618\n[Verifiable] public sealed record Square(int Side);\n" +
+            "[Verifiable] public record H { public required Square S { get; init; } = new Square(1); public H() { } " +
+            "[System.Diagnostics.CodeAnalysis.SetsRequiredMembers] public H(H other) { } }");
+        var consumer = Consumer($"[Verifiable] public static class Probe {{\n public static object Make(H h) => {creation}; }}", library);
+
+        AssertVer008(await Ver008Of(consumer), named);
+    }
+
+    /// <summary>What a library records of a constructor for another rule is not a record of what it leaves unset.</summary>
+    [Theory]
+    [InlineData("new Mid(1)", "does not record")]
+    [InlineData("new Sets(1)", null)]
+    public async Task AnotherEntryOfAConstructorIsNotItsUnsetRecord(string creation, string? named)
+    {
+        var (_, plain) = Library("public record H { public object O = null!; }", checkedBuild: false, name: "Plain");
+        var (_, library) = Library(
+            "[Verifiable] public record Mid : H { public Mid(int x) { Spec.Requires(x == 1 || x == 2, \"r\"); } }\n" +
+            "[Verifiable] public sealed record Sets { public Sets(int x) { Spec.Requires(x == 1 || x == 2, \"r\"); } }",
+            on: plain);
+        var consumer = Consumer($"[Verifiable] public static class Probe {{\n public static object Make() => {creation}; }}", plain, library);
+
+        AssertVer008(await Ver008Of(consumer), named);
+    }
+
+    /// <summary>
+    /// <c>: Mid(M)</c> binds to the copy constructor of <c>Mid</c>, which the compiler wrote: it names no chained
+    /// constructor, and over a base of a library what it leaves unset is not known.
+    /// </summary>
+    [Theory]
+    [InlineData("new Sub(m)", "does not record")]
+    [InlineData("new Mid()", null)]
+    public async Task ACompilerCopyConstructorOverALibraryBaseIsNotKnown(string creation, string? named)
+    {
+        var (_, library) = Library("[Verifiable] public record H(int X);");
+        var consumer = Consumer(
+            "[Verifiable] public record Mid : H { public Mid() : base(1) { } }\n" +
+            "[Verifiable] public sealed record Sub(Mid M) : Mid(M);\n" +
+            $"[Verifiable] public static class Probe {{\n public static object Make(Mid m) => {creation}; }}",
+            library);
+
+        AssertVer008(await Ver008Of(consumer), named);
+    }
+
+    private static async Task<List<string>> Ver008Of(CSharpCompilation compilation)
+    {
+        var diagnostics = await compilation.WithAnalyzers(
+            [new InboundBoundaryAnalyzer()],
+            new AnalyzerOptions(additionalFiles: [], AnalyzerTestHarness.GeneratorOptions(AnalyzerTestHarness.CheckedBuild))).GetAllDiagnosticsAsync().ConfigureAwait(false);
+        return diagnostics.Where(d => string.Equals(d.Id, "VER008", StringComparison.Ordinal)).Select(Message).ToList();
+    }
+
+    private static void AssertVer008(List<string> messages, string? named)
+    {
+        if (named is null)
+        {
+            Assert.Empty(messages);
+            return;
+        }
+
+        Assert.Contains(named, Assert.Single(messages), StringComparison.Ordinal);
     }
 
     [Fact]

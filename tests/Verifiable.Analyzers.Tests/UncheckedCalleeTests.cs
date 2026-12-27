@@ -89,6 +89,26 @@ public class UncheckedCalleeTests
         Assert.DoesNotContain(diags, d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Warning);
     }
 
+    /// <summary>
+    /// A record's <c>Deconstruct</c> reads its properties. One a subclass may override is chosen at run time, so verified
+    /// code may not call it, whether the record is declared here or in a checked library.
+    /// </summary>
+    [Theory]
+    [InlineData("source", "virtual ", true)]
+    [InlineData("source", "", false)]
+    [InlineData("metadata", "virtual ", true)]
+    [InlineData("metadata", "", false)]
+    public async Task DeconstructOverAPropertyThatMayBeOverridden_IsRefused(string setup, string modifier, bool refused)
+    {
+        var record = $"[Verifiable] public record R(int A, int B) {{ public {modifier}int A {{ get; init; }} = A; }}";
+        const string Probe = "[Verifiable] public static class Probe { public static int Call(R r) { r.Deconstruct(out var a, out var b); return 1; } }";
+        var diags = string.Equals(setup, "source", StringComparison.Ordinal)
+            ? await Analyze($"using Verifiable.Contracts;\n{record}\n{Probe}")
+            : await Analyze("using Verifiable.Contracts;\nusing L;\n" + Probe, LibraryReference("metadata", "using Verifiable.Contracts;\nnamespace L;\n" + record));
+
+        Assert.True(refused == diags.Any(d => string.Equals(d.Id, "VER101", StringComparison.Ordinal) && d.Severity == DiagnosticSeverity.Error), Show(diags));
+    }
+
     public static TheoryData<string> Setups => ["metadata", "source"];
 
     /// <summary>The library built by a build that ran its analyzers (or by <paramref name="build"/>), as a metadata or a source reference.</summary>
