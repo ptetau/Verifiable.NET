@@ -244,6 +244,43 @@ public class LibraryUnsetMemberTests
         Assert.Equal(refused, (await RefusedIn(consumer, optIn: false)).Count > 0);
     }
 
+    /// <summary>A public copy constructor runs no initializer, so what it does not assign stays unset.</summary>
+    [Theory]
+    [InlineData("public Square S { get; init; } = new Square(1); public H() { } public H(H other) { }", "new H(new H())", "`S`")]
+    [InlineData("public Square S { get; init; } = new Square(1); public H() { } public H(H other) { }", "new H()", null)]
+    public async Task ACopyConstructorRunsNoInitializer(string members, string creation, string? named)
+    {
+        var (_, library) = Library($"#pragma warning disable CS8618\n{Shared}[Verifiable] public sealed record H {{ {members} }}");
+        var consumer = Consumer($"[Verifiable] public static class Probe {{\n public static object Make() => {creation}; }}", library);
+
+        var diagnostics = await consumer.WithAnalyzers(
+            [new InboundBoundaryAnalyzer()],
+            new AnalyzerOptions(additionalFiles: [], AnalyzerTestHarness.GeneratorOptions(AnalyzerTestHarness.CheckedBuild))).GetAllDiagnosticsAsync();
+
+        var reports = diagnostics.Where(d => string.Equals(d.Id, "VER008", StringComparison.Ordinal) && Message(d).Contains("with `new` that leaves", StringComparison.Ordinal)).ToList();
+        if (named is null)
+        {
+            Assert.Empty(reports);
+            return;
+        }
+
+        var report = Assert.Single(reports);
+        Assert.Contains($"leaves {named} unset", Message(report), StringComparison.Ordinal);
+    }
+
+    /// <summary>A constructor chained to one of a library that recorded nothing of it is not known to set anything.</summary>
+    [Theory]
+    [InlineData(false, new[] { "Make" })]
+    [InlineData(true, new string[0])]
+    public async Task AConstructorOverAnUnrecordedBaseIsNotKnown(bool checkedBuild, string[] refused)
+    {
+        var (_, library) = Library("public record H { public int X; }", checkedBuild);
+        var consumer = Consumer(
+            "[Verifiable] public record Mine : H;\n[Verifiable] public static class Probe {\n public static object Make() => new Mine(); }", library);
+
+        Assert.Equal(refused, await RefusedIn(consumer, optIn: false), StringComparer.Ordinal);
+    }
+
     [Fact]
     public async Task ALibraryWithNoRecordIsRefusedAsUnknown()
     {

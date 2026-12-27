@@ -26,6 +26,7 @@ public class InboundBoundaryCrossingTests
     internal const string Domain = """
         using System;
         using System.Collections.Immutable;
+        using System.Linq;
         using Verifiable.Contracts;
 
         namespace App;
@@ -40,6 +41,11 @@ public class InboundBoundaryCrossingTests
         public readonly partial record struct Slot
         {
             public static bool IsValid(int value) => value >= 0 && value < 8;
+
+            public Slot(int low, int high)
+                : this(low)
+            {
+            }
         }
 
         [Verifiable]
@@ -127,8 +133,36 @@ public class InboundBoundaryCrossingTests
         }
 
         [Verifiable]
+        public sealed record Gen<T>(T Value);
+
+        [Verifiable]
+        public record Factory
+        {
+            public virtual Customer Create() => new Customer("v");
+
+            public virtual Gen<Customer> Wrap() => new Gen<Customer>(new Customer("v"));
+
+            public Customer Fixed() => new Customer("f");
+
+            public Gen<Customer> FixedWrap() => new Gen<Customer>(new Customer("f"));
+        }
+
+        [Verifiable]
+        public readonly record struct Named(Customer Owner)
+        {
+            public int Length() => Owner.Name.Length;
+        }
+
+        [Verifiable]
+        public readonly record struct Tally(int N)
+        {
+            public int Twice() => N;
+        }
+
+        [Verifiable]
         public static class Core
         {
+            public static int Unwrap(Gen<Customer>? g) => g?.Value.Name.Length ?? 0;
             public static int Guarded(int x)
             {
                 Spec.Requires(x >= 0, "not negative");
@@ -139,6 +173,7 @@ public class InboundBoundaryCrossingTests
             public static int Shade(Color color) => (int)color;
             public static int Count([NonDefault] ImmutableArray<int> items) => items.Length;
             public static int Id(TodoId id) => id.Value;
+            public static int UseSlot(Slot s) => s.Value;
             public static int WithDefault(TodoId id = default) => id.Value;
             public static int Firsts(ImmutableArray<Customer> customers) => customers.Length;
             public static int Plain(int x, string s) => x;
@@ -234,6 +269,17 @@ public class InboundBoundaryCrossingTests
     [InlineData("var xs = ImmutableArray.Create(1); xs = items; _ = Core.Count(xs);", "`items` is not a default ImmutableArray")]
     [InlineData("var c2 = new Customer(\"a\"); Touch(ref c2); _ = Core.NameLength(c2);", "`c` is not null")]
     [InlineData("var c2 = new Customer(\"a\"); Action reset = () => c2 = null!; _ = Core.NameLength(c2);", "`c` is not null")]
+    // A value is certain only when every branch of it is, when no override can run in its place, and when a checked
+    // constructor made it.
+    [InlineData("_ = Core.NameLength(x > 0 ? new Customer(\"a\") : c);", "`c` is not null")]
+    [InlineData("_ = Core.Shade(x > 0 ? Color.Red : color);", "`color` is a declared member of `Color`")]
+    [InlineData("_ = Core.NameLength(new Factory().Create());", "`c` is not null")]
+    [InlineData("_ = Core.Unwrap(new Factory().Wrap());", "the parts of `g` are not null")]
+    [InlineData("_ = Core.Unwrap(x > 0 ? new Gen<Customer>(new Customer(\"a\")) : Def<Gen<Customer>>());", "the parts of `g` are not null")]
+    [InlineData("_ = Core.Unwrap(Enumerable.First(ImmutableArray.Create(Def<Gen<Customer>>())));", "the parts of `g` are not null")]
+    [InlineData("_ = Core.UseSlot(new Slot(x, x));", "`s` meets `Slot.IsValid`")]
+    // An instance member assumes the facts of its receiver's parts.
+    [InlineData("_ = Def<Named>().Length();", "`this.Owner` is not null")]
     public async Task UnprovedCrossing_ReportsVer008(string body, string expected)
     {
         var ver008 = await Ver008Async(Shell(body));
@@ -273,6 +319,13 @@ public class InboundBoundaryCrossingTests
     [InlineData("_ = default(int?);")]
     [InlineData("_ = new Customer(null!);")]
     [InlineData("_ = new int[x];")]
+    [InlineData("_ = Core.NameLength(x > 0 ? new Customer(\"a\") : new Customer(\"b\"));")]
+    [InlineData("_ = Core.NameLength(new Factory().Fixed());")]
+    [InlineData("_ = Core.Unwrap(new Factory().FixedWrap());")]
+    [InlineData("_ = Core.Unwrap(x > 0 ? new Gen<Customer>(new Customer(\"a\")) : new Gen<Customer>(new Customer(\"b\")));")]
+    [InlineData("_ = Core.Unwrap(Enumerable.First(ImmutableArray.Create(new Gen<Customer>(new Customer(\"a\")))));")]
+    [InlineData("_ = Core.UseSlot(new Slot(1));")]
+    [InlineData("_ = new Tally(x).Twice();")]
     public async Task UnprovedCodeThatRespectsTheContract_IsClean(string body)
     {
         var ver008 = await Ver008Async(Shell(body));
