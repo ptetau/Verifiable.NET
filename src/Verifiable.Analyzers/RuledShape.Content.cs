@@ -171,7 +171,9 @@ internal static partial class RuledShape
     private static string NotKnownUnchangeable(INamedTypeSymbol type, string shown)
     {
         var fix = type is { IsValueType: true, IsReadOnly: false } ? ": hold the values in a `readonly` struct of your own" : "";
-        return $"{shown} is a .NET type not known to be unchangeable{fix}";
+        return CheckedCodeRules.IsContracts(type)
+            ? $"{shown} is a type of the contracts library with a setter: copy its values into a `readonly` type of your own"
+            : $"{shown} is a .NET type not known to be unchangeable{fix}";
     }
 
     /// <summary>
@@ -183,6 +185,12 @@ internal static partial class RuledShape
         if (!CheckedCodeRules.IsContracts(type))
         {
             return false;
+        }
+
+        // A stored copy of a `readonly` struct cannot be written through its setters.
+        if (type is { IsValueType: true, IsReadOnly: true })
+        {
+            return true;
         }
 
         for (var cur = type; cur is not null; cur = cur.BaseType)

@@ -968,6 +968,22 @@ public partial class RuntimeEntryGuardTests
         return Load(Emit(compilation.ReplaceSyntaxTree(guard, tree)))();
     }
 
+    /// <summary>A stored copy of a <see langword="readonly"/> struct cannot be written through its setters; a class with setters can.</summary>
+    [Theory]
+    [InlineData("ContractViolation", true)]
+    [InlineData("System.Collections.Immutable.ImmutableArray<ContractViolation>", true)]
+    [InlineData("RawResult<int, string>", false)]
+    public void Covered_AContractsTypeWithSetters_IsUnchangeableOnlyAsAReadOnlyStruct(string type, bool unchangeable)
+    {
+        var compilation = Compile("using Verifiable.Contracts;\n[Verifiable] public sealed partial record T { public T(" + type + " x) { X = x; VerifiableEntry.Built(this); } " +
+            "public " + type + " X { get; } public int N { get; } [Invariant(\"Holds.\")] public bool Holds() => N == 0; }\n");
+
+        var reasons = RuledShape.Of(compilation, compilation.GetTypeByMetadataName("T")!, CancellationToken.None).Reasons;
+
+        Assert.True(reasons.IsEmpty == unchangeable, string.Join("; ", reasons.Select(r => r.Text)));
+        Assert.All(reasons, r => Assert.Contains("a type of the contracts library with a setter", r.Text, StringComparison.Ordinal));
+    }
+
     /// <summary>A part of a type parameter may be anything, so the rule of the receiver is run again.</summary>
     [Fact]
     public void Covered_ARuleOverATypeParameter_IsStillAsked()
