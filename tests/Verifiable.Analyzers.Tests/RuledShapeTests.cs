@@ -47,6 +47,11 @@ public partial class RuledShapeTests
 
     private static readonly Dictionary<string, Row> Rows = BuildRows();
 
+    /// <summary>The rows whose reason only keeps the walk at entry, so that <c>VER010</c> is information: every other row is an error.</summary>
+    private static readonly HashSet<string> KeepsOnlyTheWalk = [with(StringComparer.Ordinal),
+        "comparer", "foreach", "free member on default", "free part set by with", "mutable static", "serializable",
+        "static through an interface", "static whose content changes"];
+
     private static Dictionary<string, Row> BuildRows()
     {
         var rows = new Dictionary<string, Row>(StringComparer.Ordinal);
@@ -257,7 +262,7 @@ public partial class RuledShapeTests
             "var bag = new Bag { 1 }; var a = new Amount(bag); bag[0] = -1; return !a.Positive;", "mutable collection",
             Twin(isClass, "public Bag Items { get; }", "Items = new Bag(value);", extra: "public sealed record Bag(int N);")));
         Add("comparer", new(
-            Type($"public Amount(ImmutableHashSet<int> set) {{ Set = set; {Check} }} public ImmutableHashSet<int> Set {{ get; }} [Invariant(\"Has one.\")] public bool Positive => Set.Contains(1);",
+            Type($"[JsonConstructor] public Amount(ImmutableHashSet<int> set) {{ Set = set; {Check} }} public ImmutableHashSet<int> Set {{ get; }} [Invariant(\"Has one.\")] public bool Positive => Set.Contains(1);",
                 "public sealed class Loose : IEqualityComparer<int> { public bool Off; public bool Equals(int a, int b) => !Off && a == b; public int GetHashCode(int a) => a; }"),
             "var loose = new Loose(); var a = new Amount(ImmutableHashSet.Create<int>(loose, 1)); loose.Off = true; return !a.Positive;", "comparer",
             Twin(isClass, "public ImmutableHashSet<int> Set { get; }", "Set = ImmutableHashSet.Create(value);")));
@@ -400,7 +405,8 @@ public partial class RuledShapeTests
         {
             var reported = await bad.Compilation.WithAnalyzers([new RuledFormAnalyzer()]).GetAnalyzerDiagnosticsAsync();
             var diagnostic = Assert.Single(reported, d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).StartsWith("A value of `Amount`", StringComparison.Ordinal));
-            Assert.Equal(("VER010", DiagnosticSeverity.Info), (diagnostic.Id, diagnostic.Severity));
+            var level = KeepsOnlyTheWalk.Contains(name[..name.IndexOf('/', StringComparison.Ordinal)]) ? DiagnosticSeverity.Info : DiagnosticSeverity.Error;
+            Assert.Equal(("VER010", level), (diagnostic.Id, diagnostic.Severity));
             Assert.Contains(row.Reason, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
         }
     }

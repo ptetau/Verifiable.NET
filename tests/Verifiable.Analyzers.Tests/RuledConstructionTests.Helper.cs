@@ -49,11 +49,13 @@ public partial class RuledConstructionTests
     public async Task AHelpersExplicitConstructor_DefinesItsResult(string declaration, string parameters, string argument, string rule)
     {
         var check = rule.Length > 0 ? "VerifiableEntry.Built(this); " : "";
+        // #366: JSON makes a struct with no constructor, unless one is marked for it.
+        var json = rule.Length > 0 ? "[System.Text.Json.Serialization.JsonConstructor] " : "";
         var types = $$"""
             using Verifiable.Contracts;
             [Verifiable] {{declaration}}{{parameters}}
             {
-                public T(int low, int high) { Low = low; High = high; {{check}}}
+                {{json}}public T(int low, int high) { Low = low; High = high; {{check}}}
                 public int Low { get; }
                 public int High { get; }
                 {{rule}}

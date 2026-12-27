@@ -81,6 +81,8 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> DescriptorById =
         AllDescriptors.ToImmutableDictionary(d => d.Id, StringComparer.Ordinal);
 
+    private const string RuleNotChecked = "VER010";
+
     /// <summary>Whether weakening <paramref name="id"/> is reported.</summary>
     internal static bool IsGuarded(string id) => SuppressionKernel.IsGuardedId(id) || GateErrorIds.Contains(id);
 
@@ -681,9 +683,9 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                 var setting = $"dotnet_diagnostic.{id}.severity = {SeverityWord(severity)}";
                 AddProjectWide(
                     "b|" + id,
-                    $"Proof check weakened: `{setting}` in a global analyzer config lowers {id} for the whole project. Remove it or set it to error.",
+                    $"Proof check weakened: `{setting}` in a global analyzer config lowers {id} for the whole project. Remove it{OrSetItToError(id, " or set it to error")}.",
                     $"A global analyzer config (`.globalconfig`, or a file with `is_global = true`) sets `{setting}`. That lowers {Describe(id)} for every file, so code with this problem builds as if it were proved.",
-                    $"Remove `{setting}` from the global analyzer config, or set it to `error`.");
+                    $"Remove `{setting}` from the global analyzer config{OrSetItToError(id, ", or set it to `error`")}.");
             }
         }
 
@@ -728,9 +730,9 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                 var files = FormatFiles(group.Files);
                 AddProjectWide(
                     "c|" + group.Id,
-                    $"Proof check weakened: `{setting}` in .editorconfig lowers {group.Id} in {files}. Remove it or set it to error.",
+                    $"Proof check weakened: `{setting}` in .editorconfig lowers {group.Id} in {files}. Remove it{OrSetItToError(group.Id, " or set it to error")}.",
                     $"An `.editorconfig` section sets `{setting}` for {files}. That lowers {Describe(group.Id)} there, so code with this problem builds as if it were proved.",
-                    $"Remove `{setting}` from the `.editorconfig` section that matches these files, or set it to `error`.");
+                    $"Remove `{setting}` from the `.editorconfig` section that matches these files{OrSetItToError(group.Id, ", or set it to `error`")}.");
             }
         }
 
@@ -795,6 +797,9 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                 .ToList();
         }
 
+        /// <summary>The advice to set <paramref name="id"/> to an error, but for <c>VER010</c>, whose information form that would raise.</summary>
+        private static string OrSetItToError(string id, string advice) => string.Equals(id, RuleNotChecked, StringComparison.Ordinal) ? "" : advice;
+
         private void ReportCategorySetting(string key, string rawValue, List<string> affected, List<SyntaxTree>? files)
         {
             if (affected.Count == 0)
@@ -806,12 +811,15 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
             var setting = $"{DisplayKey(key)} = {SeverityWord(severity)}";
             var scope = files is null ? "the whole project" : FormatFiles(files.Select(FileName).ToList());
             var source = files is null ? "a global analyzer config" : "an `.editorconfig` section";
-            var explicitFix = string.Join(", ", affected.Select(id => $"`dotnet_diagnostic.{id}.severity = error`"));
+            // Setting VER010 to error would raise its information form too, which refuses nothing: only removing helps.
+            var explicitFix = string.Join(", ", affected.Where(id => !string.Equals(id, RuleNotChecked, StringComparison.Ordinal)).Select(id => $"`dotnet_diagnostic.{id}.severity = error`"));
             AddProjectWide(
                 "d|" + key + "|" + scope,
-                $"Proof check weakened: `{setting}` lowers {string.Join(", ", affected)} in {scope}. Remove it, or add dotnet_diagnostic.<ID>.severity = error for each of these IDs.",
+                $"Proof check weakened: `{setting}` lowers {string.Join(", ", affected)} in {scope}. Remove it{(affected.Contains(RuleNotChecked) ? "" : ", or add dotnet_diagnostic.<ID>.severity = error for each of these IDs")}.",
                 $"{Capitalize(source)} sets `{setting}`. That lowers {DescribeAll(affected)} in {scope}, so code with these problems builds as if it were proved.",
-                $"Remove `{setting}`, or keep it and add {explicitFix}; a setting for one ID wins over a category or all-analyzers setting.");
+                affected.Contains(RuleNotChecked)
+                    ? $"Remove `{setting}`: {RuleNotChecked} can only be left unset."
+                    : $"Remove `{setting}`, or keep it and add {explicitFix}; a setting for one ID wins over a category or all-analyzers setting.");
         }
 
         private static bool CoveredBy(string key, string id) =>

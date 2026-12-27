@@ -99,6 +99,28 @@ public sealed class AgentOutputTests
         Assert.StartsWith("Strengthen Spec.Requires", post.GetProperty("fix").GetString());
     }
 
+    // #366: the build of this file fails with VER010, so `check` may not call it proved.
+    [Fact]
+    public void Check_OfATypeWhoseRuleCanBeSkipped_IsRefuted()
+    {
+        var file = WriteTemp("Two.cs", """
+            using Verifiable.Contracts;
+
+            [Verifiable]
+            public sealed partial record Two(int N)
+            {
+                [Invariant("n is positive.")] public bool Ok => N > 0;
+            }
+            """);
+        var (code, stdout, _) = InDirectory(Path.GetDirectoryName(file)!, () =>
+            RunCli(["check", "--file", file, "--format", "json"]));
+
+        Assert.Equal(1, code);
+        using var doc = JsonDocument.Parse(stdout);
+        var error = Assert.Single(doc.RootElement.GetProperty("diagnostics").EnumerateArray(), d => string.Equals(d.GetProperty("rule").GetString(), "VER010", StringComparison.Ordinal));
+        Assert.Equal("error", error.GetProperty("severity").GetString());
+    }
+
     [Fact]
     public void Check_Json_IsByteIdenticalAcrossRuns()
     {

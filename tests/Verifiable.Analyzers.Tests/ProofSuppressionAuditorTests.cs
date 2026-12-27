@@ -265,7 +265,7 @@ public sealed class ProofSuppressionAuditorTests
         var audit = Assert.Single(Audits(diagnostics));
         // VER102 and VER107 have their own settings; every other guarded ID, proof check or gate error, is lowered (#85).
         Assert.Contains("`dotnet_analyzer_diagnostic.severity = none` lowers VER001, VER002,", FirstLine(audit), StringComparison.Ordinal);
-        Assert.Contains("VER007, VER008, VER009, VER101, VER103, VER104, VER105, VER106, VER108, VER110, VER112,", FirstLine(audit), StringComparison.Ordinal);
+        Assert.Contains("VER007, VER008, VER009, VER010, VER101, VER103, VER104, VER105, VER106, VER108, VER110, VER112,", FirstLine(audit), StringComparison.Ordinal);
         Assert.Contains("VER408, VER410 in Ledger.cs", FirstLine(audit), StringComparison.Ordinal);
         Assert.DoesNotContain("VER102", FirstLine(audit), StringComparison.Ordinal);
         Assert.DoesNotContain("VER107", FirstLine(audit), StringComparison.Ordinal);
@@ -610,6 +610,7 @@ public sealed class ProofSuppressionAuditorTests
     [InlineData("VER001")]
     [InlineData("VER006")]
     [InlineData("VER007")]
+    [InlineData("VER010")]
     [InlineData("VER112")]
     [InlineData("VER206")]
     [InlineData("VER401")]
@@ -631,6 +632,20 @@ public sealed class ProofSuppressionAuditorTests
 
         var editorConfig = await RunAsync(FailingProof, configs: [(".editorconfig", $"root = true\n[*.cs]\ndotnet_diagnostic.{id}.severity = warning\n")]);
         Assert.Contains($"dotnet_diagnostic.{id}.severity = warning", FirstLine(Assert.Single(Audits(editorConfig))));
+    }
+
+    // #366: `VER010` set to error would raise its information form too, so the advice is only to remove the setting.
+    [Theory]
+    [InlineData(".editorconfig", "root = true\n[*.cs]\ndotnet_diagnostic.VER010.severity = none\n")]
+    [InlineData(".globalconfig", "is_global = true\ndotnet_diagnostic.VER010.severity = none\n")]
+    [InlineData(".globalconfig", "is_global = true\ndotnet_analyzer_diagnostic.category-Verifiable.Gatekeeper.severity = none\n")]
+    public async Task TheAdviceForVer010_IsNotToSetItToError(string file, string config)
+    {
+        var audit = Assert.Single(Audits(await RunAsync(FailingProof, configs: [(file, config)])));
+        var advice = audit.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains("Remove", advice, StringComparison.Ordinal);
+        Assert.DoesNotContain("VER010.severity = error", advice, StringComparison.Ordinal);
+        Assert.DoesNotContain("set it to", advice, StringComparison.Ordinal);
     }
 
     [Fact]

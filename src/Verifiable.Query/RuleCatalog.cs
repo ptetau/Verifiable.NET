@@ -73,8 +73,8 @@ internal static class RuleCatalog
             "Make the type partial and start the member with the call the message gives (`VerifiableEntry.Member(this, a, b);`); give an expression-bodied member a block body. The guard is generated, and its calls are removed from builds without the property.",
             Bad: null, Good: null),
         ["VER010"] = new(
-            "A rule that only proved code is held to does not hold for a value unproved code builds: `new`, JSON or an initializer make it without running the rule. An explicit constructor that ends with VerifiableEntry.Built(this) runs it every time. Information only: nothing fails to build.",
-            "Make the type partial, give it a constructor that ends with `VerifiableEntry.Built(this);`, and make the members the rule reads get-only. `verifiable-query fix --rule VER010` writes it where that keeps what the code does.",
+            "A rule that only proved code is held to does not hold for a value unproved code builds or changes: `new`, `with`, JSON or an initializer make it without running the rule. An explicit constructor that ends with VerifiableEntry.Built(this) runs it every time. An error (a warning in [VerifiableCandidate] code) where the type's own declaration or code lets a value skip the check; information where the type only keeps the full check at entry, as for a member no rule reads.",
+            "Do what each reason of the message says: most often make the type partial, give it a constructor that ends with `VerifiableEntry.Built(this);`, and make the members the rule reads get-only. `verifiable-query fix --rule VER010` writes it where that keeps what the code does.",
             Bad: null, Good: null),
         ["VER101"] = new(
             "A contract the prover cannot translate would be silently ignored, so it is reported instead.",

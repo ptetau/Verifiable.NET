@@ -34,6 +34,25 @@ public class RuledFormFixTests
 
     private static string Text(List<Source> sources) => string.Join('\n', sources.Select(s => s.Text));
 
+    // #366: the message names a quick fix only where one is offered.
+    [Theory]
+    [InlineData("public sealed partial record A(int N) { R }", true)]
+    [InlineData("public record A(int N) { R }", true)]
+    [InlineData("public readonly record struct A(int N) { R }", true)]
+    [InlineData("public sealed partial record A { public A(int n) { N = n; } public int N { get; } R }", true)]
+    [InlineData("public sealed partial record A { public int N { get; init; } R }", false)]
+    [InlineData("public sealed partial record A { public A(int n) { N = n; } public int N { get; set; } R }", false)]
+    [InlineData("public sealed partial record A { public A(int n) { N = n; if (n > 0) return; VerifiableEntry.Built(this); } public int N { get; } R }", false)]
+    [InlineData("public sealed partial class A(int n) { public int N { get; } = n; R }", false)]
+    [InlineData("public record B(int M); public sealed partial record A(int N) : B(N) { R }", false)]
+    public async Task TheMessageNamesAQuickFix_OnlyWhereOneIsOffered(string types, bool offered)
+    {
+        var sources = One("[Verifiable] " + types.Replace("R }", "[Invariant(\"x\")] public bool Ok => N > 0; }", StringComparison.Ordinal), "o.Add(1);");
+
+        Assert.Equal(offered, (await FixAsync(sources).ConfigureAwait(true)).Fixed is not null);
+        Assert.Equal(offered, (await MessagesAsync(sources).ConfigureAwait(true)).Contains("quick fix", StringComparison.Ordinal));
+    }
+
     private const string Json = "var json = JsonSerializer.Serialize(a); o.Add(json); o.Add(JsonSerializer.Deserialize<A>(json)!.Equals(a));";
 
     [Theory]
