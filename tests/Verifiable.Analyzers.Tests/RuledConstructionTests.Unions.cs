@@ -18,9 +18,6 @@ public partial class RuledConstructionTests
 
     private const string Fixed = "[Verifiable] public sealed partial record T " + Members;
 
-    private static string Ruled(string header, string members = Members) => $"[Verifiable] {header} {members}";
-
-    private static string With(string member) => $"[Verifiable] public sealed partial record T {{ {Ctor} public int N {{ get; }} {member} {Positive} }}";
 
     private static string Union(string open, string cases) =>
         $"[Verifiable] public abstract partial record U {{ {open} {cases} }}\n" +
@@ -60,8 +57,6 @@ public partial class RuledConstructionTests
         Assert.Contains(reported, d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains(says, StringComparison.Ordinal));
         Assert.Equal("", await Errors("#nullable enable\nusing Verifiable.Contracts;\n" + builds));
     }
-
-    private const string Box = "[Verifiable] public sealed record B(int V);\n";
 
     public static TheoryData<string, string, string> Bases() => new()
     {

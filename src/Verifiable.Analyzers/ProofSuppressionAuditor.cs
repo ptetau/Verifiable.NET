@@ -83,9 +83,6 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
     private const string RuleNotChecked = "VER010";
 
-    /// <summary>The advice to set <paramref name="id"/> to an error, but for <c>VER010</c>, whose information form that would raise.</summary>
-    private static string OrSetItToError(string id, string advice) => id == RuleNotChecked ? "" : advice;
-
     /// <summary>Whether weakening <paramref name="id"/> is reported.</summary>
     internal static bool IsGuarded(string id) => SuppressionKernel.IsGuardedId(id) || GateErrorIds.Contains(id);
 
@@ -800,6 +797,9 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
                 .ToList();
         }
 
+        /// <summary>The advice to set <paramref name="id"/> to an error, but for <c>VER010</c>, whose information form that would raise.</summary>
+        private static string OrSetItToError(string id, string advice) => string.Equals(id, RuleNotChecked, StringComparison.Ordinal) ? "" : advice;
+
         private void ReportCategorySetting(string key, string rawValue, List<string> affected, List<SyntaxTree>? files)
         {
             if (affected.Count == 0)
@@ -812,7 +812,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
             var scope = files is null ? "the whole project" : FormatFiles(files.Select(FileName).ToList());
             var source = files is null ? "a global analyzer config" : "an `.editorconfig` section";
             // Setting VER010 to error would raise its information form too, which refuses nothing: only removing helps.
-            var explicitFix = string.Join(", ", affected.Where(id => id != RuleNotChecked).Select(id => $"`dotnet_diagnostic.{id}.severity = error`"));
+            var explicitFix = string.Join(", ", affected.Where(id => !string.Equals(id, RuleNotChecked, StringComparison.Ordinal)).Select(id => $"`dotnet_diagnostic.{id}.severity = error`"));
             AddProjectWide(
                 "d|" + key + "|" + scope,
                 $"Proof check weakened: `{setting}` lowers {string.Join(", ", affected)} in {scope}. Remove it{(affected.Contains(RuleNotChecked) ? "" : ", or add dotnet_diagnostic.<ID>.severity = error for each of these IDs")}.",

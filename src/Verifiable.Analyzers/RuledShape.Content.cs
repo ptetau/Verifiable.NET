@@ -54,7 +54,7 @@ internal static partial class RuledShape
     private const string PastTheWalk = "past the walk";
 
     /// <summary>A walk that gave up names the type it started from, not the one it happened to be at.</summary>
-    private static string Told(ITypeSymbol start, string why) => why != PastTheWalk
+    private static string Told(ITypeSymbol start, string why) => !string.Equals(why, PastTheWalk, StringComparison.Ordinal)
         ? why
         : $"`{start.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}` holds more than can be read through (more than " +
             "256 types, or a type written with more than 64, as one that holds an ever larger type of itself is): hold less in it";
@@ -208,9 +208,7 @@ internal static partial class RuledShape
 
         if (type is { TypeKind: TypeKind.Class, IsSealed: false })
         {
-            return type.IsAbstract
-                ? WhyUnionCanChange(compilation, type, shown, visited, openArguments)
-                : $"{shown} is not sealed, so it may be a derived class that changes: write `sealed`";
+            return WhyUnsealedCanChange(compilation, type, shown, visited, openArguments);
         }
 
         if (!SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly))
@@ -225,9 +223,14 @@ internal static partial class RuledShape
     /// An <see langword="abstract"/> class holds what one of its cases holds. It is judged by them where nothing else can
     /// be one: a closed union, with <see langword="private"/> constructors and each derived class nested in it.
     /// </summary>
-    private static string? WhyUnionCanChange(Compilation compilation, INamedTypeSymbol type, string shown, HashSet<ITypeSymbol> visited,
+    private static string? WhyUnsealedCanChange(Compilation compilation, INamedTypeSymbol type, string shown, HashSet<ITypeSymbol> visited,
         bool openArguments)
     {
+        if (!type.IsAbstract)
+        {
+            return $"{shown} is not sealed, so it may be a derived class that changes: write `sealed`";
+        }
+
         if (!SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly))
         {
             return IsRecorded(type, FixedRecord) ? null : NotRecorded(shown);
