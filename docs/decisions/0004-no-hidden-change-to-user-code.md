@@ -68,4 +68,4 @@ Types with a rule are longer. A quick fix writes the form for most records.
 
 ## Status
 
-Partly built. The check, the quick fix and the samples are done, and `VER010` points out types that do not have the form. It is still a hint: the form is not required yet. The work is on [#366](https://github.com/ptetau/Verifiable.NET/issues/366).
+Partly built. The check, the quick fix and the samples are done, and the form is required: `VER010` is an error for a type with a proved rule whose constructor can skip the check (a warning in `[VerifiableCandidate]` code). The work is on [#366](https://github.com/ptetau/Verifiable.NET/issues/366).
