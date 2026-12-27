@@ -103,7 +103,43 @@ internal static partial class RuledShape
             return $"{shown} may be any implementation or object, a mutable one too: use an immutable type, such as `ImmutableArray<T>`";
         }
 
+        if (IsPastTheWalk(named, visited))
+        {
+            return $"`{named.Name}` is too large a type to read through, or holds an ever larger type of itself: hold a smaller type";
+        }
+
         return visited.Add(named) ? WhyNamedCanChange(compilation, named, shown, visited, openArguments) : null;
+    }
+
+    private const int MaxTypesWalked = 256;
+
+    private const int MaxTypeSize = 64;
+
+    /// <summary>
+    /// Where a walk over the types a value holds gives up, and takes the strict answer. A type such as
+    /// <c>Nest&lt;T&gt; { Nest&lt;Box&lt;T&gt;&gt; Next }</c> has no end of types, each larger than the one before.
+    /// </summary>
+    internal static bool IsPastTheWalk(ITypeSymbol type, HashSet<ITypeSymbol> visited) =>
+        visited.Count >= MaxTypesWalked || SizeUpTo(type, MaxTypeSize + 1) > MaxTypeSize;
+
+    /// <summary>The number of types written in <paramref name="type"/>, counted no further than <paramref name="limit"/>.</summary>
+    private static int SizeUpTo(ITypeSymbol type, int limit)
+    {
+        var size = 1;
+        for (var cur = type as INamedTypeSymbol; cur is not null; cur = cur.ContainingType)
+        {
+            foreach (var argument in cur.TypeArguments)
+            {
+                if (size >= limit)
+                {
+                    return size;
+                }
+
+                size += SizeUpTo(argument, limit - size);
+            }
+        }
+
+        return size;
     }
 
     /// <summary>
