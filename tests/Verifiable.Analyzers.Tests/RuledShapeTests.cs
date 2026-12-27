@@ -264,7 +264,7 @@ public partial class RuledShapeTests
             "var bag = new Bag { 1 }; var a = new Amount(bag); bag[0] = -1; return !a.Positive;", "mutable collection",
             Twin(isClass, "public Bag Items { get; }", "Items = new Bag(value);", extra: "public sealed record Bag(int N);")));
         Add("comparer", new(
-            Type($"public Amount(ImmutableHashSet<int> set) {{ Set = set; {Check} }} public ImmutableHashSet<int> Set {{ get; }} [Invariant(\"Has one.\")] public bool Positive => Set.Contains(1);",
+            Type($"[JsonConstructor] public Amount(ImmutableHashSet<int> set) {{ Set = set; {Check} }} public ImmutableHashSet<int> Set {{ get; }} [Invariant(\"Has one.\")] public bool Positive => Set.Contains(1);",
                 "public sealed class Loose : IEqualityComparer<int> { public bool Off; public bool Equals(int a, int b) => !Off && a == b; public int GetHashCode(int a) => a; }"),
             "var loose = new Loose(); var a = new Amount(ImmutableHashSet.Create<int>(loose, 1)); loose.Off = true; return !a.Positive;", "comparer",
             Twin(isClass, "public ImmutableHashSet<int> Set { get; }", "Set = ImmutableHashSet.Create(value);")));

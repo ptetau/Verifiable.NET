@@ -90,7 +90,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER007`](#ver007) | error | `UNCONSUMED OBLIGATION` and others | A `[MustConsume]` token dropped or used twice. |
 | [`VER008`](#ver008) | error (mostly opt-in) | `UNCHECKED BOUNDARY CALL` | The shell bypassed a port or gate, or code wrote an alias's `Value`, or verified code made a `default` alias value. |
 | [`VER009`](#ver009) | error | The facts a proof assumes where a member starts are not checked at run time | With `VerifiableRuntimeBoundaryChecks`, a proved member does not start with its generated entry guard, the guard cannot reach every part, or code runs before it; in any build, a guard call or file is not the generated one, a guard is called anywhere but first, or a file defines or undefines `VERIFIABLE_RUNTIME_CHECKS`. |
-| [`VER010`](#ver010) | info | A type's rule is not checked when unproved code builds the value | A `[Verifiable]` type with an `[Invariant]` rule has no constructor that checks it. |
+| [`VER010`](#ver010) | error or info | A type's rule is not checked when unproved code builds the value | A value of a `[Verifiable]` type with an `[Invariant]` rule can skip the rule (error), or only keeps the full check at entry (info). |
 | [`VER101`](#ver101) | error | `UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD` | Code or a contract the prover cannot model. |
 | [`VER102`](#ver102) | error | `PROOF FAILED` | Z3 found a counterexample. |
 | [`VER103`](#ver103) | error | `SOLVER COULD NOT DECIDE` | Z3 ran out of budget. |
@@ -300,9 +300,18 @@ The prover takes a member's leading guard call for a check that changes nothing,
 
 ### VER010
 
-**A type's rule is not checked when unproved code builds the value. Information.**
+**A type's rule is not checked when unproved code builds the value. Error.**
 
-Reported on a `[Verifiable]` class, struct or record with an `[Invariant]` rule that is a positional record, has a primary constructor, declares no constructor, or has a constructor that does not end with the [construction check](../guides/domain-types.md#construction-check). Proved code is held to the rule; a value that unproved code builds is not checked. Nothing fails to build. `[TypeAlias<T>]` types, which check their own constructor, and abstract types are not reported.
+Reported on a `[Verifiable]` class, struct or record with a proved `[Invariant]` rule when the type's own declaration or code lets a value skip the rule, or break it later. It is an **error** where one of these holds, and the message lists each one that does, with what to write:
+
+- the type is not `partial`, is file-local, or has its own member named `VerifiableEntry`, so the check cannot be written;
+- it declares no constructor, is a positional record or has a primary constructor, or a constructor does not end with the [construction check](../guides/domain-types.md#construction-check), can `return` before it, lets `this` out before it, or has no body to read;
+- it is a struct with no `public` `[JsonConstructor]` where System.Text.Json is referenced, or a struct that is not `readonly`, or a class that is not `sealed`, has a base class or has a finalizer;
+- a member the rule reads can be set after the check (`init`, `set`, `[JsonInclude]`, a write in a method, an event or a `ref` field) or holds content that can change, or code assigns `this` outside a constructor.
+
+It is a **warning** in a `[VerifiableCandidate]` type. Like each Verifiable error, it cannot be lowered or suppressed ([`VER107`](#ver107)); this holds for the information form too. `verifiable-query check` reports it.
+
+It is **information**, and nothing fails to build, where no line above holds and the type still keeps the full check at entry: for example a member no rule reads that can be set or can change (such a member stays free), or a rule that calls code that cannot be read. `[TypeAlias<T>]` types, which check their own constructor, and abstract types are not reported.
 
 ```csharp
 [Verifiable]

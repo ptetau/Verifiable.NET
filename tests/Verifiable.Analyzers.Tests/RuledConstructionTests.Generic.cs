@@ -39,7 +39,7 @@ public partial class RuledConstructionTests
         "return new Box<string>(\"a\", 2).N;", 2)]
     [InlineData("public static partial class Out<T> { public sealed partial record Box { public Box(T item, int n) { Item = item; N = n; VerifiableEntry.Built(this); } public T Item { get; } public int N { get; } [Invariant(\"x\")] public bool Ok() => N > 0; } }",
         "return new Out<Id>.Box(Id.From(2), 2).Item.Value;", 2)]
-    [InlineData("public readonly partial record struct Box<T> { public Box(T item, int n) { Item = item; N = n; VerifiableEntry.Built(this); } public T Item { get; } public int N { get; } [Invariant(\"x\")] public bool Ok => N > 0; }",
+    [InlineData("public readonly partial record struct Box<T> { [System.Text.Json.Serialization.JsonConstructor] public Box(T item, int n) { Item = item; N = n; VerifiableEntry.Built(this); } public T Item { get; } public int N { get; } [Invariant(\"x\")] public bool Ok => N > 0; }",
         "return new Box<int>(8, 2).Item;", 8)]
     [InlineData("public record Base<T>(T Item); public sealed record Box<T>(T Item, int N) : Base<T>(Item);", "return new Base<int>(3).Item + new Box<int>(4, 5).Item + new Box<int>(4, 5).N;", 12)]
     [InlineData("public sealed record Box<T> { " + Holds + " }", "return new Box<string>(null!).Item is null ? 1 : 2;", 1)]

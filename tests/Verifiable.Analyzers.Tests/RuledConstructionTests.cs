@@ -32,7 +32,7 @@ public partial class RuledConstructionTests
         [Verifiable]
         public readonly partial record struct Account
         {
-            public Account(Id id, int balance) { Key = id; Balance = balance; VerifiableEntry.Built(this); }
+            [System.Text.Json.Serialization.JsonConstructor] public Account(Id id, int balance) { Key = id; Balance = balance; VerifiableEntry.Built(this); }
             public Id Key { get; }
             public int Balance { get; }
             [Invariant("A balance is never negative.")] public bool Funded => Balance >= 0;
@@ -143,7 +143,7 @@ public partial class RuledConstructionTests
     [InlineData("public readonly partial record struct Box", "Inner", "default", "`Box.Part` keeps the `[Invariant]` rules of `Inner`")]
     [InlineData("public readonly partial record struct Box", "Inner?", "default(Inner)", "`Box.Part` keeps the `[Invariant]` rules of `Inner`")]
     [InlineData("public readonly partial record struct Box", "Inner?", "null", null)]
-    [InlineData("public readonly partial record struct Box", "Old", "new Old(-1)", "`Box.Part` keeps the `[Invariant]` rules of `Old`")]
+    [InlineData("public readonly partial record struct Box", "Old", "new Old(-1)", "Invariant 'Positive' failed on Old")]
     [InlineData("public readonly partial record struct Box", "Old", "new Old(1)", null)]
     public async Task TheRunTimeCheckAndTheProverRefuseTheSameParts(string declaration, string part, string value, string? refused)
     {
@@ -153,12 +153,12 @@ public partial class RuledConstructionTests
             [TypeAlias<int>("An id is positive.")]
             public readonly partial record struct Id { public static bool IsValid(int value) => value > 0; }
             [Verifiable] public sealed record Name(int Length);
-            [Verifiable] public readonly record struct Inner(int N) { [Invariant("Positive.")] public bool Positive => N > 0; }
-            [Verifiable] public sealed record Old(int N) { [Invariant("Positive.")] public bool Positive => N > 0; }
+            [Verifiable] public readonly partial record struct Inner { [System.Text.Json.Serialization.JsonConstructor] public Inner(int n) { N = n; VerifiableEntry.Built(this); } public int N { get; } [Invariant("Positive.")] public bool Positive => N > 0; }
+            [Verifiable] public sealed partial record Old { public Old(int n) { N = n; VerifiableEntry.Built(this); } public int N { get; } [Invariant("Positive.")] public bool Positive => N > 0; }
             [Verifiable]
             {{declaration}}
             {
-                public Box({{part}} part) { Part = part; VerifiableEntry.Built(this); }
+                [System.Text.Json.Serialization.JsonConstructor] public Box({{part}} part) { Part = part; VerifiableEntry.Built(this); }
                 public {{part}} Part { get; }
                 [Invariant("Always.")] public bool Ruled => true;
             }
@@ -403,7 +403,7 @@ public partial class RuledConstructionTests
     [InlineData("\"{\\\"Key\\\":1,\\\"Balance\\\":-1}\"")]
     public void SystemTextJson_Throws(string json)
     {
-        var source = Account.Replace("public Account(Id id, int balance)", "[System.Text.Json.Serialization.JsonConstructor] public Account(Id key, int balance)", StringComparison.Ordinal)
+        var source = Account.Replace("public Account(Id id, int balance)", "public Account(Id key, int balance)", StringComparison.Ordinal)
             .Replace("Key = id;", "Key = key;", StringComparison.Ordinal);
         AssertRefused(Run(source + Probe($"return System.Text.Json.JsonSerializer.Deserialize<Account>({json});")), "Funded", "never negative");
     }
@@ -632,7 +632,7 @@ public partial class RuledConstructionTests
             [Verifiable] public enum Color { Red = 1 }
             [TypeAlias<int>("An id is positive.")]
             public readonly partial record struct Id { public static bool IsValid(int value) => value > 0; }
-            [Verifiable] public readonly record struct Inner(int N) { [Invariant("Positive.")] public bool Positive => N > 0; }
+            [Verifiable] public readonly partial record struct Inner { [System.Text.Json.Serialization.JsonConstructor] public Inner(int n) { N = n; VerifiableEntry.Built(this); } public int N { get; } [Invariant("Positive.")] public bool Positive => N > 0; }
             [Verifiable] public sealed partial record Account
             {
                 public Account({{part}} part) { Part = part; VerifiableEntry.Built(this); }
