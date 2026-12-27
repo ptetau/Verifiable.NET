@@ -208,20 +208,30 @@ internal static partial class RuledShape
         pending.Push(start);
         while (pending.Count > 0)
         {
-            var definition = pending.Pop();
-            // .NET's own members give a type argument back no larger than a walk was given it.
-            if (CheckedCodeRules.IsFramework(definition))
-            {
-                continue;
-            }
-
-            foreach (var held in HeldTypes(definition))
+            foreach (var held in HeldTypes(pending.Pop()))
             {
                 AddFlows(held);
             }
         }
 
         return wrapping.Any(edge => Leads(flows, edge.To, edge.From));
+
+        void AddEdges(ITypeSymbol argument, ITypeSymbol into)
+        {
+            foreach (var from in ParametersIn(argument))
+            {
+                if (!flows.TryGetValue(from, out var targets))
+                {
+                    flows.Add(from, targets = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+                }
+
+                targets.Add(into);
+                if (argument is not ITypeParameterSymbol)
+                {
+                    wrapping.Add((from, into));
+                }
+            }
+        }
 
         void AddFlows(ITypeSymbol held)
         {
@@ -242,20 +252,7 @@ internal static partial class RuledShape
                 {
                     var argument = cur.TypeArguments[i];
                     var into = cur.OriginalDefinition.TypeParameters[i];
-                    foreach (var from in ParametersIn(argument))
-                    {
-                        if (!flows.TryGetValue(from, out var targets))
-                        {
-                            flows.Add(from, targets = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
-                        }
-
-                        targets.Add(into);
-                        if (argument is not ITypeParameterSymbol)
-                        {
-                            wrapping.Add((from, into));
-                        }
-                    }
-
+                    AddEdges(argument, into);
                     AddFlows(argument);
                 }
             }

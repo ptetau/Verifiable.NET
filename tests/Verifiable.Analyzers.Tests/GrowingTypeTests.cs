@@ -142,13 +142,14 @@ public class GrowingTypeTests
 
     /// <summary>
     /// Finite, and written with thousands of types at the bottom: each step doubles a pair, so a pair is met below larger
-    /// pairs. The second also has a small pair above the whole chain, of fewer types than those at the bottom.
+    /// pairs. The second also has a small pair above the whole chain, of fewer types than those at the bottom. The .NET
+    /// types at the bottom are there because what can grow is read through them too.
     /// </summary>
     public static TheoryData<string> DoublingFiniteTypes => new("S0<int>", "Pair<int, S0<int>>");
 
     private static string Doubling => Types +
         string.Join('\n', Enumerable.Range(0, 11).Select(i => $"public readonly record struct S{i}<T>(S{i + 1}<Pair<T, T>> Next);")) +
-        "\npublic readonly record struct S11<T>(T Value);\n";
+        "\npublic readonly record struct S11<T>(T Value, string Name, System.Collections.Immutable.ImmutableDictionary<string, int> Map);\n";
 
     [Theory]
     [MemberData(nameof(DoublingFiniteTypes))]
