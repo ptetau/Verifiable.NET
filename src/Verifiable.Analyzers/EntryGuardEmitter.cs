@@ -151,17 +151,17 @@ internal static partial class EntryGuardEmitter
         {
             if (cur.IsFileLocal)
             {
-                return $"`{cur.Name}` is file-local, so the generator cannot add the `{ClassName}` class to it from another file";
+                return $"`{cur.Name}` is file-local, so the generator cannot add the `{ClassName}` class to it from another file: remove `file`";
             }
 
             if (cur.GetMembers(ClassName).Any(m => m.Locations.Any(l => !VerifiableSymbolHelpers.IsEntryGuardOutput(l.SourceTree))))
             {
-                return $"`{cur.Name}` has its own member named `{ClassName}`, so the generator cannot add its class of that name";
+                return $"`{cur.Name}` has its own member named `{ClassName}`, so the generator cannot add its class of that name: rename that member";
             }
 
             if (cur.TypeKind is not (TypeKind.Class or TypeKind.Struct))
             {
-                return $"`{cur.Name}` is not a class, struct or record, so it cannot hold the generated `{ClassName}` class";
+                return $"`{cur.Name}` is not a class, struct or record, so it cannot hold the generated `{ClassName}` class: move the type out of it";
             }
 
             if (cur.DeclaringSyntaxReferences.IsDefaultOrEmpty ||

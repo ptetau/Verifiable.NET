@@ -47,6 +47,13 @@ public partial class RuledShapeTests
 
     private static readonly Dictionary<string, Row> Rows = BuildRows();
 
+    /// <summary>The rows whose reason only keeps the walk at entry, so that <c>VER010</c> is information: every other row is an error.</summary>
+    private static readonly HashSet<string> KeepsOnlyTheWalk = new(StringComparer.Ordinal)
+    {
+        "comparer", "foreach", "free member on default", "free part set by with", "mutable static", "serializable",
+        "static through an interface", "static whose content changes",
+    };
+
     private static Dictionary<string, Row> BuildRows()
     {
         var rows = new Dictionary<string, Row>(StringComparer.Ordinal);
@@ -400,7 +407,8 @@ public partial class RuledShapeTests
         {
             var reported = await bad.Compilation.WithAnalyzers([new RuledFormAnalyzer()]).GetAnalyzerDiagnosticsAsync();
             var diagnostic = Assert.Single(reported, d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).StartsWith("A value of `Amount`", StringComparison.Ordinal));
-            Assert.Equal(("VER010", DiagnosticSeverity.Info), (diagnostic.Id, diagnostic.Severity));
+            var level = KeepsOnlyTheWalk.Contains(name[..name.IndexOf('/', StringComparison.Ordinal)]) ? DiagnosticSeverity.Info : DiagnosticSeverity.Error;
+            Assert.Equal(("VER010", level), (diagnostic.Id, diagnostic.Severity));
             Assert.Contains(row.Reason, diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
         }
     }

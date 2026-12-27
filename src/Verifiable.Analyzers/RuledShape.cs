@@ -227,7 +227,7 @@ internal static partial class RuledShape
         if (!type.IsSealed)
         {
             reasons.Add(new ShapeReason(ShapeReasonKind.NotSealed,
-                "a derived class can add to it and change what the rule reads: write `sealed`", Refuses: true));
+                "a derived class can add to it and change what the rule reads: write `sealed`, and let a class that derives from it hold one instead", Refuses: true));
         }
 
         if (type.BaseType is { SpecialType: not SpecialType.System_Object } parent)

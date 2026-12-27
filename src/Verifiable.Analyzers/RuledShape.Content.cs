@@ -206,7 +206,8 @@ internal static partial class RuledShape
 
     private static string NotKnownUnchangeable(INamedTypeSymbol type, string shown)
     {
-        var fix = type is { IsValueType: true, IsReadOnly: false } ? ": hold the values in a `readonly` struct of your own" : "";
+        var fix = type is { IsValueType: true, IsReadOnly: false } ? ": hold the values in a `readonly` struct of your own"
+            : ": copy what you need of it into a `readonly` type of your own";
         return CheckedCodeRules.IsContracts(type)
             ? $"{shown} is a type of the contracts library with a setter: copy its values into a `readonly` type of your own"
             : $"{shown} is a .NET type not known to be unchangeable{fix}";
@@ -311,7 +312,7 @@ internal static partial class RuledShape
         {
             return IsUnchangeableContractsType(parent) || IsUnchangeableFrameworkType(parent)
                 ? null
-                : $"its base {shown} is a .NET type not known to be unchangeable";
+                : $"its base {shown} is a .NET type not known to be unchangeable: hold the values in the type itself, with no base class";
         }
 
         return IsRecorded(parent, FixedRecord) ? null : NotRecorded(shown);
@@ -327,7 +328,7 @@ internal static partial class RuledShape
         var shared = !type.IsValueType;
         if (shared && HoldsHiddenState(type))
         {
-            return $"{shown} holds state that can change";
+            return $"{shown} holds state that can change: remove its event, or the parameter its primary constructor captures";
         }
 
         foreach (var field in type.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic && !f.IsConst))

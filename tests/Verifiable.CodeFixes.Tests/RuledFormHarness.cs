@@ -193,7 +193,7 @@ internal static class RuledFormHarness
             foreach (var diagnostic in await compilation.WithAnalyzers([new RuledFormAnalyzer()]).GetAnalyzerDiagnosticsAsync().ConfigureAwait(false))
             {
                 reports++;
-                Assert.Equal(DiagnosticSeverity.Info, diagnostic.Severity);
+                Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
                 var actions = new List<CodeAction>();
                 await provider.RegisterCodeFixesAsync(new CodeFixContext(
                     solution.GetDocument(diagnostic.Location.SourceTree)!, diagnostic, (a, _) => actions.Add(a), CancellationToken.None)).ConfigureAwait(false);
