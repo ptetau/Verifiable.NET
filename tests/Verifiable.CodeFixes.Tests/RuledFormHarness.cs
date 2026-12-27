@@ -153,6 +153,14 @@ internal static class RuledFormHarness
         return (string)probe.GetMethod("Run")!.Invoke(obj: null, parameters: null)!;
     }
 
+    /// <summary>What VER010 says of the types of the last project.</summary>
+    internal static async Task<string> MessagesAsync(IReadOnlyList<Source> sources)
+    {
+        var compilation = Compile(sources)[^1].Compilation;
+        var reported = await compilation.WithAnalyzers([new RuledFormAnalyzer()]).GetAnalyzerDiagnosticsAsync().ConfigureAwait(false);
+        return string.Join('\n', reported.Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture)));
+    }
+
     /// <summary>The reports of VER010, and the sources after its first fix, or null when none is offered.</summary>
     internal static async Task<(int Reports, List<Source>? Fixed)> FixAsync(IReadOnlyList<Source> sources)
     {

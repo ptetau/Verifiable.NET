@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -17,7 +18,7 @@ internal static partial class RuledShape
         var alias = StorageAnalysis.TryGetConstrainedUnderlying(type, out var underlying, out _);
         if (alias && WhyContentCanChange(compilation, underlying!, NewTypeSet(), openArguments: true) is { } held)
         {
-            reasons.Add(ContentReason("Value", held, refuses: false));
+            reasons.Add(ContentReason("Value", underlying!, held, refuses: false));
         }
 
         for (var cur = type; cur is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) }; cur = cur.BaseType)
@@ -39,7 +40,7 @@ internal static partial class RuledShape
                 }
                 else if (WhyContentCanChange(compilation, field.Type, NewTypeSet(), openArguments: true) is { } why)
                 {
-                    reasons.Add(ContentReason(member.Name, why, reads.Names(member)));
+                    reasons.Add(ContentReason(member.Name, field.Type, why, reads.Names(member)));
                 }
             }
         }
@@ -47,8 +48,16 @@ internal static partial class RuledShape
 
     internal static bool IsAliasValue(ISymbol member) => string.Equals(member.Name, "Value", StringComparison.Ordinal);
 
-    private static ShapeReason ContentReason(string name, string why, bool refuses) =>
-        new ShapeReason(ShapeReasonKind.ContentCanChange, $"`{name}` can change after the check: {why}", refuses);
+    private static ShapeReason ContentReason(string name, ITypeSymbol type, string why, bool refuses) =>
+        new ShapeReason(ShapeReasonKind.ContentCanChange, $"`{name}` can change after the check: {Told(type, why)}", refuses);
+
+    private const string PastTheWalk = "past the walk";
+
+    /// <summary>A walk that gave up names the type it started from, not the one it happened to be at.</summary>
+    private static string Told(ITypeSymbol start, string why) => why != PastTheWalk
+        ? why
+        : $"`{start.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}` holds more than can be read through (more than " +
+            "256 types, or a type written with more than 64, as one that holds an ever larger type of itself is): hold less in it";
 
     private static void AddArgumentReasons(Compilation compilation, INamedTypeSymbol type, List<ShapeReason> reasons)
     {
@@ -59,7 +68,7 @@ internal static partial class RuledShape
                 if (WhyContentCanChange(compilation, argument, NewTypeSet(), openArguments: false) is { } why)
                 {
                     reasons.Add(new ShapeReason(ShapeReasonKind.TypeArgumentCanChange,
-                        $"a type argument can change after the check: {why}", Refuses: false));
+                        $"a type argument can change after the check: {Told(argument, why)}", Refuses: false));
                 }
             }
         }
@@ -111,7 +120,7 @@ internal static partial class RuledShape
     {
         if (IsPastTheWalk(type, visited))
         {
-            return $"`{type.Name}` is too large a type to read through, or holds an ever larger type of itself: hold a smaller type";
+            return PastTheWalk;
         }
 
         return visited.Add(type) ? WhyNamedCanChange(compilation, type, shown, visited, openArguments) : null;
@@ -199,7 +208,9 @@ internal static partial class RuledShape
 
         if (type is { TypeKind: TypeKind.Class, IsSealed: false })
         {
-            return $"{shown} is not sealed, so it may be a derived class that changes: write `sealed`";
+            return type.IsAbstract
+                ? WhyUnionCanChange(compilation, type, shown, visited, openArguments)
+                : $"{shown} is not sealed, so it may be a derived class that changes: write `sealed`";
         }
 
         if (!SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly))
@@ -209,6 +220,46 @@ internal static partial class RuledShape
 
         return WhyFieldsCanChange(compilation, type, shown, visited, openArguments);
     }
+
+    /// <summary>
+    /// An <see langword="abstract"/> class holds what one of its cases holds. It is judged by them where nothing else can
+    /// be one: a closed union, with <see langword="private"/> constructors and each derived class nested in it.
+    /// </summary>
+    private static string? WhyUnionCanChange(Compilation compilation, INamedTypeSymbol type, string shown, HashSet<ITypeSymbol> visited,
+        bool openArguments)
+    {
+        if (!SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly))
+        {
+            return IsRecorded(type, FixedRecord) ? null : NotRecorded(shown);
+        }
+
+        if (!IsClosedUnion(compilation, type))
+        {
+            return $"{shown} is abstract and not closed, so it may be a derived class that changes: give it a `private` constructor " +
+                "and declare each case as a `sealed` class nested in it";
+        }
+
+        var cases = type.GetTypeMembers().Where(t => SymbolEqualityComparer.Default.Equals(t.BaseType, type));
+        return cases.Select(c => WhyContentCanChange(compilation, c, visited, openArguments)).FirstOrDefault(why => why is not null) ??
+            WhyFieldsCanChange(compilation, type, shown, visited, openArguments);
+    }
+
+    // A record's own copy constructor is `protected`; a class that derives through it is found among the derived ones.
+    private static bool IsClosedUnion(Compilation compilation, INamedTypeSymbol type) =>
+        type.InstanceConstructors.All(c => c.DeclaredAccessibility == Accessibility.Private ||
+            c is { IsImplicitlyDeclared: true, Parameters.Length: 1 } && SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, type)) &&
+        DerivedFrom(compilation, type).All(d => SymbolEqualityComparer.Default.Equals(d.ContainingType, type.OriginalDefinition));
+
+    private static readonly ConditionalWeakTable<Compilation, ILookup<ISymbol?, INamedTypeSymbol>> Derived = new();
+
+    /// <summary>The classes of this compilation that derive from <paramref name="type"/> directly.</summary>
+    private static IEnumerable<INamedTypeSymbol> DerivedFrom(Compilation compilation, INamedTypeSymbol type) =>
+        Derived.GetValue(compilation, c => TypesIn(c.Assembly.GlobalNamespace)
+            .ToLookup(t => (ISymbol?)t.BaseType?.OriginalDefinition, SymbolEqualityComparer.Default))[type.OriginalDefinition];
+
+    private static IEnumerable<INamedTypeSymbol> TypesIn(INamespaceOrTypeSymbol scope) =>
+        scope.GetMembers().OfType<INamespaceOrTypeSymbol>()
+            .SelectMany(member => member is INamedTypeSymbol type ? TypesIn(type).Prepend(type) : TypesIn(member));
 
     private static string NotKnownUnchangeable(INamedTypeSymbol type, string shown)
     {

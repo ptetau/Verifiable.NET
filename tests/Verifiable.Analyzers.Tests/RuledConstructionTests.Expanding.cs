@@ -43,6 +43,6 @@ public partial class RuledConstructionTests
         var reported = await compilation.WithAnalyzers([new RuledFormAnalyzer()]).GetAnalyzerDiagnosticsAsync();
 
         var message = Assert.Single(reported, d => string.Equals(d.Id, "VER010", StringComparison.Ordinal)).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains("too large a type to read through", message, StringComparison.Ordinal);
+        Assert.Contains("holds more than can be read through", message, StringComparison.Ordinal);
     }
 }

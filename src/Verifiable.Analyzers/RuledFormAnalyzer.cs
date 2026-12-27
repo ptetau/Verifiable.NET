@@ -65,9 +65,26 @@ public sealed class RuledFormAnalyzer : DiagnosticAnalyzer
             : "";
         var message = $"A value of `{type.Name}` can exist that breaks its `[Invariant]` rule, since unproved code can build or change " +
             $"it without the check: {string.Join("; ", reasons.Select(r => r.Text))}.{partial}" +
-            (severity == DiagnosticSeverity.Warning ? "" : " (A quick fix writes the constructor where it is safe to.)");
+            (severity == DiagnosticSeverity.Error && HasAQuickFix(type, reasons) ? " (A quick fix writes this where it cannot change what the code does.)" : "");
         ctx.ReportDiagnostic(Diagnostic.Create(VerifiableDescriptors.RuleNotCheckedWhenBuilt, declaration.Identifier.GetLocation(), severity,
             additionalLocations: null, properties: null, message));
+    }
+
+    /// <summary>
+    /// Whether <c>RuledFormCodeFixProvider</c> writes what every one of <paramref name="reasons"/> asks. It never does for
+    /// a class with a base. It rewrites a positional record; to a constructor the type declares it only adds the check.
+    /// </summary>
+    private static bool HasAQuickFix(INamedTypeSymbol type, ImmutableArray<ShapeReason> reasons)
+    {
+        if (type.BaseType is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) })
+        {
+            return false;
+        }
+
+        var positional = type.IsRecord && reasons.Any(r => r.Kind == ShapeReasonKind.PositionalConstructor);
+        return reasons.All(r => r.Kind is ShapeReasonKind.NoTrailingCheck or ShapeReasonKind.NotSealed ||
+            positional && r.Kind is ShapeReasonKind.PositionalConstructor or ShapeReasonKind.ReadMemberSettable or
+                ShapeReasonKind.StructWithoutJsonConstructor);
     }
 
     /// <summary>What <c>VER010</c> says of <paramref name="type"/>: its shape, and why no check can be written in it.</summary>

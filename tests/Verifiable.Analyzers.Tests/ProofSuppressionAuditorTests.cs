@@ -634,6 +634,20 @@ public sealed class ProofSuppressionAuditorTests
         Assert.Contains($"dotnet_diagnostic.{id}.severity = warning", FirstLine(Assert.Single(Audits(editorConfig))));
     }
 
+    // #366: `VER010` set to error would raise its information form too, so the advice is only to remove the setting.
+    [Theory]
+    [InlineData(".editorconfig", "root = true\n[*.cs]\ndotnet_diagnostic.VER010.severity = none\n")]
+    [InlineData(".globalconfig", "is_global = true\ndotnet_diagnostic.VER010.severity = none\n")]
+    [InlineData(".globalconfig", "is_global = true\ndotnet_analyzer_diagnostic.category-Verifiable.Gatekeeper.severity = none\n")]
+    public async Task TheAdviceForVer010_IsNotToSetItToError(string file, string config)
+    {
+        var audit = Assert.Single(Audits(await RunAsync(FailingProof, configs: [(file, config)])));
+        var advice = audit.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains("Remove", advice, StringComparison.Ordinal);
+        Assert.DoesNotContain("VER010.severity = error", advice, StringComparison.Ordinal);
+        Assert.DoesNotContain("set it to", advice, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ACategorySettingForTheGatekeeper_IsReported()
     {
