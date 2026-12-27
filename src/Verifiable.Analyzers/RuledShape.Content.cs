@@ -137,9 +137,77 @@ internal static partial class RuledShape
     internal static bool IsPastTheWalk(ITypeSymbol type, HashSet<ITypeSymbol> visited) =>
         visited.Count >= MaxTypesWalked || SizeUpTo(type, MaxTypeSize + 1) > MaxTypeSize;
 
+    /// <summary>How far the sizes of two types are counted to compare them.</summary>
+    private const int ComparedSize = 4 * MaxTypesWalked;
+
+    /// <summary>
+    /// Whether a walk that follows <paramref name="type"/> below the types of <paramref name="path"/> is to stop, because
+    /// the type grows as it nests: it is larger than the same type higher on the path, and is written with more than
+    /// <see cref="MaxTypeSize"/> types, or is one more such type than <see cref="MaxTypesWalked"/> (<paramref name="larger"/>
+    /// counts them). A finite type that does not grow is followed however deep it is.
+    /// </summary>
+    internal static bool GrowsPastTheWalk(ITypeSymbol type, IEnumerable<ITypeSymbol> path, ref int larger)
+    {
+        var size = SizeUpTo(type, ComparedSize);
+        return path.Any(above => SymbolEqualityComparer.Default.Equals(above.OriginalDefinition, type.OriginalDefinition) &&
+                (size >= ComparedSize || SizeUpTo(above, size) < size)) &&
+            (size > MaxTypeSize || ++larger > MaxTypesWalked);
+    }
+
+    /// <summary>
+    /// What to say where <see cref="GrowsPastTheWalk"/> stopped a walk: the member that makes the type grow, found among
+    /// the types of <paramref name="path"/>, and what to declare instead (decision 0003).
+    /// </summary>
+    internal static string ToldOfGrowth(ITypeSymbol type, IEnumerable<ITypeSymbol> path)
+    {
+        var definitions = new HashSet<ITypeSymbol>(path.Append(type).Select(t => t.OriginalDefinition), SymbolEqualityComparer.Default);
+        var member = definitions.SelectMany(d => d.GetMembers()).FirstOrDefault(m => !m.IsStatic && !m.IsImplicitlyDeclared &&
+            DeclaredOf(m) is { } declared && Wraps(declared, definitions));
+        const string endless = "a type that grows each time it nests, so it has no last type to read";
+        if (member is null)
+        {
+            return $"`{type.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}` holds {endless}: hold a type that does not grow";
+        }
+
+        var holder = member.ContainingType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        return $"`{holder}.{member.Name}` is declared `{DeclaredOf(member)!.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}`, " +
+            $"{endless}: declare `{member.Name}` with the type parameters themselves, not with a type built from them, such as `{holder}?`";
+    }
+
+    // A library shows no backing field, so a property stands for what it stores.
+    private static ITypeSymbol? DeclaredOf(ISymbol member) => member switch
+    {
+        IFieldSymbol { IsConst: false } field => field.Type,
+        IPropertySymbol property => property.Type,
+        _ => null,
+    };
+
+    /// <summary>Whether <paramref name="declared"/> gives one of <paramref name="definitions"/> a type built from a type parameter.</summary>
+    private static bool Wraps(ITypeSymbol declared, HashSet<ITypeSymbol> definitions) => declared switch
+    {
+        IArrayTypeSymbol array => Wraps(array.ElementType, definitions),
+        INamedTypeSymbol named => (definitions.Contains(named.OriginalDefinition) &&
+                named.TypeArguments.Any(a => a is not ITypeParameterSymbol && MentionsAParameter(a))) ||
+            named.TypeArguments.Any(a => Wraps(a, definitions)),
+        _ => false,
+    };
+
+    private static bool MentionsAParameter(ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => true,
+        IArrayTypeSymbol array => MentionsAParameter(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.Any(MentionsAParameter),
+        _ => false,
+    };
+
     /// <summary>The number of types written in <paramref name="type"/>, counted no further than <paramref name="limit"/>.</summary>
     private static int SizeUpTo(ITypeSymbol type, int limit)
     {
+        if (type is IArrayTypeSymbol array)
+        {
+            return limit <= 1 ? 1 : 1 + SizeUpTo(array.ElementType, limit - 1);
+        }
+
         var size = 1;
         for (var cur = type as INamedTypeSymbol; cur is not null; cur = cur.ContainingType)
         {
