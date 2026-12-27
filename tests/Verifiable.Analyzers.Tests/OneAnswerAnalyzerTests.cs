@@ -182,4 +182,26 @@ public sealed class OneAnswerAnalyzerTests
         Assert.DoesNotContain(diagnostics, d => d.Id == "VER410");
         Assert.Single(diagnostics, d => d.Id == "VER411");
     }
+
+    /// <summary>#366: a finite result type that holds one wide argument is not one that grows, so its gap stays proven.</summary>
+    [Fact]
+    public async Task OptionOn_AWideFiniteResultWithTwoAnswersIsOpen()
+    {
+        var deep = Enumerable.Range(0, 65).Aggregate("int", (inner, _) => $"Box<{inner}>");
+        var diagnostics = await RunAsync($$"""
+            #nullable enable
+            using Verifiable.Contracts;
+            public sealed record Box<T>(T Item);
+            public sealed record Holder({{deep}}? Deep, int N);
+            [Verifiable] public static class Rates
+            {
+                public static Box<Holder> Weak()
+                {
+                    Spec.Ensures<Box<Holder>>(r => r.Item.N > 0, "Positive.");
+                    return new Box<Holder>(new Holder(null, 1));
+                }
+            }
+            """, "true");
+        Assert.Single(diagnostics, d => d.Id == "VER410");
+    }
 }

@@ -93,10 +93,13 @@ public class GrowingTypeTests
             }
             """), "VER210", member);
 
-    /// <summary>A library's struct whose property gives a larger one is a type that compiles: its default is judged, and the walk ends.</summary>
+    /// <summary>
+    /// A library's struct whose property gives a larger one is a type that compiles. The walk over its parts ends, and a
+    /// walk that stopped cannot say there is no alias further on, so the default is refused (decision 0007).
+    /// </summary>
     [Fact]
-    public async Task ADefaultOfALibraryStructThatGrows_Ends() =>
-        Assert.DoesNotContain(await Build("""
+    public async Task ADefaultOfALibraryStructThatGrows_IsRefused() =>
+        Assert.Single(await Build("""
             using Verifiable.Contracts;
             [Verifiable] public static class Use
             {
@@ -109,7 +112,132 @@ public class GrowingTypeTests
             """, new CorpusLibrary("Lib", IsChecked: true, AsSource: false, """
             public sealed record Wrap<T>(T Item);
             public readonly struct Deep<T> { public Deep<Wrap<T>> Deeper => default; }
-            """)), d => d.Id.StartsWith("VER", StringComparison.Ordinal));
+            """)), d => string.Equals(d.Id, "VER008", StringComparison.Ordinal));
+
+    /// <summary>A small part seen first is no ancestor of the large one that follows: the alias in it is still found.</summary>
+    [Theory]
+    [InlineData("public static int Read() { var made = default({0}); return 0; }")]
+    [InlineData("public static int Read() { var made = new {0}(); return 0; }")]
+    [InlineData("public static {0} Kept;")]
+    [InlineData("public static int Take({0} value = default) => 0; public static int Read() => Take();")]
+    public async Task ADefaultThatHoldsAnAliasBehindAWideType_IsRefused(string member)
+    {
+        var big = Enumerable.Range(0, 33).Aggregate("N", (inner, _) => $"P<int, {inner}>");
+        var written = member.Replace("{0}", $"P<P<int, int>, {big}>", StringComparison.Ordinal);
+        var reported = await Build($$"""
+            using Verifiable.Contracts;
+            public readonly record struct P<TLeft, TRight>(TLeft Left, TRight Right);
+            [TypeAlias<int>("Positive.")]
+            public readonly partial record struct N
+            {
+                public static bool IsValid(int value) => value > 0;
+            }
+            [Verifiable] public static class Use
+            {
+                {{written}}
+            }
+            """);
+        Assert.Contains(reported, d => string.Equals(d.Id, "VER008", StringComparison.Ordinal));
+    }
+
+    private static string DeepBox(int depth) => Enumerable.Range(0, depth).Aggregate("int", (inner, _) => $"Box<{inner}>");
+
+    public static TheoryData<string> WideFiniteTypes => new(DeepBox(65), "(" + string.Join(", ", Enumerable.Repeat("int", 70)) + ")");
+
+    /// <summary>One wide argument below a small type of the same definition is no growth: nothing repeats it.</summary>
+    [Theory]
+    [MemberData(nameof(WideFiniteTypes))]
+    public async Task AWideFiniteType_IsProved(string wide) =>
+        AssertClean(await Build(Types + $$"""
+            public sealed record Holder({{wide}} Deep);
+            [Verifiable] public static class Use
+            {
+                public static int Read(Box<Holder> value)
+                {
+                    Spec.Ensures<int>(r => r == 0, "Zero.");
+                    return 0;
+                }
+            }
+            """));
+
+    /// <summary>No wide tuple here: a port carries no tuple of more than 7 parts, whatever is around it.</summary>
+    [Fact]
+    public async Task ADeepFiniteType_CrossesAPort() =>
+        AssertClean(await Build(Types + $$"""
+            public sealed record Holder({{DeepBox(65)}} Deep);
+            public static partial class Door
+            {
+                [InboundPort] public static int Take(Box<Holder> value) => 0;
+            }
+            """));
+
+    [Theory]
+    [MemberData(nameof(WideFiniteTypes))]
+    public async Task AWideFiniteType_HasAnEntryGuard(string wide) =>
+        AssertClean(await Build(Types + $$"""
+            public sealed record Holder({{wide}} Deep);
+            [Verifiable] public static partial class Use
+            {
+                public static int Read(Box<Holder> value)
+                {
+                    VerifiableEntry.Read(value);
+                    return 0;
+                }
+            }
+            """, CorpusWorker.RuntimeChecked));
+
+    /// <summary>
+    /// The limit: a type met below 16 smaller ones of its definition, and written with more than 64 types, is taken to grow.
+    /// A finite chain of 16 types has at most 15 above its last, and one of 17 has 16.
+    /// </summary>
+    [Theory]
+    [InlineData(16, false)]
+    [InlineData(17, true)]
+    public async Task AFiniteChainOfLargerTypes_IsRefusedOnlyPastTheLimit(int length, bool refused)
+    {
+        var steps = string.Join('\n', Enumerable.Range(0, length).Select(i =>
+            $"public sealed record S{i}(Pad<S{i + 1}, {DeepBox(70 + i)}>? Next);"));
+        var reported = await Build(Types + steps + $$"""
+
+            public sealed record S{{length}}(int N);
+            public sealed record Pad<TNext, TPad>(TNext? Next);
+            [Verifiable] public static class Use
+            {
+                public static int Read(S0 value) => 0;
+            }
+            """);
+        Assert.Equal(refused, reported.Any(d => d.Message.Contains(Marker, StringComparison.Ordinal)));
+    }
+
+    /// <summary>Walks that go on after a refusal end too, however many ways the type forks.</summary>
+    [Theory]
+    [InlineData("Many<int>")]
+    [InlineData("Eight<int>")]
+    public async Task AGuardAndAPortOverAForkingType_End(string type)
+    {
+        const string forking = """
+            public sealed record Many<T>(Many<Box<T>>? A, Many<Pair<T, int>>? B, Many<Pair<int, T>>? C, Many<T[]>? D, Many<(T, int)>? E);
+            public sealed record Tup<T1, T2, T3, T4>(T1? A);
+            public sealed record Eight<T>(Eight<Tup<T, T, T, T>>? Next);
+
+            """;
+        var reported = await Build(Types + forking + $$"""
+            [Verifiable] public static partial class Use
+            {
+                public static int Read({{type}} value)
+                {
+                    VerifiableEntry.Read(value);
+                    return 0;
+                }
+            }
+            public static partial class Door
+            {
+                [InboundPort] public static int Take({{type}} value) => 0;
+            }
+            """, CorpusWorker.RuntimeChecked);
+        AssertRefused(reported, "VER009", type[..type.IndexOf('<', StringComparison.Ordinal)]);
+        AssertRefused(reported, "VER210", type[..type.IndexOf('<', StringComparison.Ordinal)]);
+    }
 
     [Fact]
     public async Task RecursiveAndDeepTypes_AreNotRefused()
@@ -134,6 +262,9 @@ public class GrowingTypeTests
     }
 
     private const string Marker = "grows each time it nests";
+
+    private static void AssertClean(IReadOnlyList<DiagInfo> reported) =>
+        Assert.True(!reported.Any(d => d.Id is "VER009" or "VER101" or "VER210" || d.Message.Contains(Marker, StringComparison.Ordinal)), string.Join('\n', reported.Where(d => d.Severity > 1).Select(d => d.Id + " " + d.Message)));
 
     private static void AssertRefused(IReadOnlyList<DiagInfo> reported, string id, string member)
     {

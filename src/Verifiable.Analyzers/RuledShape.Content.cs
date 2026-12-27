@@ -141,17 +141,48 @@ internal static partial class RuledShape
     private const int ComparedSize = 4 * MaxTypesWalked;
 
     /// <summary>
-    /// Whether a walk that follows <paramref name="type"/> below the types of <paramref name="path"/> is to stop, because
-    /// the type grows as it nests: it is larger than the same type higher on the path, and is written with more than
-    /// <see cref="MaxTypeSize"/> types, or is one more such type than <see cref="MaxTypesWalked"/> (<paramref name="larger"/>
-    /// counts them). A finite type that does not grow is followed however deep it is.
+    /// How many sizes of one definition a type must be larger than, on its path, to be taken as growing. A type that grows
+    /// gets a new one each time it comes round; one wide argument below a small type gives a single one.
     /// </summary>
-    internal static bool GrowsPastTheWalk(ITypeSymbol type, IEnumerable<ITypeSymbol> path, ref int larger)
+    private const int LargerInARow = 16;
+
+    /// <summary>What a walk's count holds once it has refused a type: from then on one smaller type above is enough.</summary>
+    private const int FoundGrowth = int.MaxValue;
+
+    /// <summary>
+    /// Whether a walk that follows <paramref name="type"/> below the types of <paramref name="ancestors"/> is to stop,
+    /// because the type grows as it nests: they hold <see cref="LargerInARow"/> smaller sizes of its definition, and it is
+    /// written with more than <see cref="MaxTypeSize"/> types, or is one more such type than <see cref="MaxTypesWalked"/>
+    /// (<paramref name="larger"/> counts them). A type written with <see cref="ComparedSize"/> types needs only one smaller
+    /// type above it, since sizes are compared no further. Only the types that hold it may be given, not others the walk has
+    /// read. A finite type is followed however deep it is.
+    /// </summary>
+    internal static bool GrowsPastTheWalk(ITypeSymbol type, IEnumerable<ITypeSymbol> ancestors, ref int larger)
     {
         var size = SizeUpTo(type, ComparedSize);
-        return path.Any(above => SymbolEqualityComparer.Default.Equals(above.OriginalDefinition, type.OriginalDefinition) &&
-                (size >= ComparedSize || SizeUpTo(above, size) < size)) &&
-            (size > MaxTypeSize || ++larger > MaxTypesWalked);
+        var smaller = new HashSet<int>();
+        foreach (var above in ancestors.Where(a => SymbolEqualityComparer.Default.Equals(a.OriginalDefinition, type.OriginalDefinition)))
+        {
+            var sizeAbove = SizeUpTo(above, size);
+            if (size >= ComparedSize || sizeAbove < size)
+            {
+                smaller.Add(sizeAbove);
+            }
+        }
+
+        // After a refusal, a walk that goes on ends each further branch of a forking type at once.
+        if (smaller.Count == 0 || larger == FoundGrowth)
+        {
+            return smaller.Count > 0;
+        }
+
+        if (smaller.Count < (size >= ComparedSize ? 1 : LargerInARow) || (size <= MaxTypeSize && ++larger <= MaxTypesWalked))
+        {
+            return false;
+        }
+
+        larger = FoundGrowth;
+        return true;
     }
 
     /// <summary>

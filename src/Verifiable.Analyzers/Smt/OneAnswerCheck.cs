@@ -294,6 +294,7 @@ internal static class OneAnswerCheck
     private static bool HoldsCollection(ITypeSymbol type)
     {
         var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var ancestors = new Stack<ITypeSymbol>();
         var larger = 0;
         return Holds(type);
 
@@ -305,10 +306,12 @@ internal static class OneAnswerCheck
             // A name match makes this advisory check stricter, never looser, so it need not be .NET's (#250).
             if (named.OriginalDefinition.ContainingNamespace?.ToDisplayString() is "System.Collections.Immutable" or "System.Collections.Generic") return true;
             // A type that grows as it nests has no last part (#366): it may hold one, the strict answer.
-            if (RuledShape.GrowsPastTheWalk(named, seen, ref larger)) return true;
-            if (named.TypeArguments.Any(Holds)) return true;
-            return named.TypeKind is TypeKind.Class or TypeKind.Struct &&
-                   named.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic).Any(f => Holds(f.Type));
+            if (RuledShape.GrowsPastTheWalk(named, ancestors, ref larger)) return true;
+            ancestors.Push(named);
+            var holds = named.TypeArguments.Any(Holds) || (named.TypeKind is TypeKind.Class or TypeKind.Struct &&
+                named.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic).Any(f => Holds(f.Type)));
+            ancestors.Pop();
+            return holds;
         }
     }
 

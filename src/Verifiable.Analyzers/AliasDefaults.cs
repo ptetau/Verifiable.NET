@@ -144,16 +144,29 @@ internal static class AliasDefaults
     private static bool HoldsAlias(ITypeSymbol type)
     {
         var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var ancestors = new Stack<ITypeSymbol>();
         var larger = 0;
         return Holds(type);
 
-        // A struct that grows as it nests has no last part (#366). The walk stops: each larger type has the same members.
         bool Holds(ITypeSymbol part) =>
             IsAlias(part) ||
             (part is INamedTypeSymbol { IsValueType: true, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T } named &&
-             Enters(named) && PartTypes(named).Any(Holds));
+             visited.Add(named) && HoldsInPart(named));
 
-        bool Enters(INamedTypeSymbol named) => visited.Add(named) && !RuledShape.GrowsPastTheWalk(named, visited, ref larger);
+        // A struct that grows as it nests has no last part (#366). Where the walk stops, it cannot say that no alias is
+        // further on, so the answer is the strict one: it holds one (decision 0007).
+        bool HoldsInPart(INamedTypeSymbol named)
+        {
+            if (RuledShape.GrowsPastTheWalk(named, ancestors, ref larger))
+            {
+                return true;
+            }
+
+            ancestors.Push(named);
+            var holds = PartTypes(named).Any(Holds);
+            ancestors.Pop();
+            return holds;
+        }
     }
 
     /// <summary>
