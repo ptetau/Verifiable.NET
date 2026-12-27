@@ -208,7 +208,7 @@ internal static partial class RuledShape
     private static void AddDeclarationReasons(Compilation compilation, INamedTypeSymbol type, List<ShapeReason> reasons,
         CancellationToken cancellationToken)
     {
-        if (type.GetMembers().OfType<IMethodSymbol>().Any(m => m.MethodKind == MethodKind.Destructor))
+        if (HasFinalizer(type))
         {
             reasons.Add(new ShapeReason(ShapeReasonKind.Finalizer,
                 "its finalizer runs on a value whose check failed, and can keep it: remove the finalizer", Refuses: true));
@@ -238,6 +238,9 @@ internal static partial class RuledShape
         }
     }
 
+    private static bool HasFinalizer(INamedTypeSymbol type) =>
+        type.GetMembers().OfType<IMethodSymbol>().Any(m => m.MethodKind == MethodKind.Destructor);
+
     /// <summary>
     /// Why the check of <paramref name="type"/> does not stand for what its base classes are, or null when it does: each is
     /// an <see langword="abstract"/> class of this compilation that stores nothing and never lets <see langword="this"/> out
@@ -252,6 +255,12 @@ internal static partial class RuledShape
             {
                 return $"its base class `{cur.Name}` is of another assembly, so what it holds and runs is not known: " +
                     $"hold the values in `{type.Name}` itself, with no base class";
+            }
+
+            if (HasFinalizer(cur))
+            {
+                return $"its base class `{cur.Name}` has a finalizer, which runs on a value whose check failed, and can keep it: " +
+                    $"remove the finalizer from `{cur.Name}`";
             }
 
             if (!cur.IsAbstract)

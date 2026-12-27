@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
+using Verifiable.Contracts;
 using Xunit;
 
 namespace Verifiable.Analyzers.Tests;
@@ -89,7 +90,28 @@ public partial class RuledConstructionTests
         },
     };
 
+    private const string Generic = "[Verifiable] public abstract partial record U<V> { private U() { } public sealed record A(V Item) : U<V>; }\n";
+
+    private const string Money = "public abstract record Id;\n[Verifiable] public sealed partial record T : Id " + Members;
+
+    // The finalizer of a base runs on a case whose check failed too. A case is judged by the union's own construction.
+    public static TheoryData<string, string, string> More() => new()
+    {
+        { "public abstract record Id { ~Id() { } }\n[Verifiable] public sealed partial record T : Id " + Members, "remove the finalizer from `Id`", Money },
+        { "public abstract record Root { ~Root() { } }\npublic abstract record Id : Root;\n[Verifiable] public sealed partial record T : Id " + Members, "remove the finalizer from `Root`", Money },
+        {
+            "[Verifiable] public abstract partial record U { private U() { } public sealed record A<V>(V Item) : U; }\n" + Holder("U"),
+            "put the type parameters on the union itself", Generic + Holder("U<int>")
+        },
+        {
+            "[Verifiable] public abstract partial record U<V> { private U() { } public sealed record A(V Item) : U<int>; }\n" + Holder("U<int>"),
+            "put the type parameters on the union itself", Generic + Holder("U<int>")
+        },
+        { Generic + Holder("U<System.Collections.Generic.List<int>>"), "mutable collection", Generic + Holder("U<System.Collections.Immutable.ImmutableList<int>>") },
+    };
+
     [Theory]
+    [MemberData(nameof(More))]
     [MemberData(nameof(Bases))]
     public async Task EachWayOutOfABaseOrAUnion_Builds(string broken, string says, string builds)
     {
@@ -113,6 +135,52 @@ public partial class RuledConstructionTests
         var reported = await Form(broken + "\n" + Holder(part));
         Assert.Contains(reported, d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains(says, StringComparison.Ordinal));
         Assert.Equal("", await Errors("#nullable enable\nusing Verifiable.Contracts;\n" + with + "\n" + Holder(instead, rule)));
+    }
+
+    // A library records that a union cannot change only where it judged it by its cases, so its consumer refuses the others.
+    [Theory]
+    [InlineData("[Verifiable] public abstract record U { private U() { } public sealed record A(int N) : U; }", "U", false)]
+    [InlineData("[Verifiable] public abstract record U<V> { private U() { } public sealed record A(V Item) : U<V>; }", "U<int>", false)]
+    [InlineData("[Verifiable] public abstract record U { private U() { } public sealed record A<V>(V Item) : U; }", "U", true)]
+    [InlineData("[Verifiable] public abstract record U<V> { private U() { } public sealed record A(V Item) : U<int>; }", "U<int>", true)]
+    public async Task ALibrarysUnion_IsRecordedFixedByTheSameRule(string union, string part, bool refused)
+    {
+        var library = await Image("#nullable enable\nusing Verifiable.Contracts;\n" + union);
+        var (errors, _) = await Check("#nullable enable\nusing Verifiable.Contracts;\n" + Holder(part), libraries: MetadataReference.CreateFromImage(library));
+        Assert.Equal(refused, errors.Contains("did not record that it cannot change", StringComparison.Ordinal));
+    }
+
+    // The finalizer keeps a case whose check failed, so an entry still has to ask it the rule (#366).
+    [Fact]
+    public void ACaseKeptByABasesFinalizer_IsStoppedAtTheEntry()
+    {
+        const string source = """
+            using System;
+            using System.Runtime.CompilerServices;
+            using Verifiable.Contracts;
+            public static class Keep { public static Usd? It; }
+            public abstract record Money { ~Money() { if (this is Usd u) Keep.It = u; } }
+            public sealed partial record Usd : Money
+            {
+                public Usd(int n) { N = n; VerifiableEntry.Built(this); }
+                public int N { get; }
+                [Verifiable, Invariant("positive")] public bool Ok() => N > 0;
+            }
+            [Verifiable] public static partial class Use { public static int Get(Usd u) { VerifiableEntry.Get(u); return u.N; } }
+            public static class Probe
+            {
+                [MethodImpl(MethodImplOptions.NoInlining)]
+                private static void Make() { for (var i = 0; i < 100; i++) { try { new Usd(-1); } catch (ArgumentOutOfRangeException) { } } }
+                public static object? Run()
+                {
+                    Make();
+                    for (var i = 0; i < 10 && Keep.It is null; i++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
+                    return Keep.It is null ? "nothing kept" : Use.Get(Keep.It);
+                }
+            }
+            """;
+        var thrown = Assert.IsType<PreconditionViolationException>(RunWith(source, properties: null, "VERIFIABLE_RUNTIME_CHECKS"));
+        Assert.Contains("keeps the `[Invariant]` rules of `Usd`", thrown.Message, StringComparison.Ordinal);
     }
 
     // The forms of a union with a rule: on a case, on a part of another type, and with what a base only names.

@@ -70,9 +70,9 @@ public partial class RuledConstructionTests
     /// <summary>Runs <c>Probe.Run</c> of <paramref name="source"/>, built as a project with no option set.</summary>
     private static object? Run(string source) => RunWith(source, properties: null);
 
-    private static object? RunWith(string source, IReadOnlyDictionary<string, string>? properties)
+    private static object? RunWith(string source, IReadOnlyDictionary<string, string>? properties, params string[] symbols)
     {
-        var parse = new CSharpParseOptions(LanguageVersion.Preview);
+        var parse = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: symbols);
         var compilation = CSharpCompilation.Create(
             "Built",
             [CSharpSyntaxTree.ParseText(source, parse, path: "Built.cs")],

@@ -242,6 +242,14 @@ internal static partial class RuledShape
                 "and declare each case as a `sealed` class nested in it";
         }
 
+        // The cases are judged by the arguments of the union they are of, so each must have those and no other.
+        var union = type.OriginalDefinition;
+        if (DerivedFrom(compilation, type).FirstOrDefault(d => d.Arity > 0 || !SymbolEqualityComparer.Default.Equals(d.BaseType, union)) is { } own)
+        {
+            return $"{shown} has the case `{own.Name}`, which may hold a type the union does not name: put the type parameters on the union " +
+                $"itself, and derive each case from `{union.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}` with none of its own";
+        }
+
         var cases = type.GetTypeMembers().Where(t => SymbolEqualityComparer.Default.Equals(t.BaseType, type));
         return cases.Select(c => WhyContentCanChange(compilation, c, visited, openArguments)).FirstOrDefault(why => why is not null) ??
             WhyFieldsCanChange(compilation, type, shown, visited, openArguments);
