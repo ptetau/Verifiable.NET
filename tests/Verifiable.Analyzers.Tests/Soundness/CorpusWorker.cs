@@ -40,6 +40,9 @@ public sealed record WorkerResponse(DiagInfo[] Diagnostics, string? Error);
 /// </summary>
 internal static class CorpusWorker
 {
+    /// <summary>Every analyzer, on a build with the run-time entry checks on.</summary>
+    internal const string RuntimeChecked = "all+runtime";
+
     public static int Run()
     {
         var protocol = Console.Out;
@@ -51,11 +54,15 @@ internal static class CorpusWorker
             WorkerResponse response;
             try
             {
-                var analyzers = request.Analyzers == "default"
-                    ? CorpusRunner.Analyzers()
-                    : [(DiagnosticAnalyzer)new MisbehavingAnalyzer(request.Analyzers)];
+                var analyzers = request.Analyzers switch
+                {
+                    "default" => CorpusRunner.Analyzers(),
+                    "all" or RuntimeChecked => EveryAnalyzer(),
+                    _ => [(DiagnosticAnalyzer)new MisbehavingAnalyzer(request.Analyzers)],
+                };
                 var diagnostics = AnalyzerTestHarness.AnalyzeReportingSuppressedAsync(
-                    request.Source, analyzers, CancellationToken.None, request.References, CorpusLibraries.References(request.Libraries)).GetAwaiter().GetResult();
+                    request.Source, analyzers, CancellationToken.None, request.References, CorpusLibraries.References(request.Libraries),
+                    request.Analyzers == RuntimeChecked ? ["VERIFIABLE_RUNTIME_CHECKS"] : null).GetAwaiter().GetResult();
                 response = new WorkerResponse(diagnostics.Select(DiagInfo.From).ToArray(), null);
             }
             catch (Exception ex)
@@ -69,4 +76,11 @@ internal static class CorpusWorker
 
         return 0;
     }
+
+    /// <summary>Every analyzer of the package, as a build runs them.</summary>
+    private static DiagnosticAnalyzer[] EveryAnalyzer() =>
+        typeof(VerifiableGatekeeperAnalyzer).Assembly.GetTypes()
+            .Where(t => !t.IsAbstract && t.IsSubclassOf(typeof(DiagnosticAnalyzer)))
+            .Select(t => (DiagnosticAnalyzer)Activator.CreateInstance(t, nonPublic: true)!)
+            .ToArray();
 }

@@ -205,7 +205,8 @@ public sealed class EntryGuardAnalyzer : DiagnosticAnalyzer
             var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
             while (pending.Count > 0)
             {
-                if (pending.Pop() is not INamedTypeSymbol type || !seen.Add(type))
+                // Only for the hint: a walk past its bound names what it met so far (#366).
+                if (pending.Pop() is not INamedTypeSymbol type || RuledShape.IsPastTheWalk(type, seen) || !seen.Add(type))
                 {
                     continue;
                 }

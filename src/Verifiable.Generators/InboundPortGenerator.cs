@@ -10,9 +10,12 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 #if VERIFIABLE_ANALYZERS
 namespace Verifiable.Analyzers.GeneratorReplay;
 
+using Verifiable.Analyzers;
 using Verifiable.Generators;
 #else
 namespace Verifiable.Generators;
+
+using Verifiable.Analyzers;
 #endif
 
 /// <summary>
@@ -187,6 +190,33 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         public string Path { get; set; } = string.Empty;
 
         public List<string> Refusals { get; } = [];
+
+        private int _larger;
+
+        /// <summary>
+        /// Starts on the parts of <paramref name="type"/>: false where it is on the path, or grows as it nests and so has
+        /// no last gate (#366), which is refused.
+        /// </summary>
+        public bool Enters(INamedTypeSymbol type)
+        {
+            if (Visiting.Contains(type))
+            {
+                return false;
+            }
+
+            if (!RuledShape.GrowsPastTheWalk(type, Visiting, ref _larger))
+            {
+                return Visiting.Add(type);
+            }
+
+            var why = $"a port cannot carry it, so input would be lost or passed unchecked. {RuledShape.ToldOfGrowth(type, Visiting)}";
+            if (!Refusals.Contains(why))
+            {
+                Refusals.Add(why);
+            }
+
+            return false;
+        }
     }
 
     /// <summary>Where one value is marshaled: the raw expression, its field path, and the variable that takes it.</summary>
@@ -553,7 +583,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             var rawGlobal = GetRawGlobalName(nonNullNamed);
             var isClosedUnion = TypeRefHelper.TryGetClosedUnionCases(nonNullNamed, out var unionCases);
 
-            if (!walk.Gates.ContainsKey(nonNullGlobal) && walk.Visiting.Add(nonNullNamed))
+            if (!walk.Gates.ContainsKey(nonNullGlobal) && walk.Enters(nonNullNamed))
             {
                 try
                 {
@@ -915,7 +945,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
         foreach (var c in unionCases)
         {
             var caseGlobal = TypeRefHelper.ToAnnotatedName(c);
-            if (!walk.Gates.ContainsKey(caseGlobal) && walk.Visiting.Add(c))
+            if (!walk.Gates.ContainsKey(caseGlobal) && walk.Enters(c))
             {
                 var outer = walk.Path;
                 walk.Path = outer + "." + c.Name;
