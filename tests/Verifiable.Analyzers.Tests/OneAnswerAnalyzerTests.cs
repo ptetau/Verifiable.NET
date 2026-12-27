@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
@@ -187,7 +188,7 @@ public sealed class OneAnswerAnalyzerTests
     [Fact]
     public async Task OptionOn_ADoublingFiniteResultWithTwoAnswersIsOpen()
     {
-        var steps = string.Join('\n', Enumerable.Range(0, 11).Select(i => $"public readonly record struct S{i}<T>(S{i + 1}<P<T, T>> Next);"));
+        var steps = string.Join('\n', Enumerable.Range(0, 11).Select(i => string.Create(CultureInfo.InvariantCulture, $"public readonly record struct S{i}<T>(S{i + 1}<P<T, T>> Next);")));
         var diagnostics = await RunAsync($$"""
             #nullable enable
             using System;
@@ -205,8 +206,8 @@ public sealed class OneAnswerAnalyzerTests
                 }
             }
             """, "true");
-        Assert.DoesNotContain(diagnostics, d => d.Id == "VER411");
-        Assert.Single(diagnostics, d => d.Id == "VER410");
+        Assert.DoesNotContain(diagnostics, d => string.Equals(d.Id, "VER411", StringComparison.Ordinal));
+        Assert.Single(diagnostics, d => string.Equals(d.Id, "VER410", StringComparison.Ordinal));
     }
 
     /// <summary>#366: a finite result type that holds one wide argument is not one that grows, so its gap stays proven.</summary>

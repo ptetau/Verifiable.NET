@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Verifiable.Analyzers.Tests.Soundness;
@@ -148,7 +149,7 @@ public class GrowingTypeTests
     public static TheoryData<string> DoublingFiniteTypes => new("S0<int>", "Pair<int, S0<int>>");
 
     private static string Doubling => Types +
-        string.Join('\n', Enumerable.Range(0, 11).Select(i => $"public readonly record struct S{i}<T>(S{i + 1}<Pair<T, T>> Next);")) +
+        string.Join('\n', Enumerable.Range(0, 11).Select(i => string.Create(CultureInfo.InvariantCulture, $"public readonly record struct S{i}<T>(S{i + 1}<Pair<T, T>> Next);"))) +
         "\npublic readonly record struct S11<T>(T Value, string Name, System.Collections.Immutable.ImmutableDictionary<string, int> Map);\n";
 
     [Theory]
@@ -259,10 +260,10 @@ public class GrowingTypeTests
     public async Task ALongFiniteChainOfLargerTypes_IsNotRefused(int length)
     {
         var steps = string.Join('\n', Enumerable.Range(0, length).Select(i =>
-            $"public sealed record S{i}(Pad<S{i + 1}, {DeepBox(70 + i)}>? Next);"));
+            string.Create(CultureInfo.InvariantCulture, $"public sealed record S{i}(Pad<S{i + 1}, {DeepBox(70 + i)}>? Next);")));
         var reported = await Build(Types + steps + $$"""
 
-            public sealed record S{{length}}(int N);
+            public sealed record S{{length.ToString(CultureInfo.InvariantCulture)}}(int N);
             public sealed record Pad<TNext, TPad>(TNext? Next);
             [Verifiable] public static class Use
             {
@@ -305,7 +306,7 @@ public class GrowingTypeTests
     [Fact]
     public async Task RecursiveAndDeepTypes_AreNotRefused()
     {
-        var deep = string.Join('\n', Enumerable.Range(0, 300).Select(i => $"public sealed record D{i}(D{i + 1}? Next);"));
+        var deep = string.Join('\n', Enumerable.Range(0, 300).Select(i => string.Create(CultureInfo.InvariantCulture, $"public sealed record D{i}(D{i + 1}? Next);")));
         var wide = "(" + string.Join(", ", Enumerable.Repeat("int", 80)) + ")";
         var reported = await Build(Types + deep + $$"""
 

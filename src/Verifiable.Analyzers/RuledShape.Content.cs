@@ -178,7 +178,8 @@ internal static partial class RuledShape
             return smaller.Count > 0 && CanGrow(type, ancestors);
         }
 
-        if (smaller.Count < (size >= ComparedSize ? 1 : LargerInARow) || (size <= MaxTypeSize && ++larger <= MaxTypesWalked) || !CanGrow(type, ancestors))
+        var needed = size >= ComparedSize ? 1 : LargerInARow;
+        if (smaller.Count < needed || (size <= MaxTypeSize && ++larger <= MaxTypesWalked) || !CanGrow(type, ancestors))
         {
             return false;
         }
@@ -214,7 +215,7 @@ internal static partial class RuledShape
             }
         }
 
-        return wrapping.Any(edge => Leads(flows, edge.To, edge.From));
+        return wrapping.Exists(edge => Leads(flows, edge.To, edge.From));
 
         void AddEdges(ITypeSymbol argument, ITypeSymbol into)
         {
@@ -222,7 +223,8 @@ internal static partial class RuledShape
             {
                 if (!flows.TryGetValue(from, out var targets))
                 {
-                    flows.Add(from, targets = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+                    targets = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+                    flows.Add(from, targets);
                 }
 
                 targets.Add(into);
