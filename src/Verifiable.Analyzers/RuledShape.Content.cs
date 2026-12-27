@@ -45,7 +45,7 @@ internal static partial class RuledShape
         }
     }
 
-    private static bool IsAliasValue(ISymbol member) => string.Equals(member.Name, "Value", StringComparison.Ordinal);
+    internal static bool IsAliasValue(ISymbol member) => string.Equals(member.Name, "Value", StringComparison.Ordinal);
 
     private static ShapeReason ContentReason(string name, string why, bool refuses) =>
         new ShapeReason(ShapeReasonKind.ContentCanChange, $"`{name}` can change after the check: {why}", refuses);
@@ -146,7 +146,7 @@ internal static partial class RuledShape
         // The contracts library's types, and .NET's: only their type arguments, judged above, and which .NET type it is.
         if (ConstructionSets.IsTrusted(type, compilation))
         {
-            return CheckedCodeRules.IsContracts(type) || IsUnchangeableFrameworkType(type) ? null : NotKnownUnchangeable(type, shown);
+            return IsUnchangeableContractsType(type) || IsUnchangeableFrameworkType(type) ? null : NotKnownUnchangeable(type, shown);
         }
 
         // A variable that holds it can be changed by any code run on it, such as a method, `foreach` or `await`.
@@ -173,6 +173,35 @@ internal static partial class RuledShape
         var fix = type is { IsValueType: true, IsReadOnly: false } ? ": hold the values in a `readonly` struct of your own" : "";
         return $"{shown} is a .NET type not known to be unchangeable{fix}";
     }
+
+    /// <summary>
+    /// A type of the contracts library whose symbols show nothing to write: no property with a setter and no public field
+    /// that is not <see langword="readonly"/>, of its own or inherited.
+    /// </summary>
+    internal static bool IsUnchangeableContractsType(INamedTypeSymbol type)
+    {
+        if (!CheckedCodeRules.IsContracts(type))
+        {
+            return false;
+        }
+
+        for (var cur = type; cur is not null; cur = cur.BaseType)
+        {
+            if (cur.GetMembers().Any(IsWritable))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsWritable(ISymbol member) => !member.IsStatic && member switch
+    {
+        IPropertySymbol property => property.SetMethod is not null,
+        IFieldSymbol field => field is { IsReadOnly: false, IsConst: false, DeclaredAccessibility: Accessibility.Public },
+        _ => false,
+    };
 
     /// <summary>
     /// The .NET types that hold what they were given and no more: the immutable and frozen collections, and the <see langword="readonly"/> structs
@@ -236,7 +265,7 @@ internal static partial class RuledShape
 
         if (ConstructionSets.IsTrusted(parent, compilation))
         {
-            return CheckedCodeRules.IsContracts(parent) || IsUnchangeableFrameworkType(parent)
+            return IsUnchangeableContractsType(parent) || IsUnchangeableFrameworkType(parent)
                 ? null
                 : $"its base {shown} is a .NET type not known to be unchangeable";
         }

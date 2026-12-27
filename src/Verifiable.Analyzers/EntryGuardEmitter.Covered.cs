@@ -129,7 +129,8 @@ internal static partial class EntryGuardEmitter
 
             if (SmtTypeSystem.TryGetConstrainedUnderlying(named, out var underlying))
             {
-                return IsFixed(underlying!, visited);
+                return IsFixed(underlying!, visited) && AreFixed(StorageAnalysis.InstanceFields(named)
+                    .Where(f => !RuledShape.IsAliasValue(f.AssociatedSymbol ?? f)), visited);
             }
 
             return ConstructionSets.IsTrusted(named, compilation) ? IsFixedOfAnotherMaker(named, visited) : IsFixedOfThisAssembly(named, visited);
@@ -141,12 +142,14 @@ internal static partial class EntryGuardEmitter
 
         /// <summary>A type of .NET or of the contracts library: one that cannot change, with arguments that cannot be written.</summary>
         private bool IsFixedOfAnotherMaker(INamedTypeSymbol type, HashSet<ITypeSymbol> visited) =>
-            (CheckedCodeRules.IsContracts(type) || RuledShape.IsUnchangeableFrameworkType(type)) &&
+            (RuledShape.IsUnchangeableContractsType(type) || RuledShape.IsUnchangeableFrameworkType(type)) &&
             type.TypeArguments.All(a => IsFixed(a, visited));
 
         private bool IsFixedOfThisAssembly(INamedTypeSymbol type, HashSet<ITypeSymbol> visited) =>
-            IsAllThereIs(type) &&
-            StorageAnalysis.InstanceFields(type).All(f => IsSetByConstructorsOnly(f.ContainingType, f) && IsFixed(f.Type, visited));
+            IsAllThereIs(type) && AreFixed(StorageAnalysis.InstanceFields(type), visited);
+
+        private bool AreFixed(IEnumerable<IFieldSymbol> fields, HashSet<ITypeSymbol> visited) =>
+            fields.All(f => IsSetByConstructorsOnly(f.ContainingType, f) && IsFixed(f.Type, visited));
 
         /// <summary>Whether every field of a value of <paramref name="type"/> is seen here: none is of a derived type or another assembly.</summary>
         private bool IsAllThereIs(INamedTypeSymbol type) => IsOfThisAssembly(type) && IsNeverDerived(type) && HasNoForeignBase(type);

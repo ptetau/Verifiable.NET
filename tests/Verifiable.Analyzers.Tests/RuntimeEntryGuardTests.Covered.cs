@@ -522,6 +522,35 @@ public partial class RuntimeEntryGuardTests
         }
     }
 
+    /// <summary>A type of the contracts library with setters, and an alias with a member of its own, can still be written.</summary>
+    private static void AddWritable(Dictionary<string, Asked> rows)
+    {
+        const string raw = "Verifiable.Contracts.RawResult<int, string>";
+        const string made = "static T Leaked() { var raw = new " + raw + " { Value = 1 }; var h = new T(";
+        foreach (var (name, type, argument, read) in new[]
+        {
+            ("a raw result", raw, "raw", "X.Value"),
+            ("a raw result in a tuple", "(" + raw + ", int)", "(raw, 1)", "X.Item1.Value"),
+            ("a raw result in a record", "Wrapper", "new Wrapper(raw)", "X.Raw.Value"),
+        })
+        {
+            rows.Add($"a part that is {name}", new(
+                "public sealed record Wrapper { public Wrapper(" + raw + " raw) { Raw = raw; } public " + raw + " Raw { get; } }\n" +
+                "/*walk*/[Verifiable] public sealed partial record T { public T(" + type + " x) { X = x; VerifiableEntry.Built(this); } public " + type + " X { get; } " +
+                "[Invariant(\"Not zero.\")] public bool Present() { VerifiableEntry.Present(this); return " + read + " != 0; } }\n",
+                "T", "Leaked()", "`t` keeps the `[Invariant]` rules of `T`", made + argument + "); raw.Value = 0; return h; }"));
+        }
+
+        rows.Add("an alias with a member of its own that can be set", new(
+            "public sealed record Part { public int N { get; init; } = 1; }\n" +
+            "[TypeAlias<int>(\"Any.\")] public readonly partial record struct Wrapped { public static bool IsValid(int v) => true; public Part? Held { get; init; } }\n" +
+            "public static class Ext { public static Action<Part>? Hook; extension(Part part) { public int Seen { set => Hook?.Invoke(part); } } }\n" +
+            "/*walk*/[Verifiable] public sealed partial record T { public T(Wrapped x) { X = x; VerifiableEntry.Built(this); } public Wrapped X { get; } " +
+            "[Invariant(\"Above zero.\")] public bool Present() { VerifiableEntry.Present(this); return X.Held!.N > 0; } }\n",
+            "T", "Leaked()", "`t` keeps the `[Invariant]` rules of `T`",
+            "static T Leaked() { T? h = null; Ext.Hook = p => h ??= new T(new Wrapped(1) with { Held = p }); _ = new Part { Seen = 0, N = -1 }; return h!; }"));
+    }
+
     private const string HoldsPart = "/*walk*/[Verifiable] public sealed partial record T { public T(Part x) { X = x; VerifiableEntry.Built(this); } public Part X { get; } " +
         "[Invariant(\"Above zero.\")] public bool Above() => X.N > 0; }\n";
 
@@ -534,6 +563,7 @@ public partial class RuntimeEntryGuardTests
         AddCalls(rows);
         AddCallers(rows);
         AddCompared(rows);
+        AddWritable(rows);
         return rows;
     }
 
@@ -936,6 +966,22 @@ public partial class RuntimeEntryGuardTests
             .Replace("if (!w.Enter(", "global::Probe.Steps++; if (!w.Enter(", StringComparison.Ordinal);
         var tree = CSharpSyntaxTree.ParseText(SourceText.From(counted, System.Text.Encoding.UTF8), (CSharpParseOptions)guard.Options, guard.FilePath);
         return Load(Emit(compilation.ReplaceSyntaxTree(guard, tree)))();
+    }
+
+    /// <summary>A part of a type parameter may be anything, so the rule of the receiver is run again.</summary>
+    [Fact]
+    public void Covered_ARuleOverATypeParameter_IsStillAsked()
+    {
+        const string source = "using Verifiable.Contracts;\npublic class Base { public int N { get; init; } = 1; }\n" +
+            "[Verifiable] public sealed partial class Holder<T> where T : Base { public Holder(T item) { VerifiableEntry.Constructor(item); Item = item; VerifiableEntry.Built(this); } " +
+            "public T Item { get; } [Invariant(\"Above zero.\")] public bool Present() { VerifiableEntry.Present(this); return Item.N > 0; } " +
+            "public int Read() { VerifiableEntry.Read(this); return Item.N; } }\n";
+        var compilation = Compile(source, Symbol);
+
+        AssertPasses(compilation, "Holder`1");
+        var guard = string.Concat(GuardFiles(compilation));
+
+        Assert.True(guard.Split("v.Present()").Length > 2, guard);
     }
 
     /// <summary>
