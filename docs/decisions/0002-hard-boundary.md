@@ -77,7 +77,7 @@ Reflection, `Unsafe`, and projects that do not load the Verifiable analyzers. Fo
 
 Not built yet. Today the rule is `VER008`, and it is off unless a project sets `VerifiableEnforceInboundBoundary`. Before it becomes the default:
 
-- it must stop reporting values that were already checked. On the samples it gives about 250 reports today, and 6 are real;
+- it must stop reporting values that were already checked. On the samples it gives 448 reports on 246 lines today, and 7 are real;
 - ports must carry a `Result` ([0012](0012-ports-carry-result.md));
 - every report must show the way forward ([0003](0003-fix-forward.md));
 - the explicit constructor form must be required ([0004](0004-no-hidden-change-to-user-code.md)).

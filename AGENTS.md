@@ -75,6 +75,7 @@ Exit codes are the same on every command (`0`=proved, `1`=refuted, `2`=undecided
 2. Fix `VER001`–`VER006` warnings mechanically (manually or via `Verifiable.CodeFixes`):
    - `VER004` -> use the code fix for eligible eager reads in private methods; move per-item clock reads or GUID allocations to the calling shell without changing how often they run
    - `VER001`/`VER002` -> freeze to `readonly record struct` / `Immutable*` + `with`
+   - `VER010` (a type with an `[Invariant]`) -> explicit constructor ending in `VerifiableEntry.Built(this);`, get-only members for what the rule reads, `new` instead of `with` on them (`verifiable-query fix --rule VER010 --apply` writes it where safe; [migration note](docs/guides/domain-types.md#migrating-a-positional-record))
    - `VER006`/`VER005` -> split pure logic via Sandwich I/O and replace `throw` with `Result<T, TError>`
 3. Promote `[VerifiableCandidate]` -> `[Verifiable]` at the highest appropriate level (`[assembly: Verifiable]` or class/struct level; opt out boundary types/methods with `[Unverifiable]`). Push invariants into `[TypeAlias<T>("why")]` / `[Refined<T>("why")]` (`public static bool IsValid(...)`), add `[Invariant("why")]` bool methods/properties, and attach `Spec.Requires(..., "why")` / `Spec.Ensures<T>(..., "why")` / `Spec.LoopInvariant(..., "why")` / `Spec.Decreases(..., "why")` for Z3 verification.
 4. Keep I/O boundaries safe by exposing `[InboundPort]` and wiring `[MustConsume]` obligation tokens across UI -> API -> DB.

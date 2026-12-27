@@ -184,7 +184,7 @@ Off (the default), the guards and the `Spec.Requires` calls carry `[Conditional(
 - members the compiler declares (a record's `Equals`, a default constructor), and members the Verifiable generators write (`MapTo`, `[Dated]` dispatchers), which cannot start with a guard;
 - a primary constructor: it has no body, so one whose member initializers or base-constructor arguments rely on a fact is `VER009` (write an explicit constructor);
 - a value whose type the guard cannot name or whose field it cannot read, and a primary-constructor parameter a class keeps: `VER009` names them;
-- a record built by `new` or `with` in code that is not verified is not checked where it is built, only where it reaches a proved member (`VER008` reports where it is built).
+- an `[Invariant]` type is checked where it is built by its own [construction check](domain-types.md#construction-check), in every build, not by the guard. A `default` of a ruled struct skips that check and is caught only where it reaches a proved member.
 
 ## Enforce the boundary: `VER008`
 
