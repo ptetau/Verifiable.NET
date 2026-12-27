@@ -114,7 +114,7 @@ public partial class RuledShapeTests
             new(ShapeReasonKind.Finalizer, Refuses: true, Class($"{Ctor} {Value} ~Amount() {{ }} {Rule}")),
             new(ShapeReasonKind.StructNotReadOnly, Refuses: true, Struct($"{Ctor} {Value} {Rule}", "public partial record struct Amount")),
             new(ShapeReasonKind.NotSealed, Refuses: true, Class($"{Ctor} {Value} {Rule}", "public partial record Amount")),
-            new(ShapeReasonKind.BaseClass, Refuses: true, "public abstract record Base;" + Class($"{Ctor} {Value} {Rule}", "public sealed partial record Amount : Base")),
+            new(ShapeReasonKind.BaseClass, Refuses: true, "public abstract record Base { public int Seen { get; } }" + Class($"{Ctor} {Value} {Rule}", "public sealed partial record Amount : Base")),
             new(ShapeReasonKind.NoConstructor, Refuses: true, Class($"public int Value => 1; {Rule}")),
             new(ShapeReasonKind.UnreadableConstructor, Refuses: true, Class($"public extern Amount(int value); {Value} {Rule}")),
             new(ShapeReasonKind.PositionalConstructor, Refuses: true, Class(Rule, "public sealed partial record Amount(int Value)")),

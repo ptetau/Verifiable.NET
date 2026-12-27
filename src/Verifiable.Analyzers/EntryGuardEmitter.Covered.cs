@@ -122,6 +122,11 @@ internal static partial class EntryGuardEmitter
                 return false;
             }
 
+            if (RuledShape.IsPastTheWalk(named, visited))
+            {
+                return false;
+            }
+
             if (!visited.Add(named))
             {
                 return true;

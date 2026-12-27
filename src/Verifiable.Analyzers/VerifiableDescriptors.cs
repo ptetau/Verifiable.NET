@@ -110,7 +110,7 @@ internal static class VerifiableDescriptors
         title: "A type's rule is not checked when unproved code builds the value",
         messageFormat: "{0}",
         category: GatekeeperCategory,
-        defaultSeverity: DiagnosticSeverity.Info,
+        defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor InvalidContractExpression = new(

@@ -196,7 +196,7 @@ internal static partial class RuledShape
         CancellationToken cancellationToken)
     {
         AddRuleReasons(compilation, type, reasons);
-        AddDeclarationReasons(type, reasons);
+        AddDeclarationReasons(compilation, type, reasons, cancellationToken);
         AddConstructorReasons(compilation, type, reasons, cancellationToken);
         var reads = Read(compilation, type, cancellationToken);
         AddReadReasons(reads, reasons);
@@ -205,9 +205,10 @@ internal static partial class RuledShape
         AddContentReasons(compilation, type, reads, reasons);
     }
 
-    private static void AddDeclarationReasons(INamedTypeSymbol type, List<ShapeReason> reasons)
+    private static void AddDeclarationReasons(Compilation compilation, INamedTypeSymbol type, List<ShapeReason> reasons,
+        CancellationToken cancellationToken)
     {
-        if (type.GetMembers().OfType<IMethodSymbol>().Any(m => m.MethodKind == MethodKind.Destructor))
+        if (HasFinalizer(type))
         {
             reasons.Add(new ShapeReason(ShapeReasonKind.Finalizer,
                 "its finalizer runs on a value whose check failed, and can keep it: remove the finalizer", Refuses: true));
@@ -227,13 +228,56 @@ internal static partial class RuledShape
         if (!type.IsSealed)
         {
             reasons.Add(new ShapeReason(ShapeReasonKind.NotSealed,
-                "a derived class can add to it and change what the rule reads: write `sealed`", Refuses: true));
+                "a derived class can add to it and change what the rule reads: write `sealed`, and let a class that derives from it hold one instead", Refuses: true));
         }
 
-        if (type.BaseType is { SpecialType: not SpecialType.System_Object } parent)
+        if (type.BaseType is { SpecialType: not SpecialType.System_Object } parent &&
+            WhyBaseIsNotCovered(compilation, type, parent, cancellationToken) is { } why)
         {
-            reasons.Add(new ShapeReason(ShapeReasonKind.BaseClass,
-                $"its base class `{parent.Name}` runs code and holds state the check does not cover: move the members into `{type.Name}`", Refuses: true));
+            reasons.Add(new ShapeReason(ShapeReasonKind.BaseClass, why, Refuses: true));
         }
+    }
+
+    private static bool HasFinalizer(INamedTypeSymbol type) =>
+        type.GetMembers().OfType<IMethodSymbol>().Any(m => m.MethodKind == MethodKind.Destructor);
+
+    /// <summary>
+    /// Why the check of <paramref name="type"/> does not stand for what its base classes are, or null when it does: each is
+    /// an <see langword="abstract"/> class of this compilation that stores nothing and never lets <see langword="this"/> out
+    /// before it is finished, as the base of a union's case. Their rules are run by the check like the type's own.
+    /// </summary>
+    private static string? WhyBaseIsNotCovered(Compilation compilation, INamedTypeSymbol type, INamedTypeSymbol parent,
+        CancellationToken cancellationToken)
+    {
+        for (var cur = parent; cur is { SpecialType: not SpecialType.System_Object }; cur = cur.BaseType)
+        {
+            if (!SymbolEqualityComparer.Default.Equals(cur.ContainingAssembly, compilation.Assembly))
+            {
+                return $"its base class `{cur.Name}` is of another assembly, so what it holds and runs is not known: " +
+                    $"hold the values in `{type.Name}` itself, with no base class";
+            }
+
+            if (HasFinalizer(cur))
+            {
+                return $"its base class `{cur.Name}` has a finalizer, which runs on a value whose check failed, and can keep it: " +
+                    $"remove the finalizer from `{cur.Name}`";
+            }
+
+            if (!cur.IsAbstract)
+            {
+                return $"its base class `{cur.Name}` can be built on its own, where no check runs: make it `abstract`";
+            }
+
+            if (HoldsHiddenState(cur) || cur.GetMembers().OfType<IFieldSymbol>().Any(f => !f.IsStatic))
+            {
+                return $"its base class `{cur.Name}` stores what the check of `{type.Name}` does not cover: declare it in each class " +
+                    "that derives from it, with the rule that reads it. An `abstract` property in the base lets code read it there, " +
+                    "though proved code cannot yet `new` such a class";
+            }
+        }
+
+        return WhereItselfIsLetOut(compilation, parent.OriginalDefinition, cancellationToken) is { } where
+            ? $"its base class lets `this` out before it has finished (in `{where}`): until then, pass `this` to nothing"
+            : null;
     }
 }

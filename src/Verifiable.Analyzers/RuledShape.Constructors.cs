@@ -373,9 +373,13 @@ internal static partial class RuledShape
         };
     }
 
-    /// <summary>A property whose accessors only store and read a value: none has a body, in either part of a partial one.</summary>
+    /// <summary>
+    /// A property whose accessors only store and read a value: none has a body, in either part of a partial one. An
+    /// <see langword="override"/> counts where it stores what a sealed type's <see langword="abstract"/> base only names.
+    /// </summary>
     private static bool IsAutoProperty(IPropertySymbol property) =>
-        property is { IsVirtual: false, IsOverride: false, IsAbstract: false, IsExtern: false, DeclaringSyntaxReferences.IsEmpty: false } &&
+        property is { IsVirtual: false, IsAbstract: false, IsExtern: false, DeclaringSyntaxReferences.IsEmpty: false } &&
+        (!property.IsOverride || property is { ContainingType.IsSealed: true, OverriddenProperty.IsAbstract: true }) &&
         !CheckedCodeRules.IsPartialMember(property) &&
         property.DeclaringSyntaxReferences.All(r => r.GetSyntax() is PropertyDeclarationSyntax declaration && CheckedCodeRules.IsAutoPropertyDeclaration(declaration));
 }

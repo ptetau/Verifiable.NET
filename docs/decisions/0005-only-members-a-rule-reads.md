@@ -57,4 +57,4 @@ The analyzer must work out what a rule reads, through helpers too. When it canno
 
 ## Status
 
-Partly built. The analyzer finds what a rule reads, and it reports setters on those members as a hint (`VER010`). It becomes an error together with [0004](0004-no-hidden-change-to-user-code.md).
+Partly built. The analyzer finds what a rule reads, and `VER010` is an error for a setter on those members, since [0004](0004-no-hidden-change-to-user-code.md) is required. A member that no rule reads is at most information there.
