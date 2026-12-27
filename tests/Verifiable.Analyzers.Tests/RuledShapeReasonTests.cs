@@ -84,6 +84,22 @@ public partial class RuledShapeTests
         Assert.Empty(ShapeOf(named.Compilation).Reasons);
     }
 
+    /// <summary>A type argument that is not fixed yet may be anything, so the shape of the constructed type says so.</summary>
+    [Theory]
+    [InlineData("public class Use<TItem> { public Amount<TItem>? Held; }", "Use`1", true)]
+    [InlineData("public class Use { public Amount<int>? Held; }", "Use", false)]
+    public void ATypeArgumentThatIsATypeParameterMayChange(string use, string holder, bool said)
+    {
+        var compiled = Compile(
+            $"[Verifiable] public sealed partial record Amount<T> {{ public Amount(T item) {{ Item = item; {Check} }} public T Item {{ get; }} " +
+            "[Invariant(\"Any.\")] public bool Positive => true; } " + use);
+        var held = compiled.Compilation.GetTypeByMetadataName(holder)!.GetMembers("Held").OfType<IFieldSymbol>().Single().Type;
+
+        var reasons = RuledShape.Of(compiled.Compilation, (INamedTypeSymbol)held.WithNullableAnnotation(NullableAnnotation.NotAnnotated), CancellationToken.None).Reasons;
+
+        Assert.Equal(said, reasons.Any(r => r.Kind == ShapeReasonKind.TypeArgumentCanChange));
+    }
+
     private sealed record Kept(ShapeReasonKind Kind, bool Refuses, string Source, string? Referenced = null);
 
     private static readonly Dictionary<string, Kept> Kinds = BuildKinds();

@@ -266,10 +266,13 @@ public class TermTypePartsTests
                 public static int Pass() { Spec.Ensures<int>(r => r == 7, "x"); Square? s = null; (Square A, int B) t = (new Square(1), 0); (t.A, t.B) = (s!, 1); return Lib.TRead(t); }
                 public static int Store() { Spec.Ensures<int>(r => r == 7, "x"); Square? s = null; (Square A, int B) t = (new Square(1), 0); (t.A, t.B) = (s!, 1); return 7; }
                 public static int FromTuple((Square? A, int B) u) { Spec.Ensures<int>(r => r == 7, "x"); (Square A, int B) t = (new Square(1), 0); (t.A, t.B) = u!; return Lib.TRead(t); }
+                public static int NotWritten((System.Collections.Generic.IReadOnlyList<int>? A, int B) u, System.Collections.Generic.IReadOnlyList<int> x) { Spec.Ensures<int>(r => r == 7, "x"); (System.Collections.Generic.IReadOnlyList<int> A, int B) t = (x, 0); (t.A, t.B) = u; return 7; }
                 public static int Nested() { Spec.Ensures<int>(r => r == 7, "x"); (Box<Square> A, int B) t = (new Box<Square>(new Square(1)), 0); (t.A, t.B) = (new Box<Square?>(null)!, 1); return Lib.TBoxRead(t); }
             """);
         AssertRejected(diags, ["App.Pass", "App.Store", "App.FromTuple", "App.Nested"]);
         AssertPartRefuted(diags, ["App.Nested"]);
+        // No expression is written for a part of `u`, so nothing rules out a null: the goal is set, and refuted.
+        Assert.Contains(diags, d => string.Equals(d.Id, "VER102", StringComparison.Ordinal) && d.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("App.NotWritten fails", StringComparison.Ordinal));
     }
 
     /// <summary>
