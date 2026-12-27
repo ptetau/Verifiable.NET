@@ -248,7 +248,7 @@ internal static class OneAnswerCheck
                         "The two results differ, but the model of a dictionary or set does not tie its Count to its keys, so the two may not both exist; check the witness by hand.",
                         input, v1, v2);
                 }
-                if (HoldsCollection(method.ReturnType, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)))
+                if (HoldsCollection(method.ReturnType))
                 {
                     // The solver's model of a collection carries state nobody can observe (what an array holds for a
                     // key that is not in the dictionary), so two results can differ only there. Not reported as a proven gap.
@@ -284,23 +284,35 @@ internal static class OneAnswerCheck
     private static bool IsSequenceOfPlainItems(ITypeSymbol type) =>
         ImmutableDefinition(type) is "System.Collections.Immutable.ImmutableArray<T>" or "System.Collections.Immutable.ImmutableList<T>" or
             "System.Collections.Immutable.ImmutableStack<T>" or "System.Collections.Immutable.ImmutableQueue<T>" &&
-        !HoldsCollection(((INamedTypeSymbol)type).TypeArguments[0], new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+        !HoldsCollection(((INamedTypeSymbol)type).TypeArguments[0]);
 
     private static bool IsMapOrSet(ITypeSymbol type) =>
         ImmutableDefinition(type) is "System.Collections.Immutable.ImmutableDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableHashSet<T>" or
             "System.Collections.Immutable.ImmutableSortedDictionary<TKey, TValue>" or "System.Collections.Immutable.ImmutableSortedSet<T>";
 
     /// <summary>Whether a value of <paramref name="type"/> contains an immutable collection, through records, tuples and type arguments.</summary>
-    private static bool HoldsCollection(ITypeSymbol type, HashSet<ITypeSymbol> seen)
+    private static bool HoldsCollection(ITypeSymbol type)
     {
-        if (!seen.Add(type)) return false;
-        if (type is IArrayTypeSymbol) return true;
-        if (type is not INamedTypeSymbol named) return false;
-        // A name match makes this advisory check stricter, never looser, so it need not be .NET's (#250).
-        if (named.OriginalDefinition.ContainingNamespace?.ToDisplayString() is "System.Collections.Immutable" or "System.Collections.Generic") return true;
-        if (named.TypeArguments.Any(a => HoldsCollection(a, seen))) return true;
-        return named.TypeKind is TypeKind.Class or TypeKind.Struct &&
-               named.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic).Any(f => HoldsCollection(f.Type, seen));
+        var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var ancestors = new Stack<ITypeSymbol>();
+        var larger = 0;
+        return Holds(type);
+
+        bool Holds(ITypeSymbol part)
+        {
+            if (!seen.Add(part)) return false;
+            if (part is IArrayTypeSymbol) return true;
+            if (part is not INamedTypeSymbol named) return false;
+            // A name match makes this advisory check stricter, never looser, so it need not be .NET's (#250).
+            if (named.OriginalDefinition.ContainingNamespace?.ToDisplayString() is "System.Collections.Immutable" or "System.Collections.Generic") return true;
+            // A type that grows as it nests has no last part (#366): it may hold one, the strict answer.
+            if (RuledShape.GrowsPastTheWalk(named, ancestors, ref larger)) return true;
+            ancestors.Push(named);
+            var holds = named.TypeArguments.Any(Holds) || (named.TypeKind is TypeKind.Class or TypeKind.Struct &&
+                named.GetMembers().OfType<IFieldSymbol>().Where(f => !f.IsStatic).Any(f => Holds(f.Type)));
+            ancestors.Pop();
+            return holds;
+        }
     }
 
     private sealed record ProofOutcomeView(IReadOnlyList<ProofObligation> Obligations, IReadOnlyList<string> Errors);

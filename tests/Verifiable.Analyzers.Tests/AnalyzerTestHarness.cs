@@ -265,9 +265,10 @@ internal static class AnalyzerTestHarness
         DiagnosticAnalyzer[] analyzers,
         System.Threading.CancellationToken cancellationToken,
         IEnumerable<string>? referencePaths = null,
-        IEnumerable<MetadataReference>? extraReferences = null)
+        IEnumerable<MetadataReference>? extraReferences = null,
+        IEnumerable<string>? symbols = null)
     {
-        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview, preprocessorSymbols: symbols);
         var syntaxTree = CSharpSyntaxTree.ParseText(source, parseOptions, path: "TestInput.cs");
         var compilation = CSharpCompilation.Create(
             "AnalyzerTestAssembly",

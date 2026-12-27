@@ -137,9 +137,240 @@ internal static partial class RuledShape
     internal static bool IsPastTheWalk(ITypeSymbol type, HashSet<ITypeSymbol> visited) =>
         visited.Count >= MaxTypesWalked || SizeUpTo(type, MaxTypeSize + 1) > MaxTypeSize;
 
+    /// <summary>How far the sizes of two types are counted to compare them.</summary>
+    private const int ComparedSize = 4 * MaxTypesWalked;
+
+    /// <summary>
+    /// How many sizes of one definition a type must be larger than, on its path, to be taken as growing. A type that grows
+    /// gets a new one each time it comes round; one wide argument below a small type gives a single one.
+    /// </summary>
+    private const int LargerInARow = 16;
+
+    /// <summary>What a walk's count holds once it has refused a type: from then on one smaller type above is enough.</summary>
+    private const int FoundGrowth = int.MaxValue;
+
+    /// <summary>
+    /// Whether a walk that follows <paramref name="type"/> below the types of <paramref name="ancestors"/> is to stop,
+    /// because the type grows as it nests: they hold <see cref="LargerInARow"/> smaller sizes of its definition, and it is
+    /// written with more than <see cref="MaxTypeSize"/> types, or is one more such type than <see cref="MaxTypesWalked"/>
+    /// (<paramref name="larger"/> counts them). A type written with <see cref="ComparedSize"/> types needs only one smaller
+    /// type above it, since sizes are compared no further. Only the types that hold it may be given, not others the walk has
+    /// read. Those sizes only say when to look: a walk stops only where <see cref="CanGrow"/> says so too, so a finite
+    /// type is followed however deep or large it is. Below a type that can grow the walk will be refused whatever it
+    /// meets, so it stops at the sizes alone, and does not first read every part of a large finite type there.
+    /// </summary>
+    internal static bool GrowsPastTheWalk(ITypeSymbol type, IEnumerable<ITypeSymbol> ancestors, ref int larger)
+    {
+        var size = SizeUpTo(type, ComparedSize);
+        var smaller = new HashSet<int>();
+        foreach (var above in ancestors.Where(a => SymbolEqualityComparer.Default.Equals(a.OriginalDefinition, type.OriginalDefinition)))
+        {
+            var sizeAbove = SizeUpTo(above, size);
+            if (size >= ComparedSize || sizeAbove < size)
+            {
+                smaller.Add(sizeAbove);
+            }
+        }
+
+        // After a refusal, a walk that goes on ends each further branch of a forking type at once.
+        if (smaller.Count == 0 || larger == FoundGrowth)
+        {
+            return smaller.Count > 0 && CanGrow(type, ancestors);
+        }
+
+        var needed = size >= ComparedSize ? 1 : LargerInARow;
+        if (smaller.Count < needed || (size <= MaxTypeSize && ++larger <= MaxTypesWalked) || !CanGrow(type, ancestors))
+        {
+            return false;
+        }
+
+        larger = FoundGrowth;
+        return true;
+    }
+
+    private static readonly ConditionalWeakTable<ITypeSymbol, object> Growth = new();
+
+    /// <summary>
+    /// Whether the declarations reached from <paramref name="type"/>, or from a type that holds it, can give ever larger
+    /// types: some chain of type arguments leads a type parameter back to itself, and on the way wraps it in a larger type
+    /// (the expanding cycles of ECMA-335 II.9.2). Without one there are only so many types to meet, however large they are.
+    /// It reads more members than any walk follows, since a member it missed would leave a walk with no end.
+    /// </summary>
+    private static bool CanGrow(ITypeSymbol type, IEnumerable<ITypeSymbol> ancestors) =>
+        ancestors.Prepend(type).OfType<INamedTypeSymbol>()
+            .Any(t => (bool)Growth.GetValue(t.OriginalDefinition, d => HasExpandingCycle((INamedTypeSymbol)d)));
+
+    private static bool HasExpandingCycle(INamedTypeSymbol start)
+    {
+        var flows = new Dictionary<ITypeSymbol, HashSet<ITypeSymbol>>(SymbolEqualityComparer.Default);
+        var wrapping = new List<(ITypeSymbol From, ITypeSymbol To)>();
+        var reached = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default) { start };
+        var pending = new Stack<INamedTypeSymbol>();
+        pending.Push(start);
+        while (pending.Count > 0)
+        {
+            foreach (var held in HeldTypes(pending.Pop()))
+            {
+                AddFlows(held);
+            }
+        }
+
+        return wrapping.Exists(edge => Leads(flows, edge.To, edge.From));
+
+        void AddEdges(ITypeSymbol argument, ITypeSymbol into)
+        {
+            foreach (var from in ParametersIn(argument))
+            {
+                if (!flows.TryGetValue(from, out var targets))
+                {
+                    targets = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+                    flows.Add(from, targets);
+                }
+
+                targets.Add(into);
+                if (argument is not ITypeParameterSymbol)
+                {
+                    wrapping.Add((from, into));
+                }
+            }
+        }
+
+        void AddFlows(ITypeSymbol held)
+        {
+            if (held is IArrayTypeSymbol array)
+            {
+                AddFlows(array.ElementType);
+                return;
+            }
+
+            if (held is not INamedTypeSymbol named)
+            {
+                return;
+            }
+
+            for (var cur = named; cur is not null; cur = cur.ContainingType)
+            {
+                for (var i = 0; i < cur.TypeArguments.Length; i++)
+                {
+                    var argument = cur.TypeArguments[i];
+                    var into = cur.OriginalDefinition.TypeParameters[i];
+                    AddEdges(argument, into);
+                    AddFlows(argument);
+                }
+            }
+
+            if (reached.Add(named.OriginalDefinition))
+            {
+                pending.Push(named.OriginalDefinition);
+            }
+        }
+    }
+
+    // Its bases, the types of its members, and the types nested in it, which the cases of a union are.
+    private static IEnumerable<ITypeSymbol> HeldTypes(INamedTypeSymbol definition)
+    {
+        var bases = definition.BaseType is { } parent ? definition.Interfaces.Add(parent) : definition.Interfaces;
+        var invoked = definition.DelegateInvokeMethod is { } invoke
+            ? invoke.Parameters.Select(p => p.Type).Append(invoke.ReturnType)
+            : [];
+        var members = definition.GetMembers().Where(m => !m.IsStatic).Select(m => m switch
+        {
+            IFieldSymbol field => field.Type,
+            IPropertySymbol property => property.Type,
+            IEventSymbol raised => raised.Type,
+            _ => null,
+        }).OfType<ITypeSymbol>();
+        return bases.Concat(invoked).Concat(members).Concat(definition.GetTypeMembers());
+    }
+
+    private static IEnumerable<ITypeSymbol> ParametersIn(ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol parameter => [parameter],
+        IArrayTypeSymbol array => ParametersIn(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.SelectMany(ParametersIn)
+            .Concat(named.ContainingType is { } outer ? ParametersIn(outer) : []),
+        _ => [],
+    };
+
+    private static bool Leads(Dictionary<ITypeSymbol, HashSet<ITypeSymbol>> flows, ITypeSymbol from, ITypeSymbol to)
+    {
+        var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var pending = new Stack<ITypeSymbol>();
+        pending.Push(from);
+        while (pending.Count > 0)
+        {
+            var next = pending.Pop();
+            if (SymbolEqualityComparer.Default.Equals(next, to))
+            {
+                return true;
+            }
+
+            if (seen.Add(next) && flows.TryGetValue(next, out var targets))
+            {
+                foreach (var target in targets)
+                {
+                    pending.Push(target);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// What to say where <see cref="GrowsPastTheWalk"/> stopped a walk: the member that makes the type grow, found among
+    /// the types of <paramref name="path"/>, and what to declare instead (decision 0003).
+    /// </summary>
+    internal static string ToldOfGrowth(ITypeSymbol type, IEnumerable<ITypeSymbol> path)
+    {
+        var definitions = new HashSet<ITypeSymbol>(path.Append(type).Select(t => t.OriginalDefinition), SymbolEqualityComparer.Default);
+        var member = definitions.SelectMany(d => d.GetMembers()).FirstOrDefault(m => !m.IsStatic && !m.IsImplicitlyDeclared &&
+            DeclaredOf(m) is { } declared && Wraps(declared, definitions));
+        const string endless = "a type that grows each time it nests, so it has no last type to read";
+        if (member is null)
+        {
+            return $"`{type.OriginalDefinition.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}` holds {endless}: hold a type that does not grow";
+        }
+
+        var holder = member.ContainingType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        return $"`{holder}.{member.Name}` is declared `{DeclaredOf(member)!.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}`, " +
+            $"{endless}: declare `{member.Name}` with the type parameters themselves, not with a type built from them, such as `{holder}?`";
+    }
+
+    // A library shows no backing field, so a property stands for what it stores.
+    private static ITypeSymbol? DeclaredOf(ISymbol member) => member switch
+    {
+        IFieldSymbol { IsConst: false } field => field.Type,
+        IPropertySymbol property => property.Type,
+        _ => null,
+    };
+
+    /// <summary>Whether <paramref name="declared"/> gives one of <paramref name="definitions"/> a type built from a type parameter.</summary>
+    private static bool Wraps(ITypeSymbol declared, HashSet<ITypeSymbol> definitions) => declared switch
+    {
+        IArrayTypeSymbol array => Wraps(array.ElementType, definitions),
+        INamedTypeSymbol named => (definitions.Contains(named.OriginalDefinition) &&
+                named.TypeArguments.Any(a => a is not ITypeParameterSymbol && MentionsAParameter(a))) ||
+            named.TypeArguments.Any(a => Wraps(a, definitions)),
+        _ => false,
+    };
+
+    private static bool MentionsAParameter(ITypeSymbol type) => type switch
+    {
+        ITypeParameterSymbol => true,
+        IArrayTypeSymbol array => MentionsAParameter(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.Any(MentionsAParameter),
+        _ => false,
+    };
+
     /// <summary>The number of types written in <paramref name="type"/>, counted no further than <paramref name="limit"/>.</summary>
     private static int SizeUpTo(ITypeSymbol type, int limit)
     {
+        if (type is IArrayTypeSymbol array)
+        {
+            return limit <= 1 ? 1 : 1 + SizeUpTo(array.ElementType, limit - 1);
+        }
+
         var size = 1;
         for (var cur = type as INamedTypeSymbol; cur is not null; cur = cur.ContainingType)
         {

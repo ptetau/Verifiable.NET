@@ -139,6 +139,7 @@ internal sealed class SmtTypeSystem
     private readonly Dictionary<ITypeSymbol, (string SortName, ITypeSymbol InnerType)> _optTypes = new(SymbolEqualityComparer.Default);
     private readonly Dictionary<ITypeSymbol, (string SortName, ITypeSymbol ElemType, bool IsQueue)> _stackQueueTypes = new(SymbolEqualityComparer.Default);
     private readonly HashSet<ITypeSymbol> _inProgress = new(SymbolEqualityComparer.Default);
+    private int _larger;
     private readonly HashSet<string> _defaultInProgress = new(StringComparer.Ordinal);
     private readonly List<string> _declarations = new();
     private readonly Dictionary<(string From, string To), string> _upcasts = new();
@@ -559,6 +560,7 @@ internal sealed class SmtTypeSystem
                 return Cache(type, "Int");
             }
 
+            RefuseWhereItGrows(composite);
             _inProgress.Add(composite);
             try
             {
@@ -601,6 +603,23 @@ internal sealed class SmtTypeSystem
         }
 
         return Cache(type, "Int");
+    }
+
+    /// <summary>
+    /// Refuses a type that holds an ever larger type of itself (#366): there is no last sort to declare, and no sort that
+    /// stands for the rest would be right.
+    /// </summary>
+    private void RefuseWhereItGrows(INamedTypeSymbol composite)
+    {
+        if (_inProgress.Count == 0)
+        {
+            _larger = 0;
+        }
+
+        if (RuledShape.GrowsPastTheWalk(composite, _inProgress, ref _larger))
+        {
+            throw new ContractLoweringException(RuledShape.ToldOfGrowth(composite, _inProgress) + ".");
+        }
     }
 
     /// <summary>
@@ -1097,48 +1116,6 @@ internal sealed class SmtTypeSystem
 
     /// <inheritdoc cref="StorageAnalysis.GetInvariantMembers"/>
     public static IReadOnlyList<ISymbol> GetInvariantMembers(ITypeSymbol type) => StorageAnalysis.GetInvariantMembers(type);
-
-    public static bool HasAnyInvariants(ITypeSymbol type, HashSet<ITypeSymbol>? visited = null)
-    {
-        visited ??= new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-        if (!visited.Add(type))
-        {
-            return false;
-        }
-
-        if (TryGetConstrainedUnderlying(type, out _))
-        {
-            return true;
-        }
-
-        if (GetInvariantMembers(type).Count > 0)
-        {
-            return true;
-        }
-
-        if (type is INamedTypeSymbol named)
-        {
-            // Generic types (`Box<PosInt>`, tuples) and plain fields count too (#145).
-            foreach (var prop in named.GetMembers().OfType<IPropertySymbol>())
-            {
-                if (!prop.IsStatic && !prop.IsIndexer && prop.Name != "EqualityContract" &&
-                    HasAnyInvariants(prop.Type, visited))
-                {
-                    return true;
-                }
-            }
-
-            foreach (var field in named.GetMembers().OfType<IFieldSymbol>())
-            {
-                if (!field.IsStatic && field.AssociatedSymbol is null && HasAnyInvariants(field.Type, visited))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
 
     public static bool HasAnyNonDefaultImmutableArray(ITypeSymbol type, bool globalNonDefault, HashSet<ITypeSymbol>? visited = null)
     {

@@ -589,8 +589,32 @@ internal static partial class EntryGuardEmitter
             var checker = new Checker(key, _order.Count);
             _checkers.Add(key, checker);
             _order.Add(checker);
-            Fill(checker);
+            FillUnlessItGrows(checker);
             return checker;
+        }
+
+        private readonly List<ITypeSymbol> _path = [];
+
+        private int _larger;
+
+        /// <summary>A type that holds an ever larger type of itself has no last checker: its guard is refused (#366).</summary>
+        private void FillUnlessItGrows(Checker checker)
+        {
+            if (_path.Count == 0)
+            {
+                _larger = 0;
+            }
+
+            var type = checker.Key.Type;
+            if (RuledShape.GrowsPastTheWalk(type, _path, ref _larger))
+            {
+                checker.Endless = RuledShape.ToldOfGrowth(type, _path);
+                return;
+            }
+
+            _path.Add(type);
+            Fill(checker);
+            _path.RemoveAt(_path.Count - 1);
         }
 
         /// <summary>Plans what <paramref name="checker"/> checks: the facts of its place and its type, and its parts.</summary>
@@ -648,6 +672,11 @@ internal static partial class EntryGuardEmitter
         /// <summary>The parts with facts the guard cannot reach from <paramref name="checker"/>'s value, at <paramref name="path"/>.</summary>
         private void CollectGaps(Checker checker, string path, HashSet<Checker> visited, List<string> gaps)
         {
+            if (checker.Endless is { } endless && !gaps.Contains(endless))
+            {
+                gaps.Add(endless);
+            }
+
             if (!checker.Emitted || !visited.Add(checker))
             {
                 return;
@@ -1229,6 +1258,9 @@ internal static partial class EntryGuardEmitter
 
         public bool NonEmpty { get; set; }
 
+        /// <summary>Why its parts are not planned: its type grows as it nests.</summary>
+        public string? Endless { get; set; }
+
         /// <summary>Whether its type can be written in the guard class.</summary>
         public bool Nameable { get; set; }
 
@@ -1236,7 +1268,7 @@ internal static partial class EntryGuardEmitter
         public bool Emitted => NonEmpty && Nameable;
 
         /// <summary>Whether it checks a fact of its own, or a part whose checker does.</summary>
-        public bool ChecksAnything() => ChecksItsPlace() || Own.Count > 0 || Parts.Exists(p => p.Child.NonEmpty);
+        public bool ChecksAnything() => Endless is not null || ChecksItsPlace() || Own.Count > 0 || Parts.Exists(p => p.Child.NonEmpty);
 
         /// <summary>Whether it checks that its value is not null, or not a default array.</summary>
         private bool ChecksItsPlace() =>
