@@ -346,6 +346,43 @@ public class UncheckedCodeReviewTests
         AssertProved(diags, source, "Three");
     }
 
+    /// <summary>
+    /// A constructor of code nobody checked is one verified code may run only where it does nothing but store its
+    /// arguments. Each "wrong" type runs more than that, and is refused where it is constructed.
+    /// </summary>
+    [Theory]
+    [InlineData("new D(7)",
+        "public sealed record D(int X) { public int Y { get; } = Boom.Int(); }",
+        "public sealed record D(int X) { public int Y { get; init; } }")]
+    [InlineData("new D(7)",
+        "public class B { public B(int v) { } } public sealed class D(int x) : B(Boom.Int()) { public int X => x; }",
+        "public class B { public B(int v) { } } public sealed class D(int x) : B(x) { public int X => x; }")]
+    [InlineData("new D(7)",
+        "public class B { public B() { Boom.Int(); } } public sealed class D : B { public int X { get; } public D(int x) { X = x; } }",
+        "public sealed class D { public int X { get; } public D(int x) { X = x; } }")]
+    [InlineData("new D((7, 7))",
+        "public sealed class D { public readonly (Money, int) P; public D((int, int) t) { P = t; } }",
+        "public sealed class D { public readonly (long, int) P; public D((int, int) t) { P = t; } }")]
+    public async Task ConstructorsThatDoMoreThanStore_AreRefused(string creation, string wrong, string right)
+    {
+        const string Shared = """
+            using System;
+            using Verifiable.Contracts;
+            namespace L;
+            public static class Boom { public static int Int() => throw new InvalidOperationException("boom"); }
+            public readonly record struct Money(int V) { public static implicit operator Money(int v) => new Money(Boom.Int()); }
+            [Verifiable] public static class App { public static object Make() => CREATION; }
+            """;
+
+        foreach (var (declaration, refused) in new[] { (wrong, true), (right, false) })
+        {
+            var source = Shared.Replace("CREATION", creation, StringComparison.Ordinal) + "\n" + declaration;
+            var diags = await AnalyzerTestHarness.AnalyzeAsync(source, new VerifiableGatekeeperAnalyzer());
+            // The sixth line makes the D.
+            Assert.True(refused == diags.Any(d => string.Equals(d.Id, "VER006", StringComparison.Ordinal) && d.Location.GetLineSpan().StartLinePosition.Line == 5), Show(diags));
+        }
+    }
+
     // ---- 7. Virtual property reads --------------------------------------------------------------------------------
 
     /// <summary>v01: a property a derived type may override, read on an unsealed type, runs the override.</summary>

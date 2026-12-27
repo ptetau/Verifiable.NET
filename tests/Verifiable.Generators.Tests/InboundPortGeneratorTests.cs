@@ -99,6 +99,56 @@ public class InboundPortGeneratorTests
         Assert.Contains(violations, v => v.Field == "batch.RequiredArray" && v.Predicate == "!= null");
     }
 
+    private static readonly Lazy<Assembly> Guarded = new(static () => Load("""
+        using System.Collections.Immutable;
+        using Verifiable.Contracts;
+
+        namespace Domain;
+
+        public enum Color { Red = 1, Green = 2 }
+
+        public static class Guards
+        {
+            [InboundPort]
+            public static int Order(int quantity)
+            {
+                Spec.Requires(quantity >= 1, "At least one.");
+                return quantity;
+            }
+
+            [InboundPort]
+            public static Color Paint(Color color) => color;
+
+            [InboundPort]
+            public static int Tag([NonDefault] ImmutableList<int>? tags) => 1;
+        }
+        """));
+
+    /// <summary>The port is run, not read: it refuses what breaks the method's contract, and lets the close good input through.</summary>
+    [Theory]
+    [InlineData("Order", 0, 1, "quantity >= 1")]
+    [InlineData("Paint", 7, 2, "Enum.IsDefined")]
+    [InlineData("Tag", null, 1, "!= null")]
+    public void APort_RefusesAnInputThatBreaksTheContract(string port, int? bad, int good, string predicate)
+    {
+        var method = Guarded.Value.GetType("Domain.GuardsPort")!.GetMethod(port)!;
+        var parameter = method.GetParameters()[0].ParameterType;
+        object? Raw(int? value) => value switch
+        {
+            null => null,
+            { } number when parameter.IsEnum => Enum.ToObject(parameter, number),
+            { } number when parameter == typeof(int) => number,
+            { } number => new List<int> { number },
+        };
+
+        dynamic refused = method.Invoke(null, [Raw(bad)])!;
+        dynamic accepted = method.Invoke(null, [Raw(good)])!;
+
+        Assert.False((bool)refused.IsValid);
+        Assert.Equal(predicate, Assert.Single((ImmutableArray<ContractViolation>)refused.Violations).Predicate);
+        Assert.True((bool)accepted.IsValid);
+    }
+
     [Fact]
     public void NullableComposite_ExpandedCollections_AndReadOnlyMemory_MarshalCorrectly()
     {

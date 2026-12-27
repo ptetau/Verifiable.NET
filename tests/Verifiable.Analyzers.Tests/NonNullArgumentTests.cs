@@ -213,6 +213,21 @@ public class NonNullArgumentTests
     }
 
     /// <summary>
+    /// The model has no null of its own for an <c>IReadOnlyList</c>, so the goal is set only where the code can give null:
+    /// here through one side of <c>?:</c>, into a variable C# takes as not null.
+    /// </summary>
+    [Fact]
+    public async Task NullCarriedThroughABranch_IsAnError()
+    {
+        var diags = await Analyze("""
+                public static int Branch(bool b, System.Collections.Generic.IReadOnlyList<int> x) { var q = b ? x : null!; return Things.Take(q); }
+                public static int Sound(bool b, System.Collections.Generic.IReadOnlyList<int> x, System.Collections.Generic.IReadOnlyList<int> y) { var q = b ? x : y; return Things.Take(q); }
+            """, "[Verifiable] public static class Things { public static int Take(System.Collections.Generic.IReadOnlyList<int> t) => 1; }");
+        AssertRefused(diags, ["App.Branch"]);
+        AssertProved(diags, ["App.Sound"]);
+    }
+
+    /// <summary>
     /// Under <c>#nullable disable</c> a parameter's type says nothing about null, and its method does not assume it is not
     /// null (it must test it before it uses it), so a caller may pass null. A caller in such code still has to pass a value
     /// that is not null to a parameter declared where annotations are on.
