@@ -206,16 +206,52 @@ partial class ContractMetadataGenerator
         return !method.IsImplicitlyDeclared || !TypeRefHelper.TryGetConstrainedUnderlyingType(type, out _, out _);
     }
 
+    /// <summary>The <c>Unset</c> entry of <paramref name="constructor"/>, or null when what it leaves unset is not known.</summary>
+    private static ExportedEntry? UnsetEntry(IMethodSymbol constructor, string id, Compilation compilation)
+    {
+        if (ConstructionSets.LeftBy(constructor, compilation, own: true, default) is not { } unset)
+        {
+            return null;
+        }
+
+        var listed = ";" + string.Join(";", unset.OrderBy(static i => i, System.StringComparer.Ordinal));
+        return new ExportedEntry(id, ConstructionSets.Kind, listed, Description: null, 0, CheckedTree);
+    }
+
+    /// <summary>
+    /// The <c>Unset</c> entries, and nothing else, of the constructors of the classes <paramref name="tree"/> (a file of
+    /// <paramref name="compilation"/>) declares: what another assembly needs to judge a <see langword="new"/> of generated code that
+    /// is not recorded as checked (a port's DTOs, #364). Null when there are none.
+    /// </summary>
+    internal static string? UnsetEntriesOf(Compilation compilation, SyntaxTree tree, System.Threading.CancellationToken cancellationToken)
+    {
+        if (compilation.GetTypeByMetadataName(TypeRefHelper.ContractMetadataAttributeMetadataName) is null)
+        {
+            return null;
+        }
+
+        var model = compilation.GetSemanticModel(tree);
+        var entries = tree.GetRoot(cancellationToken)
+            .DescendantNodes()
+            .OfType<ClassDeclarationSyntax>()
+            .Select(n => model.GetDeclaredSymbol(n, cancellationToken))
+            .OfType<INamedTypeSymbol>()
+            .Where(static t => !t.IsStatic)
+            .SelectMany(static t => t.InstanceConstructors)
+            .SelectMany(c => c.GetDocumentationCommentId() is { } id && UnsetEntry(c, id, compilation) is { } entry ? new[] { entry } : [])
+            .ToList();
+        return entries.Count == 0 ? null : Format(entries);
+    }
+
     private static void AddMemberEntries(ImmutableArray<ExportedEntry>.Builder builder, IMethodSymbol method, string id, CheckContext context)
     {
         // What the compiler wrote has the language's meaning (a stored property, a record's equality), which the
         // caller's model of the type relies on; whether it runs only checked code is the Checked entry's to say.
         // What the constructor may leave unset (#366): a caller cannot see it.
         if (method is { MethodKind: MethodKind.Constructor } && context.Assembly is ISourceAssemblySymbol source &&
-            ConstructionSets.LeftBy(method, source.Compilation, own: true, default) is { } unset)
+            UnsetEntry(method, id, source.Compilation) is { } unset)
         {
-            var listed = ";" + string.Join(";", unset.OrderBy(static i => i, System.StringComparer.Ordinal));
-            builder.Add(new ExportedEntry(id, ConstructionSets.Kind, listed, Description: null, 0, CheckedTree));
+            builder.Add(unset);
         }
 
         var trivial = CheckedCodeRules.IsTrivialCompilerWritten(method);
