@@ -140,6 +140,68 @@ public class GrowingTypeTests
         Assert.Contains(reported, d => string.Equals(d.Id, "VER008", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Finite, and written with thousands of types at the bottom: each step doubles a pair, so a pair is met below larger
+    /// pairs. The second also has a small pair above the whole chain, of fewer types than those at the bottom.
+    /// </summary>
+    public static TheoryData<string> DoublingFiniteTypes => new("S0<int>", "Pair<int, S0<int>>");
+
+    private static string Doubling => Types +
+        string.Join('\n', Enumerable.Range(0, 11).Select(i => $"public readonly record struct S{i}<T>(S{i + 1}<Pair<T, T>> Next);")) +
+        "\npublic readonly record struct S11<T>(T Value);\n";
+
+    [Theory]
+    [MemberData(nameof(DoublingFiniteTypes))]
+    public async Task ADoublingFiniteType_IsProved(string type) =>
+        AssertClean(await Build(Doubling + $$"""
+            [Verifiable] public static class Use
+            {
+                public static int Read({{type}} value)
+                {
+                    Spec.Ensures<int>(r => r == 0, "Zero.");
+                    return 0;
+                }
+            }
+            """));
+
+    [Theory]
+    [MemberData(nameof(DoublingFiniteTypes))]
+    public async Task ADoublingFiniteType_HasADefault(string type) =>
+        Assert.DoesNotContain(await Build(Doubling + $$"""
+            [Verifiable] public static class Use
+            {
+                public static int Read()
+                {
+                    var made = default({{type}});
+                    return 0;
+                }
+            }
+            """), d => string.Equals(d.Id, "VER008", StringComparison.Ordinal));
+
+    [Theory]
+    [MemberData(nameof(DoublingFiniteTypes))]
+    public async Task ADoublingFiniteType_HasAnEntryGuard(string type) =>
+        AssertClean(await Build(Doubling + $$"""
+            [Verifiable] public static partial class Use
+            {
+                public static int Read({{type}} value)
+                {
+                    VerifiableEntry.Read(value);
+                    return 0;
+                }
+            }
+            """, CorpusWorker.RuntimeChecked));
+
+    [Theory]
+    [MemberData(nameof(DoublingFiniteTypes))]
+    public async Task ADoublingFiniteType_CrossesAPort(string type) =>
+        AssertClean(await Build(Doubling + $$"""
+            public static partial class Door
+            {
+                [InboundPort] public static int Take({{type}} value) => 0;
+            }
+            """));
+
     private static string DeepBox(int depth) => Enumerable.Range(0, depth).Aggregate("int", (inner, _) => $"Box<{inner}>");
 
     public static TheoryData<string> WideFiniteTypes => new(DeepBox(65), "(" + string.Join(", ", Enumerable.Repeat("int", 70)) + ")");
@@ -187,13 +249,13 @@ public class GrowingTypeTests
             """, CorpusWorker.RuntimeChecked));
 
     /// <summary>
-    /// The limit: a type met below 16 smaller ones of its definition, and written with more than 64 types, is taken to grow.
-    /// A finite chain of 16 types has at most 15 above its last, and one of 17 has 16.
+    /// Only a type whose declarations can go on for ever is refused: a finite chain is followed however long it is, also
+    /// past the 16 smaller sizes of one definition that a growing type is refused at.
     /// </summary>
     [Theory]
-    [InlineData(16, false)]
-    [InlineData(17, true)]
-    public async Task AFiniteChainOfLargerTypes_IsRefusedOnlyPastTheLimit(int length, bool refused)
+    [InlineData(17)]
+    [InlineData(40)]
+    public async Task ALongFiniteChainOfLargerTypes_IsNotRefused(int length)
     {
         var steps = string.Join('\n', Enumerable.Range(0, length).Select(i =>
             $"public sealed record S{i}(Pad<S{i + 1}, {DeepBox(70 + i)}>? Next);"));
@@ -206,7 +268,7 @@ public class GrowingTypeTests
                 public static int Read(S0 value) => 0;
             }
             """);
-        Assert.Equal(refused, reported.Any(d => d.Message.Contains(Marker, StringComparison.Ordinal)));
+        AssertClean(reported);
     }
 
     /// <summary>Walks that go on after a refusal end too, however many ways the type forks.</summary>

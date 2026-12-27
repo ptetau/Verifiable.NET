@@ -183,6 +183,32 @@ public sealed class OneAnswerAnalyzerTests
         Assert.Single(diagnostics, d => d.Id == "VER411");
     }
 
+    /// <summary>#366: a finite result type that doubles a pair at each step is not one that grows, so its gap stays proven.</summary>
+    [Fact]
+    public async Task OptionOn_ADoublingFiniteResultWithTwoAnswersIsOpen()
+    {
+        var steps = string.Join('\n', Enumerable.Range(0, 11).Select(i => $"public readonly record struct S{i}<T>(S{i + 1}<P<T, T>> Next);"));
+        var diagnostics = await RunAsync($$"""
+            #nullable enable
+            using System;
+            using Verifiable.Contracts;
+            public readonly record struct P<TLeft, TRight>(TLeft Left, TRight Right);
+            {{steps}}
+            public readonly record struct S11<T>(T Value);
+            public sealed record Holder(Func<P<int, S0<int>>>? Make, int N);
+            [Verifiable] public static class Rates
+            {
+                public static Holder Weak()
+                {
+                    Spec.Ensures<Holder>(r => r.N > 0, "Positive.");
+                    return new Holder(null, 1);
+                }
+            }
+            """, "true");
+        Assert.DoesNotContain(diagnostics, d => d.Id == "VER411");
+        Assert.Single(diagnostics, d => d.Id == "VER410");
+    }
+
     /// <summary>#366: a finite result type that holds one wide argument is not one that grows, so its gap stays proven.</summary>
     [Fact]
     public async Task OptionOn_AWideFiniteResultWithTwoAnswersIsOpen()
