@@ -48,11 +48,9 @@ public partial class RuledShapeTests
     private static readonly Dictionary<string, Row> Rows = BuildRows();
 
     /// <summary>The rows whose reason only keeps the walk at entry, so that <c>VER010</c> is information: every other row is an error.</summary>
-    private static readonly HashSet<string> KeepsOnlyTheWalk = new(StringComparer.Ordinal)
-    {
+    private static readonly HashSet<string> KeepsOnlyTheWalk = [with(StringComparer.Ordinal),
         "comparer", "foreach", "free member on default", "free part set by with", "mutable static", "serializable",
-        "static through an interface", "static whose content changes",
-    };
+        "static through an interface", "static whose content changes"];
 
     private static Dictionary<string, Row> BuildRows()
     {

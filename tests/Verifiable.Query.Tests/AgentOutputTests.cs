@@ -117,7 +117,7 @@ public sealed class AgentOutputTests
 
         Assert.Equal(1, code);
         using var doc = JsonDocument.Parse(stdout);
-        var error = Assert.Single(doc.RootElement.GetProperty("diagnostics").EnumerateArray(), d => d.GetProperty("rule").GetString() == "VER010");
+        var error = Assert.Single(doc.RootElement.GetProperty("diagnostics").EnumerateArray(), d => string.Equals(d.GetProperty("rule").GetString(), "VER010", StringComparison.Ordinal));
         Assert.Equal("error", error.GetProperty("severity").GetString());
     }
 

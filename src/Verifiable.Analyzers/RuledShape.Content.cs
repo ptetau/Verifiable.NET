@@ -103,12 +103,18 @@ internal static partial class RuledShape
             return $"{shown} may be any implementation or object, a mutable one too: use an immutable type, such as `ImmutableArray<T>`";
         }
 
-        if (IsPastTheWalk(named, visited))
+        return WhyNextOfTheWalk(compilation, named, shown, visited, openArguments);
+    }
+
+    /// <summary>Each type is read once, and the walk over types has an end.</summary>
+    private static string? WhyNextOfTheWalk(Compilation compilation, INamedTypeSymbol type, string shown, HashSet<ITypeSymbol> visited, bool openArguments)
+    {
+        if (IsPastTheWalk(type, visited))
         {
-            return $"`{named.Name}` is too large a type to read through, or holds an ever larger type of itself: hold a smaller type";
+            return $"`{type.Name}` is too large a type to read through, or holds an ever larger type of itself: hold a smaller type";
         }
 
-        return visited.Add(named) ? WhyNamedCanChange(compilation, named, shown, visited, openArguments) : null;
+        return visited.Add(type) ? WhyNamedCanChange(compilation, type, shown, visited, openArguments) : null;
     }
 
     private const int MaxTypesWalked = 256;

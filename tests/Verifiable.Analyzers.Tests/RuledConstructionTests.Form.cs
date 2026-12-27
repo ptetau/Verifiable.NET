@@ -16,7 +16,7 @@ public partial class RuledConstructionTests
     {
         var (_, compilation) = await Check("using Verifiable.Contracts;\n#nullable enable\n" + source).ConfigureAwait(false);
         var reported = await compilation.WithAnalyzers([new RuledFormAnalyzer()]).GetAnalyzerDiagnosticsAsync().ConfigureAwait(false);
-        return [.. reported.Where(d => d.Id == "VER010").Select(d => (d.Severity, d.GetMessage(CultureInfo.InvariantCulture)))];
+        return [.. reported.Where(d => string.Equals(d.Id, "VER010", System.StringComparison.Ordinal)).Select(d => (d.Severity, d.GetMessage(CultureInfo.InvariantCulture)))];
     }
 
     // The open case of #366: a value handed on only as `object` was never held to its rule.
