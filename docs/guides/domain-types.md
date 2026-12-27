@@ -185,7 +185,7 @@ What changes besides the syntax:
 - **Unproved code** that builds an invalid value gets an `ArgumentOutOfRangeException` at the `new`.
 - **Severity settings.** If the project set `VER010` to `none`, remove the setting: it is now `VER107`.
 
-`verifiable-query fix --project App.csproj --rule VER010 --apply` (or the quick fix in the IDE) does the first three steps, and rewrites each `with` on the type as a constructor call. It makes every positional property get-only, `Note` included, and writes no `Spec.Requires`. It is not offered where the rewrite might change what the code does: see [`VER010`](../reference/diagnostics.md#ver010).
+`verifiable-query fix --project App.csproj --rule VER010 --apply` (or the quick fix in the IDE) does the first three steps, except that it does not add `readonly` to a struct (add it yourself, or the build still fails). It also rewrites each `with` on the type as a constructor call. It makes every positional property get-only, `Note` included, and writes no `Spec.Requires`. It is not offered where the rewrite might change what the code does: see [`VER010`](../reference/diagnostics.md#ver010).
 
 ## Records in verified code
 
