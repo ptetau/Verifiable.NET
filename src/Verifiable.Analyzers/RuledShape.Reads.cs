@@ -56,12 +56,40 @@ internal static partial class RuledShape
         reasons.AddRange(reads.Unknown);
     }
 
-    private static RuleReads Read(Compilation compilation, INamedTypeSymbol type, CancellationToken cancellationToken)
+    /// <summary>
+    /// Whether a rule of <paramref name="type"/>, of this compilation, that held of a value still holds of it while its
+    /// content cannot change: what the rules answer follows from the value alone, and the <c>IsValid</c> of an alias is
+    /// proved, judged the same in a generator's view (<c>StandsForTheCheck</c>).
+    /// </summary>
+    internal static bool RulesStillHold(Compilation compilation, INamedTypeSymbol type, CancellationToken cancellationToken)
+    {
+        var definition = type.OriginalDefinition;
+        var isValid = StorageAnalysis.TryGetConstrainedUnderlying(definition, out var underlying, out _)
+            ? IsValidOf(definition, underlying!).OfType<IMethodSymbol>().ToList()
+            : [];
+        var context = TrustContext.ForBuild(compilation.Assembly, isRecorded: static (_, _) => false);
+        if (!isValid.TrueForAll(rule => StandsForTheCheck(rule, definition, context)))
+        {
+            return false;
+        }
+
+        var reasons = new List<ShapeReason>();
+        AddReadReasons(Read(compilation, definition, cancellationToken, isValid), reasons);
+        return reasons.Count == 0;
+    }
+
+    private static RuleReads Read(Compilation compilation, INamedTypeSymbol type, CancellationToken cancellationToken,
+        IEnumerable<IMethodSymbol>? alsoRun = null)
     {
         var reads = new RuleReads(compilation, type, cancellationToken);
         foreach (var rule in StorageAnalysis.GetInvariantMembers(type))
         {
             Call(reads, rule as IMethodSymbol ?? (rule as IPropertySymbol)?.GetMethod);
+        }
+
+        foreach (var method in alsoRun ?? [])
+        {
+            Call(reads, method);
         }
 
         var visited = new HashSet<ISymbol>(SymbolEqualityComparer.Default);

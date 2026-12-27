@@ -44,4 +44,4 @@ Types with a rule must be written so that no route skips the check ([0004](0004-
 
 ## Status
 
-Partly built. The construction check exists and runs in every build, for types that call it. The entry check still looks at everything. Making it skip what was already checked is part of [#366](https://github.com/ptetau/Verifiable.NET/issues/366).
+Partly built. The construction check exists and runs in every build, for types that call it. The entry check skips what that check read, for a class of the same assembly that can only exist through it. It still asks everything it asked of a `default` of a struct, and of a type of another assembly. The rest is part of [#366](https://github.com/ptetau/Verifiable.NET/issues/366).
