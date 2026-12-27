@@ -306,8 +306,8 @@ Reported on a `[Verifiable]` class, struct or record with a proved `[Invariant]`
 
 - the type is not `partial`, is file-local, or has its own member named `VerifiableEntry`, so the check cannot be written;
 - it declares no constructor, is a positional record or has a primary constructor, or a constructor does not end with the [construction check](../guides/domain-types.md#construction-check), can `return` before it, lets `this` out before it, or has no body to read;
-- it is a struct with no `public` `[JsonConstructor]` where System.Text.Json is referenced, or a struct that is not `readonly`, or a class that is not `sealed`, has a base class or has a finalizer;
-- a member the rule reads can be set after the check (`init`, `set`, `[JsonInclude]`, a write in a method, an event or a `ref` field) or holds content that can change, or code assigns `this` outside a constructor.
+- it is a struct with no `public` `[JsonConstructor]` where System.Text.Json is referenced, or a struct that is not `readonly`, or a class that is not `sealed`, has a finalizer, or has a base class that is not an `abstract` class of the project that stores nothing and lets `this` out nowhere (a case of a union has such a base, and the check runs the rules it declares);
+- a member the rule reads can be set after the check (`init`, `set`, `[JsonInclude]`, a write in a method, an event or a `ref` field) or holds content that can change, or code assigns `this` outside a constructor. An `abstract` class holds what its cases hold: it must be closed, with `private` constructors and each derived class nested in it.
 
 It is a **warning** in a `[VerifiableCandidate]` type. Like each Verifiable error, it cannot be lowered or suppressed ([`VER107`](#ver107)); this holds for the information form too. `verifiable-query check` reports it.
 
