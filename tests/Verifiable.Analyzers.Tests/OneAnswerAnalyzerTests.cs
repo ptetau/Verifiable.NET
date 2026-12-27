@@ -155,4 +155,31 @@ public sealed class OneAnswerAnalyzerTests
         var diagnostics = await RunAsync(source, "true");
         Assert.DoesNotContain(diagnostics, d => d.Id is "VER410" or "VER411");
     }
+
+    /// <summary>
+    /// #366: the model holds a delegate as opaque, so its sorts never reach the growing type, and the walk that looks for a
+    /// collection in the result is the first to follow it. It overflowed, which ends the process.
+    /// </summary>
+    [Fact]
+    public async Task OptionOn_AResultThatNamesATypeThatGrowsIsNotCalledOpen()
+    {
+        var diagnostics = await RunAsync("""
+            #nullable enable
+            using System;
+            using Verifiable.Contracts;
+            public sealed record Box<T>(T? Item);
+            public sealed record Nest<T>(Nest<Box<T>>? Next, int N);
+            public sealed record Holder(Func<Nest<int>>? Make, int N);
+            [Verifiable] public static class Rates
+            {
+                public static Holder Weak()
+                {
+                    Spec.Ensures<Holder>(r => r.N > 0, "Positive.");
+                    return new Holder(null, 1);
+                }
+            }
+            """, "true");
+        Assert.DoesNotContain(diagnostics, d => d.Id == "VER410");
+        Assert.Single(diagnostics, d => d.Id == "VER411");
+    }
 }

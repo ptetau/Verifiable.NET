@@ -141,12 +141,20 @@ internal static class AliasDefaults
         type is INamedTypeSymbol { IsValueType: true } named && VerifiableSymbolHelpers.IsConstrainedStruct(named);
 
     /// <summary>Whether the <see langword="default"/> of <paramref name="type"/> is or holds the default of an alias struct.</summary>
-    private static bool HoldsAlias(ITypeSymbol type) => HoldsAlias(type, [with(SymbolEqualityComparer.Default)]);
+    private static bool HoldsAlias(ITypeSymbol type)
+    {
+        var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var larger = 0;
+        return Holds(type);
 
-    private static bool HoldsAlias(ITypeSymbol type, HashSet<ITypeSymbol> visited) =>
-        IsAlias(type) ||
-        (type is INamedTypeSymbol { IsValueType: true, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T } named &&
-         visited.Add(named) && PartTypes(named).Any(part => HoldsAlias(part, visited)));
+        // A struct that grows as it nests has no last part (#366). The walk stops: each larger type has the same members.
+        bool Holds(ITypeSymbol part) =>
+            IsAlias(part) ||
+            (part is INamedTypeSymbol { IsValueType: true, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T } named &&
+             Enters(named) && PartTypes(named).Any(Holds));
+
+        bool Enters(INamedTypeSymbol named) => visited.Add(named) && !RuledShape.GrowsPastTheWalk(named, visited, ref larger);
+    }
 
     /// <summary>
     /// The types a struct's value is made of. A library's private fields are not imported, so its properties stand for them.

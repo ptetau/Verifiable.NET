@@ -93,10 +93,28 @@ public class GrowingTypeTests
             }
             """), "VER210", member);
 
+    /// <summary>A library's struct whose property gives a larger one is a type that compiles: its default is judged, and the walk ends.</summary>
+    [Fact]
+    public async Task ADefaultOfALibraryStructThatGrows_Ends() =>
+        Assert.DoesNotContain(await Build("""
+            using Verifiable.Contracts;
+            [Verifiable] public static class Use
+            {
+                public static int Read()
+                {
+                    var made = default(Deep<int>);
+                    return 0;
+                }
+            }
+            """, new CorpusLibrary("Lib", IsChecked: true, AsSource: false, """
+            public sealed record Wrap<T>(T Item);
+            public readonly struct Deep<T> { public Deep<Wrap<T>> Deeper => default; }
+            """)), d => d.Id.StartsWith("VER", StringComparison.Ordinal));
+
     [Fact]
     public async Task RecursiveAndDeepTypes_AreNotRefused()
     {
-        var deep = string.Join("\n", Enumerable.Range(0, 300).Select(i => $"public sealed record D{i}(D{i + 1}? Next);"));
+        var deep = string.Join('\n', Enumerable.Range(0, 300).Select(i => $"public sealed record D{i}(D{i + 1}? Next);"));
         var wide = "(" + string.Join(", ", Enumerable.Repeat("int", 80)) + ")";
         var reported = await Build(Types + deep + $$"""
 
@@ -120,8 +138,8 @@ public class GrowingTypeTests
     private static void AssertRefused(IReadOnlyList<DiagInfo> reported, string id, string member)
     {
         var told = reported.Where(d => d.Message.Contains(Marker, StringComparison.Ordinal)).ToList();
-        Assert.True(told.Any(d => string.Equals(d.Id, id, StringComparison.Ordinal) && d.Message.Contains(member, StringComparison.Ordinal)),
-            $"No {id} naming {member}: " + string.Join("\n", reported.Select(d => d.Id + " " + d.Message)));
+        Assert.True(told.Exists(d => string.Equals(d.Id, id, StringComparison.Ordinal) && d.Message.Contains(member, StringComparison.Ordinal)),
+            $"No {id} naming {member}: " + string.Join('\n', reported.Select(d => d.Id + " " + d.Message)));
     }
 
     private static Task<IReadOnlyList<DiagInfo>> Build(string source, params CorpusLibrary[] libraries) => Build(source, "all", libraries);
@@ -129,8 +147,8 @@ public class GrowingTypeTests
     private static async Task<IReadOnlyList<DiagInfo>> Build(string source, string analyzers, params CorpusLibrary[] libraries)
     {
         var fatal = new List<string>();
-        var reported = await Task.Run(() => AnalysisWorkerClient.Analyze(source, libraries, analyzers, CorpusRunner.AnalysisTimeout, CorpusRunner.AnalysisMemoryLimit, fatal));
-        Assert.True(fatal.Count == 0, string.Join("\n", fatal));
+        var reported = await Task.Run(() => AnalysisWorkerClient.Analyze(source, libraries, analyzers, CorpusRunner.AnalysisTimeout, CorpusRunner.AnalysisMemoryLimit, fatal)).ConfigureAwait(true);
+        Assert.True(fatal.Count == 0, string.Join('\n', fatal));
         Assert.DoesNotContain(reported, d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal));
         return reported;
     }
