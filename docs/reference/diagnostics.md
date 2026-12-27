@@ -90,7 +90,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER007`](#ver007) | error | `UNCONSUMED OBLIGATION` and others | A `[MustConsume]` token dropped or used twice. |
 | [`VER008`](#ver008) | error (mostly opt-in) | `UNCHECKED BOUNDARY CALL` | The shell bypassed a port or gate, or code wrote an alias's `Value`, or verified code made a `default` alias value. |
 | [`VER009`](#ver009) | error | The facts a proof assumes where a member starts are not checked at run time | With `VerifiableRuntimeBoundaryChecks`, a proved member does not start with its generated entry guard, the guard cannot reach every part, or code runs before it; in any build, a guard call or file is not the generated one, a guard is called anywhere but first, or a file defines or undefines `VERIFIABLE_RUNTIME_CHECKS`. |
-| [`VER010`](#ver010) | error or info | A type's rule is not checked when unproved code builds the value | A value of a `[Verifiable]` type with an `[Invariant]` rule can skip the rule (error), or only keeps the full check at entry (info). |
+| [`VER010`](#ver010) | error, warning or info | A type's rule is not checked when unproved code builds the value | A value of a `[Verifiable]` type with an `[Invariant]` rule can skip the rule (error; warning in `[VerifiableCandidate]` code), or only keeps the full check at entry (info). |
 | [`VER101`](#ver101) | error | `UNSUPPORTED CONTRACT`, `METHOD NOT CHECKED`, `OVERRIDE OF A CONTRACTED METHOD` | Code or a contract the prover cannot model. |
 | [`VER102`](#ver102) | error | `PROOF FAILED` | Z3 found a counterexample. |
 | [`VER103`](#ver103) | error | `SOLVER COULD NOT DECIDE` | Z3 ran out of budget. |
@@ -165,7 +165,7 @@ Reported for `List<T>`, `Dictionary<K, V>`, `T[]`, `HashSet<T>`, the interfaces 
 
 `default(T)` or `new T()` skipped the rule of a `[TypeAlias<T>]`, `[Refined<T>]` or `[Invariant]` type.
 
-**Fix:** build the value with `T.From(...)`, `T.TryFrom(...)` or an `[InboundPort]`. See [Domain types](../guides/domain-types.md).
+**Fix:** for a `[TypeAlias<T>]` or `[Refined<T>]`, build the value with `T.From(...)`, `T.TryFrom(...)` or an `[InboundPort]`. A type with an `[Invariant]` has no `From` or `TryFrom`, although the message names them: call its constructor with values that meet the rule. See [Domain types](../guides/domain-types.md).
 
 ### VER004
 
@@ -304,33 +304,38 @@ The prover takes a member's leading guard call for a check that changes nothing,
 
 Reported on a `[Verifiable]` class, struct or record with a proved `[Invariant]` rule when the type's own declaration or code lets a value skip the rule, or break it later. It is an **error** where one of these holds, and the message lists each one that does, with what to write:
 
-- the type is not `partial`, is file-local, or has its own member named `VerifiableEntry`, so the check cannot be written;
+- the type, or a type it is in, is not `partial`, or it is file-local, is nested in an interface, or has its own member named `VerifiableEntry`, so the check cannot be written;
 - it declares no constructor, is a positional record or has a primary constructor, or a constructor does not end with the [construction check](../guides/domain-types.md#construction-check), can `return` before it, lets `this` out before it, or has no body to read;
 - it is a struct with no `public` `[JsonConstructor]` where System.Text.Json is referenced, or a struct that is not `readonly`, or a class that is not `sealed`, has a finalizer, or has a base class that is not an `abstract` class of the project with no finalizer that stores nothing and lets `this` out nowhere (a case of a union has such a base, and the check runs the rules it declares);
-- a member the rule reads can be set after the check (`init`, `set`, `[JsonInclude]`, a write in a method, an event or a `ref` field) or holds content that can change, or code assigns `this` outside a constructor. An `abstract` class holds what its cases hold: it must be closed, with `private` constructors and each derived class nested in it, derived from it with its own type parameters, and with none of its own.
+- a member the rule reads can be set after the check (`init`, `set`, `[JsonInclude]`, a write in a method, an event or a `ref` field) or holds content that can change, or code assigns `this` outside a constructor. An `abstract` class holds what its cases hold: it must be closed, with `private` constructors and each derived class nested in it, derived from it with its own type parameters, and with none of its own. A member whose type is too large to read through (more than 256 types, or a type written with more than 64) counts as content that can change.
 
-It is a **warning** in a `[VerifiableCandidate]` type. Like each Verifiable error, it cannot be lowered or suppressed ([`VER107`](#ver107)); this holds for the information form too. `verifiable-query check` reports it.
+It is a **warning** in a `[VerifiableCandidate]` type. Like each Verifiable error, it cannot be lowered or suppressed ([`VER107`](#ver107)); this holds for the information form too. A project that set `VER010` to `none` to hide the older hint therefore now fails; remove the setting. `verifiable-query check` reports the error and the warning.
 
 It is **information**, and nothing fails to build, where no line above holds and the type still keeps the full check at entry: for example a member no rule reads that can be set or can change (such a member stays free), or a rule that calls code that cannot be read. `[TypeAlias<T>]` types, which check their own constructor, and abstract types are not reported.
 
 ```csharp
+using System.Text.Json.Serialization;
+using Verifiable.Contracts;
+
 [Verifiable]
-public readonly partial record struct Account
+public readonly partial record struct Stay
 {
     [JsonConstructor]
-    public Account(AccountId id, decimal balance)
+    public Stay(int nights)
     {
-        Id = id;
-        Balance = balance;
+        Spec.Requires(nights >= 1, "A stay is at least one night.");
+        Nights = nights;
         VerifiableEntry.Built(this);
     }
 
-    public AccountId Id { get; }
-    public decimal Balance { get; }
+    public int Nights { get; }
+
+    [Invariant("A stay is at least one night.")]
+    public bool AtLeastOne => Nights >= 1;
 }
 ```
 
-**Fix:** the quick fix (and `verifiable-query fix --rule VER010`) writes this from a positional record: camelCase parameters, get-only properties, `[JsonConstructor]` on a struct where System.Text.Json is referenced, and `partial`. Parameter defaults, attributes, comments and XML docs move with their members. To a constructor the type declares it only adds the check. With the fix on a positional record, each `with` on the type becomes a constructor call, and named arguments take the new names, in every project of the solution that references it.
+**Fix:** see the [migration note](../guides/domain-types.md#migrating-a-positional-record). The quick fix (and `verifiable-query fix --rule VER010 --apply`) writes this form, without the `Spec.Requires`, from a positional record: camelCase parameters, get-only properties, `[JsonConstructor]` on a struct where System.Text.Json is referenced, and `partial`. It does not add `readonly` to a struct that lacks it; add it yourself. Parameter defaults, attributes, comments and XML docs move with their members. To a constructor the type declares it only adds the check. With the fix on a positional record, each `with` on the type becomes a constructor call, and named arguments take the new names, in every project of the solution that references it.
 
 Before it is offered, the project and the projects that reference it are compiled as rewritten. It is **not offered** where one of them then has an error or a warning it did not have (a `with` on a type parameter, the record's `Deconstruct` taken as a delegate), or where the result might not do what the code did:
 

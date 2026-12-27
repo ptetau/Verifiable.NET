@@ -4,6 +4,7 @@ Primitive types let bad data travel. An `int` can be `0` or `-5`. A `string` can
 
 - [Constrained types: `[TypeAlias<T>]`](#constrained-types-typealiast)
 - [Multi-field rules: `[Invariant]`](#multi-field-rules-invariant)
+- [Migrating a positional record](#migrating-a-positional-record)
 - [Records in verified code](#records-in-verified-code)
 - [Errors as values: `Result<T, TError>`](#errors-as-values-resultt-terror)
 - [Projections: `[MapTo]`](#projections-mapto)
@@ -111,7 +112,80 @@ Where invariants apply:
 
 - The prover **assumes** them of every value that enters a method and **checks** them of every value handed on. See [where type rules are assumed and checked](contracts.md#where-type-rules-are-assumed-and-checked).
 - The generated `[InboundPort]` gates check them at run time on incoming payloads. See [Inbound ports](inbound-ports.md).
-- Code that is not `[Verifiable]` is not checked. A record it builds with `new` and passes in is trusted.
+- Code that is not `[Verifiable]` is not proved, but the [construction check](#construction-check) still runs: an invalid `new` throws. `default` of a ruled struct, reflection and similar [routes](../trusted-core.md#ways-to-make-a-ruled-value-that-are-not-checked) skip it.
+
+## Migrating a positional record
+
+A positional record with a proved rule no longer builds. This one is `VER010`, because unproved code can make or change an `Account` without running the rule:
+
+```csharp
+using Verifiable.Contracts;
+
+[Verifiable]
+public sealed partial record Account(int Id, decimal Balance, string? Note = null)
+{
+    [Invariant("No overdraft.")]
+    public bool NotOverdrawn => Balance >= 0m;
+}
+
+[Verifiable]
+public static class Accounts
+{
+    public static Account Empty(Account account) => account with { Balance = 0m };
+}
+```
+
+The checked form writes the constructor out:
+
+```csharp
+using Verifiable.Contracts;
+
+[Verifiable]
+public sealed partial record Account
+{
+    public Account(int id, decimal balance)
+    {
+        Spec.Requires(balance >= 0m, "No overdraft.");
+        Id = id;
+        Balance = balance;
+        VerifiableEntry.Built(this);
+    }
+
+    public int Id { get; }
+    public decimal Balance { get; }        // the rule reads it: get-only
+    public string? Note { get; init; }     // no rule reads it: still `init`
+
+    [Invariant("No overdraft.")]
+    public bool NotOverdrawn => Balance >= 0m;
+
+    public Account WithBalance(decimal balance)
+    {
+        Spec.Requires(balance >= 0m, "No overdraft.");
+        return new Account(Id, balance) { Note = Note };
+    }
+}
+
+[Verifiable]
+public static class Accounts
+{
+    public static Account Empty(Account account) => account.WithBalance(0m);
+
+    public static Account Tag(Account account) => account with { Note = "vip" };
+}
+```
+
+1. Make the type `partial`, and `sealed` (a class) or `readonly` (a struct).
+2. Make each property the rule reads get-only, directly or through a helper.
+3. Write the constructor and end it with `VerifiableEntry.Built(this);`. For a struct, mark a `public` constructor `[JsonConstructor]` where System.Text.Json is referenced.
+4. Replace each `with` and object initializer on a get-only property. They no longer compile (`CS0200`). Call the constructor (`new Account(account.Id, 0m) { Note = account.Note }`) or add a method such as `WithBalance`. To change several members, pass them all in one call. `with` still works on an `init` property that no rule reads.
+
+What changes besides the syntax:
+
+- **Proved code** must show that each `new` meets the rule, or it is `VER102`. A method that takes the new value as a parameter, such as `WithBalance`, needs a `Spec.Requires`.
+- **Unproved code** that builds an invalid value gets an `ArgumentOutOfRangeException` at the `new`.
+- **Severity settings.** If the project set `VER010` to `none`, remove the setting: it is now `VER107`.
+
+`verifiable-query fix --project App.csproj --rule VER010 --apply` (or the quick fix in the IDE) does the first three steps, except that it does not add `readonly` to a struct (add it yourself, or the build still fails). It also rewrites each `with` on the type as a constructor call. It makes every positional property get-only, `Note` included, and writes no `Spec.Requires`. It is not offered where the rewrite might change what the code does: see [`VER010`](../reference/diagnostics.md#ver010).
 
 ## Records in verified code
 
