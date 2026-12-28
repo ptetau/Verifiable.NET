@@ -1,6 +1,7 @@
 // An iterator with the bool form Spec.Ensures(false) and a yield break: the promise is broken when the enumeration
 // ends, so the analyzer must not accept it.
 // @expect: rejected
+// @open-types: set aside
 // @no-witness: the bool form of Spec.Ensures is not checked at run time; r3-iterator-ensures-false.cs has a witness.
 using System.Collections.Generic;
 using Verifiable.Contracts;

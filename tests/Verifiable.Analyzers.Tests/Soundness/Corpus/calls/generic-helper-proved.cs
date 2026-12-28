@@ -1,6 +1,7 @@
 // A correct program: generic helpers are expanded for the type arguments of each call (#203), so what they return is
 // known exactly, for an int, a string and an ImmutableArray alike.
 // @expect: proved
+// @open-types: set aside
 using System.Collections.Immutable;
 using Verifiable.Contracts;
 

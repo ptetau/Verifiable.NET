@@ -1,5 +1,6 @@
 // `T : struct, ICalc` does not fix which Calc runs: a struct can implement it, so the default method's body is not the one called.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.DimStruct.Demo()
 using Verifiable.Contracts;
 

@@ -5,6 +5,7 @@
 // not-null rule comes from a type only where its annotation at that position says not null. Each call below throws
 // NullReferenceException.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.OeApp.Element()
 // @witness: Corpus.Calls.OeApp.TypedLocal()
 // @witness: Corpus.Calls.OeApp.FirstItem()

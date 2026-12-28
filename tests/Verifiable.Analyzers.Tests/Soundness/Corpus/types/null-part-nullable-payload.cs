@@ -3,6 +3,7 @@
 // an SBox<Square>, and the check that the value handed to Read has a square in it saw nothing to check, while Read
 // assumed one. Boom was proved, and throws NullReferenceException.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.NnpApp.Boom()
 using Verifiable.Contracts;
 

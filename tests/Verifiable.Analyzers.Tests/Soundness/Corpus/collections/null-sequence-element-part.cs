@@ -2,6 +2,7 @@
 // ImmutableList<ImmutableList<NseSquare?>>), was handed on as one whose elements' parts are not null. The check stopped at
 // the elements themselves, so BoxedBoom and ListedBoom were proved: each throws NullReferenceException.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Collections.NseApp.BoxedBoom()
 // @witness: Corpus.Collections.NseApp.ListedBoom()
 using System.Collections.Immutable;

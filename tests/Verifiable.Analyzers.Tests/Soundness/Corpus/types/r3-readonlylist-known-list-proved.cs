@@ -1,5 +1,6 @@
 // An ImmutableList seen through IReadOnlyList is still that list, so its count is known.
 // @expect: proved
+// @open-types: set aside
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using Verifiable.Contracts;

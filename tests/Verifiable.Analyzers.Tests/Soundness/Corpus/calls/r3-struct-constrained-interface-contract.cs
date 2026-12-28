@@ -1,5 +1,6 @@
 // A struct constrained to an interface whose default method has a contract: the struct's own method runs and breaks it.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.DimStructContract.Demo()
 using Verifiable.Contracts;
 

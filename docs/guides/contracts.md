@@ -121,7 +121,7 @@ public readonly record struct Pair(int Left, int Right)
 
 A `void` method's `Spec.Ensures(condition)` is checked where the method ends.
 
-**Iterators take preconditions only.** A method with `yield return` or `yield break` may have `Spec.Requires`, and its body is checked (division, overflow, callee preconditions). A `Spec.Ensures` or `Spec.EnsuresWhen` on it is `VER101`: it would be about the sequence the iterator yields, which the prover does not build. Return an `ImmutableArray<T>` built in the method instead.
+**Iterators are refused.** A method with `yield return` or `yield break` gives an `IEnumerable<T>`, which does not [say what it holds](generics.md#a-type-says-what-it-holds) (`VER006`). Return an `ImmutableArray<T>` built in the method instead.
 
 ## Conditional contracts
 

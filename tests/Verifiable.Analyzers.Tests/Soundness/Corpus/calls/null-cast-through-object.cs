@@ -3,6 +3,7 @@
 // NctBox<NctSquare>. First and BoxSeven were proved as if their parts are not null: both calls throw
 // NullReferenceException.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.NctApp.CastList()
 // @witness: Corpus.Calls.NctApp.CastBox()
 using System.Collections.Immutable;

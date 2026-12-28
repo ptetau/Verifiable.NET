@@ -2,6 +2,7 @@
 // counted the call as one of IcM.M, never of IcS.M, so the cycle went unseen and no Spec.Decreases was asked for.
 // Go() never returns (stack overflow).
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.HiddenCalls.IcDemo.Go()
 using Verifiable.Contracts;
 

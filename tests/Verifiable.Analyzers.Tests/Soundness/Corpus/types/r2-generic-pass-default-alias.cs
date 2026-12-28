@@ -1,5 +1,6 @@
 // default(GId) passes through a generic identity method and reaches a callee that assumes GId is valid.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.GenPass.Caller()
 using Verifiable.Contracts;
 

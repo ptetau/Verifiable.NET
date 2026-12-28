@@ -3,6 +3,7 @@
 // saw nothing to check, while Read assumed one. Boom was proved, and throws NullReferenceException for a Derived<Square?>
 // holding null.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.NpuApp.Boom(new Corpus.Types.NpuDerived<Corpus.Types.NpuSquare?>(null, 1))
 using Verifiable.Contracts;
 

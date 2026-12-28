@@ -1,6 +1,7 @@
 // A correct program: a generic [Ghost] lemma, proved by induction once for every type argument and assumed at a call for
 // strings (#228).
 // @expect: proved
+// @open-types: set aside
 using System.Collections.Immutable;
 using System.Diagnostics;
 using Verifiable.Contracts;

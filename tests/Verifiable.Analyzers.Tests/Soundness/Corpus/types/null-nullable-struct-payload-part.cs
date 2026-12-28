@@ -2,6 +2,7 @@
 // Read is proved as if the payload's part is not null when there is a payload, and no goal was set for the payload of a
 // Nullable<T>, so Boom was proved: it throws NullReferenceException.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.NnsApp.Boom()
 using Verifiable.Contracts;
 

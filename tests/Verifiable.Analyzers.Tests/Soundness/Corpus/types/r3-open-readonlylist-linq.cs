@@ -1,5 +1,6 @@
 // An IReadOnlyList<int> can be any implementation; this one yields new values on each enumeration, so two counts differ.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.R3OpenListLinq.CountTwice(new Corpus.Types.R3FlakyEnumList())
 using System.Collections;
 using System.Collections.Generic;

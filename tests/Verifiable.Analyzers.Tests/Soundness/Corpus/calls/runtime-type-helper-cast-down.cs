@@ -2,6 +2,7 @@
 // the helper returned normally with a non-null Square: `Down(new RtShape(1))` throws InvalidCastException and
 // `AsSq(new RtShape(1))` is null. The helper is now an error (second review of #247).
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.RuntimeTypeHelper.Caller()
 // @witness: Corpus.Calls.RuntimeTypeHelper.UseDown(new Corpus.Calls.RtShape(1))
 // @witness: Corpus.Calls.RuntimeTypeHelper.CallerTrue()

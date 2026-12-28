@@ -1,5 +1,6 @@
 // Calling Equals through IEquatable<string> on a null string throws NullReferenceException.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Strings.EquatableNull.Same(null, null)
 using System;
 using Verifiable.Contracts;

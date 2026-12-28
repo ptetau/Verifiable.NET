@@ -1,5 +1,6 @@
 // Two distinct objects are not equal by reference, though `object` has no fields to tell them apart.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.ObjRefEq.Same(new object(), new object())
 using Verifiable.Contracts;
 

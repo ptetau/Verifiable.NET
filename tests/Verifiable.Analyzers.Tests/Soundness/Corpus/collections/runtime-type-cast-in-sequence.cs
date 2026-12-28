@@ -2,6 +2,7 @@
 // the shortcuts that read the sequence and never checked: an ImmutableArray<int> is no IEnumerable<long>, so each cast
 // below throws InvalidCastException (second review of #247).
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Collections.RuntimeTypeCastInSequence.ToList(System.Collections.Immutable.ImmutableArray.Create(1, 2))
 // @witness: Corpus.Collections.RuntimeTypeCastInSequence.CreateRange(System.Collections.Immutable.ImmutableArray.Create(1, 2))
 // @witness: Corpus.Collections.RuntimeTypeCastInSequence.AddRange(System.Collections.Immutable.ImmutableList.Create(1), System.Collections.Immutable.ImmutableList.Create(2L))

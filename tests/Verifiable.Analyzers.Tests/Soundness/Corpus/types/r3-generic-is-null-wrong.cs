@@ -1,6 +1,7 @@
 // `is null` on a value of a type parameter depends on the type argument: a null string is null. A generic method that
 // claims its argument never is must be refuted, not proved for every T (#228).
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.GenericIsNullWrong.OfString(null)
 using Verifiable.Contracts;
 

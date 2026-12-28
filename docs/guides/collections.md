@@ -23,9 +23,9 @@ The complete member list, with what each can throw, is in [Framework members](..
 | `ImmutableSortedSet<T>`, `ImmutableSortedDictionary<K, V>` | Modelled for keys of an integer type, `char`, `bool` or an enum only. |
 | `ReadOnlySpan<T>`, `ReadOnlyMemory<T>` | Modelled as immutable sequences. |
 | `List<T>`, `Dictionary<K, V>`, `T[]`, `HashSet<T>`, `IList<T>`, `ICollection<T>`, `IDictionary<K, V>`, `ISet<T>`, the `System.Collections.Concurrent` collections, `Span<T>`, `Memory<T>`, `StringBuilder` | `VER002`. |
-| `IReadOnlyList<T>`, `IImmutableList<T>` | Pass the gatekeeper, but the prover does not read one it only knows through the interface (`VER101`). See below. |
+| `IEnumerable<T>`, `IReadOnlyList<T>`, `IImmutableList<T>` and the other interfaces | `VER006`. See below. |
 
-**Interfaces.** An `IReadOnlyList<T>` or `IImmutableList<T>` that is a parameter, field or call result may be any implementation: a mutable list, or a hand-written one whose reads differ. So reading it (`Count`, an index, a query, `foreach`, `Add`) is `VER101`. Take an `ImmutableList<T>` or `ImmutableArray<T>` instead. An `ImmutableList<T>` assigned to an `IReadOnlyList<T>` local keeps its model.
+**Interfaces.** An `IEnumerable<T>`, `IReadOnlyList<T>` or `IImmutableList<T>` may be any implementation: a mutable list, or a hand-written one whose reads differ. So a value may not have such a type (`VER006`). Take an `ImmutableList<T>` or `ImmutableArray<T>` instead. See [a type says what it holds](generics.md#a-type-says-what-it-holds).
 
 ## Sequences: `ImmutableArray<T>` and `ImmutableList<T>`
 

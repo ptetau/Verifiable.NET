@@ -1,6 +1,7 @@
 // A correct program: generic records are modelled per instantiation (construction, with, equality, positional patterns),
 // and a phantom type parameter (a unit stored nowhere) keeps the type's invariant on what generic code returns.
 // @expect: proved
+// @open-types: set aside
 using Verifiable.Contracts;
 
 namespace Corpus.Types;

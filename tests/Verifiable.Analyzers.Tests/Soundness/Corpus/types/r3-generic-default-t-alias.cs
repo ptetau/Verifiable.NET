@@ -1,5 +1,6 @@
 // MakeDefault<T>() returns default(T); at T = R3GDPos that is a value whose Value is 0, which breaks IsValid.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.R3GenDefault.Use()
 using Verifiable.Contracts;
 

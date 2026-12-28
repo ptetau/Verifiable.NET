@@ -1,5 +1,6 @@
 // The class defines == so that nothing equals anything, not even itself.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.NonRefl.Same(1)
 using Verifiable.Contracts;
 
