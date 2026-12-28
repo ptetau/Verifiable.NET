@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -136,8 +137,19 @@ internal static class NullSources
         var instead = type.SpecialType == SpecialType.System_String
             ? "string.Empty"
             : "throw new System.InvalidOperationException()";
-        return $" A Razor `@bind` writes such a setter: write `@bind:get=\"{name}\" @bind:set=\"v => {name} = v ?? {instead}\"`, " +
+        var given = UnusedName(target.Syntax);
+        return $" A Razor `@bind` writes such a setter: write `@bind:get=\"{name}\" @bind:set=\"{given} => {name} = {given} ?? {instead}\"`, " +
                $"or declare `{name}` as `{Shown(type)}?`.";
+    }
+
+    /// <summary>A name for the parameter of the suggested lambda that hides nothing <paramref name="target"/> names.</summary>
+    private static string UnusedName(SyntaxNode target)
+    {
+        var used = new HashSet<string>(target.DescendantTokens().Select(t => t.ValueText), StringComparer.Ordinal);
+        return Enumerable.Range(2, used.Count)
+            .Select(i => "v" + i.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            .Prepend("v")
+            .First(name => !used.Contains(name));
     }
 
     /// <summary>
@@ -148,7 +160,8 @@ internal static class NullSources
         member is IPropertySymbol { IsStatic: false } &&
         HasAttribute(member.GetAttributes(), "Microsoft.AspNetCore.Components.InjectAttribute", compilation)
             ? $" Blazor sets an `[Inject]` property: write `[Inject] public required {Shown(type)} {member.Name} {{ get; set; }}`. " +
-              $"Where Razor's `@inject {Shown(type)} {member.Name}` wrote it, delete that line and put this in `@code`."
+              $"Where Razor's `@inject {Shown(type)} {member.Name}` wrote it, delete that line and put this in the component's `@code`; " +
+              "`_Imports.razor` cannot hold `@code`, so for a line there put it in a base class that `_Imports.razor` names with `@inherits`."
             : null;
 
     private static void AnalyzeMemberInitializer(OperationAnalysisContext ctx)

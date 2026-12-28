@@ -196,6 +196,8 @@ Off (the default), the guards and the `Spec.Requires` calls carry `[Conditional(
 </PropertyGroup>
 ```
 
+A project with `.cshtml` files (Razor Pages, MVC) cannot turn this on yet: it does not build, because the properties Razor writes into each page and view are [`VER008`](../reference/diagnostics.md#ver008) and cannot be edited.
+
 The prover assumes a fixed set of facts when a proved method starts: the cage entry contract. They are its `Spec.Requires`, non-null references, values that follow their `TypeAlias` or `Refined` rules, `[Invariant]` types that hold their invariant, closed enums that hold a declared member (with `VerifiableClosedEnums`), and `ImmutableArray` values that are not `default` (with `VerifiableNonDefaultImmutableArrays`). `VER008` checks that every caller that is not proved keeps that contract. Candidate, `[PureAxiom]` and `[Ghost]` code counts as not proved.
 
 It is then reported when unverified shell code:

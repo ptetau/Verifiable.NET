@@ -173,6 +173,31 @@ public partial class NullSourceTests
         Assert.Contains(way, string.Join(' ', message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("v")]
+    [InlineData("v1")]
+    public async Task TheBindSetterSuggested_CompilesWhereTheTargetUsesItsParameterName(string item)
+    {
+        var declared = Component + "public sealed class Box { public string Name = \"\"; public string[] All = []; }\n";
+        var source = declared + "public sealed class P : ComponentBase { void M(Box[] list) { foreach (var " + item + " in list) " +
+            "EventCallback.Factory.CreateBinder(this, (string? x) => " + item + ".Name = x!, " + item + ".Name); } }";
+        var message = Assert.Single(await Reports(("Page.cs", source))).GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        var suggested = message.Split("@bind:set=\"")[1].Split('"')[0];
+
+        var written = declared + "public static class Q { static void M(Box[] list) { foreach (var " + item + " in list) " +
+            "{ System.Action<string?> set = " + suggested + "; set(null); } } }";
+        Assert.Empty(await Reports(("Page.cs", written)));
+    }
+
+    [Fact]
+    public async Task AReportOnAnInjectedMember_SaysWhatToWriteForALineInImports()
+    {
+        const string source = "public sealed partial class P : ComponentBase { [Inject] private string S { get; set; } = default!; }";
+        var message = Assert.Single(await Reports(("Page.cs", Component + source))).GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains("`_Imports.razor` cannot hold `@code`", message, StringComparison.Ordinal);
+        Assert.Contains("base class", message, StringComparison.Ordinal);
+    }
+
     // What the Razor compiler writes for the ways forward, as a real Razor build gave it.
     [Theory]
     [InlineData("public sealed class P : ComponentBase { [Inject] public required string S { get; set; } }")]
