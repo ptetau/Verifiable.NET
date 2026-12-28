@@ -19,6 +19,11 @@ internal sealed partial class CfgSsaLowerer
 
     private readonly List<SumLink> _sumLinks = [];
 
+    /// <summary>
+    /// A term with a binder of its own is not linked, so an argument never holds a name that means something only inside it.
+    /// </summary>
+    private static bool HasBinder(string term) => term.Split('(', ' ').Any(word => word is "let" or "forall" or "exists");
+
     private static string KindOfSum(string sort, string idxSort, string idxVar, bool roundedDecimal) =>
         $"{sort}|{idxSort}|{idxVar}|{(roundedDecimal ? "rounded" : "exact")}";
 
@@ -26,7 +31,7 @@ internal sealed partial class CfgSsaLowerer
     private void LinkSumFunctions(SumFunctionInfo made)
     {
         // Under a binder the declarations and facts made may be dropped again (see EmitSequenceElementAssumptions).
-        if (_assertionBinders.Count > 0) return;
+        if (_assertionBinders.Count > 0 || HasBinder(made.Term)) return;
         foreach (var other in _sumFunctions.Values.Where(f => string.Equals(f.Kind, made.Kind, StringComparison.Ordinal) && _decls.Contains(f.Declaration)).ToList())
         {
             var (function, general) = made.ParamNames.Length == 0 ? (made, other) : (other, made);
@@ -59,14 +64,10 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
-    /// The arguments for which the term of <paramref name="general"/> reads exactly as <paramref name="term"/>, or null. A
-    /// term with a binder of its own is left out, so an argument never holds a name that means something only inside it.
+    /// The arguments for which the term of <paramref name="general"/> reads exactly as <paramref name="term"/>, or null.
     /// </summary>
     private static string[]? ArgumentsThatGive(SumFunctionInfo general, string term)
     {
-        string[] binders = ["(let ", "(forall ", "(exists "];
-        if (binders.Any(b => term.Contains(b, StringComparison.Ordinal))) return null;
-
         var arguments = new Dictionary<string, string>(StringComparer.Ordinal);
         var at = 0;
         var read = 0;
