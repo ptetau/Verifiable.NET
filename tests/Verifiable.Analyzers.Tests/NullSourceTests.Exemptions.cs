@@ -25,10 +25,10 @@ public partial class NullSourceTests
         var compilation = CSharpCompilation.Create(
             "AnalyzerTestAssembly",
             trees,
-            [.. AnalyzerTestHarness.CollectDefaultReferences(null), Blazor],
+            [.. AnalyzerTestHarness.CollectDefaultReferences(extraReferences: null), Blazor],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         var options = new AnalyzerOptions([], new AnalyzerTestHarness.DictionaryConfigOptionsProvider(InboundBoundaryCrossingTests.EnforceOpts));
-        var diagnostics = await compilation.WithAnalyzers([new InboundBoundaryAnalyzer()], options).GetAllDiagnosticsAsync();
+        var diagnostics = await compilation.WithAnalyzers([new InboundBoundaryAnalyzer()], options).GetAllDiagnosticsAsync().ConfigureAwait(false);
         Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("AD", StringComparison.Ordinal));
         return diagnostics.Where(d => string.Equals(d.Id, "VER008", StringComparison.Ordinal))
             .Select(d => d.Location.SourceTree!.ToString().Substring(d.Location.SourceSpan.Start, d.Location.SourceSpan.Length))
