@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 #if VERIFIABLE_ANALYZERS
@@ -245,7 +246,11 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             .Collect()
             .SelectMany(static (results, _) => DeduplicateAndSortGates(results));
 
-        context.RegisterSourceOutput(gates, static (spc, gate) => EmitGateFile(spc, gate));
+        context.RegisterSourceOutput(gates, static (spc, gate) => spc.AddSource(gate.HintName, GateSource(gate)));
+        // Worked out in a step of its own: it reads the compilation, and its files change only when their text does.
+        context.RegisterSourceOutput(
+            gates.Collect().Combine(context.CompilationProvider).SelectMany(static (t, cancellationToken) => DtoRecords(t.Left, t.Right, cancellationToken)),
+            static (spc, record) => spc.AddSource(record.HintName, record.Source));
 
         var portClasses = carried
             .Collect()
@@ -971,7 +976,34 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
     private static EquatableArray<EquatableString> ToEquatableStrings(IEnumerable<string> items) =>
         new(items.Select(static s => new EquatableString(s)).ToImmutableArray());
 
-    private static void EmitGateFile(SourceProductionContext spc, GateModel shape)
+    /// <summary>
+    /// What each DTO's constructor leaves unset (#366), recorded as for a type the project wrote: without it a caller in
+    /// another assembly takes the DTO as unknown (#364). The contract metadata generator does not see these files. Nothing
+    /// else of them is recorded, so verified code still may not rely on them.
+    /// </summary>
+    private static ImmutableArray<(string HintName, string Source)> DtoRecords(
+        ImmutableArray<GateModel> gates, Compilation compilation, System.Threading.CancellationToken cancellationToken)
+    {
+        var options = compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? CSharpParseOptions.Default;
+        var files = gates
+            .Select(gate => (gate.HintName, Tree: CSharpSyntaxTree.ParseText(GateSource(gate), options, cancellationToken: cancellationToken)))
+            .ToList();
+        // A DTO names the DTOs of its parts, which other gate files declare.
+        var withGates = compilation.AddSyntaxTrees(files.Select(static f => f.Tree));
+        var records = ImmutableArray.CreateBuilder<(string HintName, string Source)>();
+        foreach (var (hintName, tree) in files)
+        {
+            if (ContractMetadataGenerator.UnsetEntriesOf(withGates, tree, cancellationToken) is { } metadata)
+            {
+                var name = hintName.Substring(0, hintName.Length - ".g.cs".Length);
+                records.Add((name + Verifiable.Shared.GeneratedCodeExemptions.MetadataHintSuffix, Verifiable.Shared.GeneratorOutputMarker.Stamp(metadata)));
+            }
+        }
+
+        return records.ToImmutable();
+    }
+
+    private static string GateSource(GateModel shape)
     {
         var usings = new HashSet<string>(shape.UsingDirectives.Select(static u => u.Value), StringComparer.Ordinal)
         {
@@ -1014,7 +1046,7 @@ public sealed class InboundPortGenerator : IIncrementalGenerator
             sb.AppendLine("}");
         }
 
-        spc.AddSource(shape.HintName, Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString()));
+        return Verifiable.Shared.GeneratorOutputMarker.Stamp(sb.ToString());
     }
 
     private static void EmitClosedUnionGate(StringBuilder sb, string indent, GateModel shape)

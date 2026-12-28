@@ -180,7 +180,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
 
             var method = reference.Method;
             AnalyzeConstructedTypeArguments(ctx, method, reference.Syntax.GetLocation());
-            foreach (var target in Targets(method, exactly: !reference.IsVirtual || !CfgSsaLowerer.IsOverridable(method)))
+            foreach (var target in Targets(method, exactly: !reference.IsVirtual || !CfgSsaLowerer.IsOverridable(method), reference.Instance?.Type))
             {
                 if ((DelegateReason(target, method) ?? (CageEntryContract.ProofReliesOnEntry(target) ? DelegateParts(method, reference) : null)) is { } why)
                 {
@@ -305,7 +305,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            foreach (var target in Targets(method, exactly))
+            foreach (var target in Targets(method, exactly, InstanceOf(site)?.Type))
             {
                 // A precondition counts whoever relies on it: a proved member, a [PureAxiom] or a generated template member
                 // (ReadUnchecked's bounds, #322) alike. Nothing is exempt for being an intrinsic.
@@ -325,9 +325,10 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
 
         /// <summary>
         /// The members a call of <paramref name="method"/> may run whose entry contract counts: the member itself, and when
-        /// another implementation may run, every proved override or implementation in this compilation.
+        /// another implementation may run, every proved override or implementation in this compilation that a value of the
+        /// receiver's static type <paramref name="receiver"/> (null: not known) can run.
         /// </summary>
-        private IEnumerable<IMethodSymbol> Targets(IMethodSymbol method, bool exactly)
+        private IEnumerable<IMethodSymbol> Targets(IMethodSymbol method, bool exactly, ITypeSymbol? receiver)
         {
             yield return method;
             if (exactly || !(CfgSsaLowerer.IsOverridable(method) || method is { IsStatic: true, IsAbstract: true } or { IsStatic: true, IsVirtual: true }))
@@ -337,7 +338,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
 
             if (_provedImplementations.Value.TryGetValue(method.OriginalDefinition, out var implementations))
             {
-                foreach (var implementation in implementations)
+                foreach (var implementation in implementations.Where(i => VirtualDispatch.MayRun(receiver, i.ContainingType)))
                 {
                     yield return implementation;
                 }

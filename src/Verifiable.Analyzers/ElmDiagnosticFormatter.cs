@@ -135,7 +135,10 @@ internal static class ElmDiagnosticFormatter
             return null;
         }
 
-        var span = location.GetMappedLineSpan();
+        // The text is that of the tree reported on, so its lines are found there; they are numbered as the file they are
+        // mapped from numbers them (`#line`, which a Razor page compiles to).
+        var span = location.GetLineSpan();
+        var offset = location.GetMappedLineSpan().StartLinePosition.Line - span.StartLinePosition.Line;
         var startLine = Math.Max(0, Math.Min(span.StartLinePosition.Line, text.Lines.Count - 1));
         var endLine = Math.Max(startLine, Math.Min(span.EndLinePosition.Line, text.Lines.Count - 1));
 
@@ -154,7 +157,7 @@ internal static class ElmDiagnosticFormatter
             ctx.IsInSource &&
             ReferenceEquals(ctx.SourceTree, location.SourceTree))
         {
-            var ctxSpan = ctx.GetMappedLineSpan();
+            var ctxSpan = ctx.GetLineSpan();
             var ctxStart = Math.Max(0, Math.Min(ctxSpan.StartLinePosition.Line, text.Lines.Count - 1));
             var ctxEnd = Math.Max(ctxStart, Math.Min(ctxSpan.EndLinePosition.Line, text.Lines.Count - 1));
             if (ctxEnd > ctxStart && ctxSpan.EndLinePosition.Character == 0)
@@ -169,7 +172,7 @@ internal static class ElmDiagnosticFormatter
             }
         }
 
-        var numWidth = (displayEnd + 1).ToString().Length;
+        var numWidth = Math.Max(1, displayEnd + 1 + offset).ToString().Length;
         var gutter = new string(' ', numWidth);
         var excerpt = new StringBuilder();
         excerpt.AppendLine($"{gutter} |");
@@ -180,7 +183,7 @@ internal static class ElmDiagnosticFormatter
             for (var lineIdx = displayStart; lineIdx <= displayEnd; lineIdx++)
             {
                 var lineText = text.Lines[lineIdx].ToString();
-                var lineNum = (lineIdx + 1).ToString().PadLeft(numWidth);
+                var lineNum = (lineIdx + 1 + offset).ToString().PadLeft(numWidth);
                 excerpt.AppendLine($"{lineNum} | {lineText}");
 
                 if (lineIdx == startLine)
@@ -206,21 +209,21 @@ internal static class ElmDiagnosticFormatter
         {
             for (var lineIdx = displayStart; lineIdx <= displayEnd; lineIdx++)
             {
-                AppendMarkedLine(excerpt, text.Lines[lineIdx].ToString(), lineIdx, numWidth, lineIdx >= startLine && lineIdx <= endLine, isLast: lineIdx == displayEnd);
+                AppendMarkedLine(excerpt, text.Lines[lineIdx].ToString(), lineIdx + offset, numWidth, lineIdx >= startLine && lineIdx <= endLine, isLast: lineIdx == displayEnd);
             }
         }
         else
         {
             for (var lineIdx = displayStart; lineIdx < displayStart + 3; lineIdx++)
             {
-                AppendMarkedLine(excerpt, text.Lines[lineIdx].ToString(), lineIdx, numWidth, lineIdx >= startLine && lineIdx <= endLine, isLast: false);
+                AppendMarkedLine(excerpt, text.Lines[lineIdx].ToString(), lineIdx + offset, numWidth, lineIdx >= startLine && lineIdx <= endLine, isLast: false);
             }
 
             excerpt.AppendLine($"{gutter} | ... ({totalLines - 5} more lines)");
 
             for (var lineIdx = displayEnd - 1; lineIdx <= displayEnd; lineIdx++)
             {
-                AppendMarkedLine(excerpt, text.Lines[lineIdx].ToString(), lineIdx, numWidth, lineIdx >= startLine && lineIdx <= endLine, isLast: lineIdx == displayEnd);
+                AppendMarkedLine(excerpt, text.Lines[lineIdx].ToString(), lineIdx + offset, numWidth, lineIdx >= startLine && lineIdx <= endLine, isLast: lineIdx == displayEnd);
             }
         }
 

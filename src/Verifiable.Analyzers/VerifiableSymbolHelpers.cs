@@ -496,7 +496,7 @@ internal static class VerifiableSymbolHelpers
     internal static readonly System.Collections.Immutable.ImmutableArray<(string Generator, System.Collections.Immutable.ImmutableArray<string> HintEnds)> GeneratorHintEnds =
     [
         ("TypeAliasGenerator", [".Refined.g.cs", ".TypeAlias.g.cs"]),
-        ("InboundPortGenerator", [".InboundPort.g.cs", ".Gate.g.cs"]),
+        ("InboundPortGenerator", [".InboundPort.g.cs", ".Gate.g.cs", ".Gate" + Verifiable.Shared.GeneratedCodeExemptions.MetadataHintSuffix]),
         ("EffectsGenerator", [".Effects.g.cs"]),
         ("MapToGenerator", [".MapTo.g.cs"]),
         ("DatedRulesGenerator", [".Dated.g.cs", ".ValueTable.g.cs", ".Dated" + Verifiable.Shared.GeneratedCodeExemptions.MetadataHintSuffix, ".ValueTable" + Verifiable.Shared.GeneratedCodeExemptions.MetadataHintSuffix]),

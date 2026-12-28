@@ -268,6 +268,47 @@ public class LibraryUnsetMemberTests
         Assert.Contains($"leaves {named} unset", Message(report), StringComparison.Ordinal);
     }
 
+    // As in an application: the whole domain assembly is [Verifiable], so its DTOs count as made by checked code.
+    private const string Ports =
+        "[assembly: Verifiable]\n" +
+        "[Verifiable] public sealed record Item(string Title, int Rank, System.Collections.Immutable.ImmutableArray<int> Tags);\n" +
+        "public enum Hue { Red = 1 }\n" +
+        "[Verifiable] public sealed record Paint(Hue Hue);\n" +
+        "[Verifiable] public static class Api {\n" +
+        "  [InboundPort] public static int Rank(Item item) => item.Rank;\n" +
+        "  [InboundPort] public static int Coat(Paint paint) => 1; }";
+
+    /// <summary>
+    /// The DTOs a library's ports generate are recorded like its own types (#364): refused only for a member their
+    /// constructor really leaves unset, and only where the library's build is one a caller believes.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "new RawItem()", null)]
+    [InlineData(true, "new RawItem { Title = \"a\" }", null)]
+    [InlineData(true, "new RawPaint()", null)]
+    [InlineData(true, "new RawPaint()", "leaves `Hue` unset", "build_property.VerifiableClosedEnums")]
+    [InlineData(true, "new RawPaint { Hue = Hue.Red }", null, "build_property.VerifiableClosedEnums")]
+    [InlineData(false, "new RawItem()", "does not record")]
+    public async Task APortsDtoIsRecordedByItsLibrary(bool checkedBuild, string creation, string? named, string? setting = null)
+    {
+        var (_, library) = Library(Ports, checkedBuild);
+        var consumer = Consumer($"public static class Probe {{\n public static object Make() => {creation}; }}", library);
+
+        AssertVer008(await Ver008Of(consumer, optIn: true, setting), named);
+    }
+
+    /// <summary>A type written by hand that only looks like a port's DTO is judged by what it is.</summary>
+    [Theory]
+    [InlineData(true, "leaves `Value` unset")]
+    [InlineData(false, "does not record")]
+    public async Task AHandWrittenLookalikeOfADtoIsNotTrusted(bool checkedBuild, string named)
+    {
+        var (_, library) = Library("#pragma warning disable CS8618\n[assembly: Verifiable]\n[Verifiable] public sealed class RawItem { public object Value { get; set; } }", checkedBuild);
+        var consumer = Consumer("public static class Probe {\n public static object Make() => new RawItem(); }", library);
+
+        AssertVer008(await Ver008Of(consumer, optIn: true), named);
+    }
+
     /// <summary>A constructor chained to one of a library that recorded nothing of it is not known to set anything.</summary>
     [Theory]
     [InlineData(false, new[] { "Make" })]
@@ -334,11 +375,22 @@ public class LibraryUnsetMemberTests
         AssertVer008(await Ver008Of(consumer), named);
     }
 
-    private static async Task<List<string>> Ver008Of(CSharpCompilation compilation)
+    private static async Task<List<string>> Ver008Of(CSharpCompilation compilation, bool optIn = false, string? setting = null)
     {
+        var properties = new Dictionary<string, string>(AnalyzerTestHarness.CheckedBuild, StringComparer.Ordinal);
+        if (optIn)
+        {
+            properties["build_property.VerifiableEnforceInboundBoundary"] = "true";
+        }
+
+        if (setting is not null)
+        {
+            properties[setting] = "true";
+        }
+
         var diagnostics = await compilation.WithAnalyzers(
             [new InboundBoundaryAnalyzer()],
-            new AnalyzerOptions(additionalFiles: [], AnalyzerTestHarness.GeneratorOptions(AnalyzerTestHarness.CheckedBuild))).GetAllDiagnosticsAsync().ConfigureAwait(false);
+            new AnalyzerOptions(additionalFiles: [], AnalyzerTestHarness.GeneratorOptions(properties))).GetAllDiagnosticsAsync().ConfigureAwait(false);
         return diagnostics.Where(d => string.Equals(d.Id, "VER008", StringComparison.Ordinal)).Select(Message).ToList();
     }
 
