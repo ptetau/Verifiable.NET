@@ -25,6 +25,9 @@ internal sealed partial class CfgSsaLowerer
 {
     private static readonly string[] IndexMovingSteps = ["Take", "Skip", "Concat", "Append", "Prepend", "Reverse", "Zip"];
 
+    /// <summary>The steps that give a sequence, not a value, besides Where, Select and GroupBy.</summary>
+    private static readonly string[] LazySteps = [.. IndexMovingSteps, "Distinct", .. Bcl.BclTrust.Sorts];
+
     /// <summary>The type the items of <paramref name="src"/> are known to keep after an Append or Prepend: the added item is proved not null where the item parameter says so.</summary>
     private static ITypeSymbol? KnownTypeAfterAppend(IInvocationOperation inv, SequencePipeline src) =>
         inv.TargetMethod.Parameters[1].Type.NullableAnnotation == NullableAnnotation.NotAnnotated ? src.KnownElemType : null;
@@ -170,7 +173,7 @@ internal sealed partial class CfgSsaLowerer
         result = default!;
         var method = inv.TargetMethod;
         var name = method.Name;
-        if (name is "Take" or "Skip" or "Concat" or "Append" or "Prepend" or "Reverse" or "Distinct" or "Zip")
+        if (LazySteps.Contains(name, StringComparer.Ordinal))
         {
             ThrowIntermediateLinqOperator(inv);
         }
@@ -477,6 +480,7 @@ internal sealed partial class CfgSsaLowerer
         EmitSumUnfolding(valueFn, startArg, endArg, "", loc);
         EmitSumCongruence(valueFn, startArg, endArg, "", loc);
         EmitSumCongruence(valueFn, startArg, previousEnd, "", loc);
+        EmitSumOfSorted(valueFn, startArg, endArg, loc);
 
         if (checks)
         {

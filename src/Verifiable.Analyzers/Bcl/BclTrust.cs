@@ -40,6 +40,9 @@ internal static class BclTrust
     internal const string GroupsConsumedGate = "the groups must be consumed at once by Any or All";
     internal const string DefaultComparerGate = "the receiver must be EqualityComparer<T>.Default itself";
     internal const string CollectionArgumentGate = "a collection argument must be an ImmutableArray<T>, ImmutableList<T>, ImmutableHashSet<T> or ImmutableDictionary<TKey, TValue>, or a LINQ query over one";
+    internal const string OrdinalComparerGate = "the comparer must be StringComparer.Ordinal";
+    internal const string ThenByGate = "it must be called on the OrderBy itself";
+    internal const string ThenByOrdinalGate = "it must be called on the OrderBy itself, and the comparer must be StringComparer.Ordinal";
     internal const string InvariantParseGate = "the provider must be CultureInfo.InvariantCulture, a NumberStyles the constant NumberStyles.Integer (or NumberStyles.Number for decimal), a DateTimeStyles/TimeSpanStyles None, and the out argument a local variable or discard";
     internal const string InvariantUniversalDateTimeParseGate = "the provider must be CultureInfo.InvariantCulture, the style DateTimeStyles.NoCurrentDateDefault | DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, and the out argument a local variable or discard";
     internal const string InvariantTryParseExactGate = "the format must be a supported constant specifier, the provider CultureInfo.InvariantCulture, the style None, and the out argument a local variable or discard";
@@ -54,7 +57,7 @@ internal static class BclTrust
         OrdinalGate, RegexConstantsGate, RegexReceiverGate, WrittenOutGate, DigitsGate, DateConstantsGate, DateTimeConstantsGate,
         OffsetGate, CountGate, GroupsConsumedGate, DigitsAndModeGate, ModeGate,
         DoubleDigitsGate, SingleDigitsGate, DoubleDigitsAndModeGate, SingleDigitsAndModeGate, OutLocalGate, DefaultOperandGate, BoxedArgumentGate, StructReceiverGate,
-        TypeParameterReceiverGate, CollectionArgumentGate, DefaultComparerGate,
+        TypeParameterReceiverGate, CollectionArgumentGate, DefaultComparerGate, OrdinalComparerGate, ThenByGate, ThenByOrdinalGate,
         InvariantParseGate, InvariantUniversalDateTimeParseGate, InvariantTryParseExactGate, GuidExactGate, InvariantFormatGate, ConstantFormatGate,
     ];
 
@@ -199,6 +202,11 @@ internal static class BclTrust
                 return site is IInvocationOperation { Instance: IPropertyReferenceOperation { Property: { IsStatic: true, Name: "Default" } comparer } } &&
                        string.Equals(Verifiable.Shared.CheckedCodeRules.FrameworkName(comparer.ContainingType?.OriginalDefinition), "System.Collections.Generic.EqualityComparer<T>", StringComparison.Ordinal);
 
+            case OrdinalComparerGate:
+            case ThenByGate:
+            case ThenByOrdinalGate:
+                return SortGateHolds(entry.ArgumentGate, site);
+
             case CollectionArgumentGate:
                 // Every argument taken as an IEnumerable<T>, IImmutableList<T> or IImmutableDictionary<K, V> is one of the immutable
                 // collections the model holds (#202); the lowerer refuses (VER101) a kind the member does not take.
@@ -328,6 +336,31 @@ internal static class BclTrust
         SkipConversionParents(provider) is IArgumentOperation { Parent: IInvocationOperation parseCall } &&
         BclManifest.Find(parseCall.TargetMethod) is { ArgumentGate: InvariantParseGate or InvariantUniversalDateTimeParseGate or InvariantTryParseExactGate or InvariantFormatGate } parseEntry &&
         GateHolds(parseEntry, parseCall);
+
+    /// <summary><c>StringComparer.Ordinal</c> as the comparer of a sort: like the parse provider, part of that call's gate and not a value the model reads.</summary>
+    internal static bool IsSortComparerArgument(IOperation site) =>
+        site is IPropertyReferenceOperation && IsOrdinalComparer(site) &&
+        SkipConversionParents(site) is IArgumentOperation { Parent: IInvocationOperation sort } &&
+        BclManifest.Find(sort.TargetMethod) is { ArgumentGate: OrdinalComparerGate or ThenByOrdinalGate };
+
+    private static bool SortGateHolds(string gate, IOperation? site)
+    {
+        if (site is not IInvocationOperation sort) return false;
+
+        IOperation Argument(int ordinal) => sort.Arguments.First(a => a.Parameter?.Ordinal == ordinal).Value;
+        var afterASort = string.Equals(gate, OrdinalComparerGate, StringComparison.Ordinal) || IsASort(Argument(0));
+        return afterASort && (string.Equals(gate, ThenByGate, StringComparison.Ordinal) || IsOrdinalComparer(Argument(sort.TargetMethod.Parameters.Length - 1)));
+    }
+
+    /// <summary>The LINQ methods that sort.</summary>
+    internal static readonly string[] Sorts = ["OrderBy", "OrderByDescending", "ThenBy", "ThenByDescending", "Order", "OrderDescending"];
+
+    /// <summary>Whether <paramref name="value"/> is a sort written in place, so that a <c>ThenBy</c> on it adds to keys that are all known.</summary>
+    private static bool IsASort(IOperation value) =>
+        SkipConversions(value) is IInvocationOperation sort && Sorts.Contains(sort.TargetMethod.Name, StringComparer.Ordinal) && BclManifest.Find(sort.TargetMethod) is not null;
+
+    internal static bool IsOrdinalComparer(IOperation value) =>
+        SkipConversions(value) is IPropertyReferenceOperation { Instance: null } p && string.Equals(BclManifest.KeyOf(p.Property), "P:System.StringComparer.Ordinal", StringComparison.Ordinal);
 
     /// <summary>
     /// <c>EqualityComparer&lt;T&gt;.Default</c> read as the receiver of its <c>Equals(a, b)</c> (#228). Like the parse provider,

@@ -152,6 +152,7 @@ internal sealed partial class CfgSsaLowerer
             EmitSumCongruence(fn, startArg, endArg, args, loc);
             EmitSumCongruence(fn, startArg, previousEnd, args, loc);
             EmitSumLinks(fn, startArg, endArg, loc);
+            EmitSumOfSorted(fn, startArg, endArg, loc);
             // int, long and decimal sums that never round add exactly (#203); a sum that may round (a decimal one, or any
             // double or float sum: fp.add is not associative) gets neither law.
             if (!roundedDecimal && !isFloat)
@@ -511,6 +512,7 @@ internal sealed partial class CfgSsaLowerer
         var fn = SumFunction("Int", term, sumIdx, "Int", Array.Empty<SumParam>(), roundedDecimal: false);
         EmitSumUnfolding(fn, "0", end, "", loc);
         EmitSumCongruence(fn, "0", end, "", loc);
+        EmitSumOfSorted(fn, "0", end, loc);
         var sum = SmtTerm.Terms.Call(fn, SmtSort.Int, SmtTerm.Terms.IntLit(0), SmtTerm.Raw(end, SmtSort.Int));
         AssumeModelled(SmtPrinter.Print(SmtTerm.Terms.Eq(SmtTerm.Raw(count, SmtSort.Int), sum)), PremiseKind.LinqCountAxiom, "Count is the sum of one for each match", loc);
     }

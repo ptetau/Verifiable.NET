@@ -82,6 +82,7 @@ Over an `ImmutableArray<T>` or `ImmutableList<T>`, these become quantified formu
 | Predicates | `Any`, `All`, `Count`, `Contains` |
 | Shaping | `Where`, `Select`, `Take(n)`, `Skip(n)` (both clamp `n` to `0..Count`), `Reverse()`, `Append(x)`, `Prepend(x)`, `Concat(other)`, `Zip(other)` (pairs, as many as the shorter has), `Distinct()` (the first of equal items, compared as `Contains` compares) |
 | Ending | `First`, `Last`, `Single` (each with or without a predicate, and their `OrDefault` forms), `ElementAt(i)`, `ElementAtOrDefault(i)`, `Min()`, `Max()`, `Sum()` (also with a selector) |
+| Sorting | `OrderBy(key)`, `OrderByDescending(key)`, then `ThenBy(key)` or `ThenByDescending(key)`; `Order()`, `OrderDescending()`. See [Sorting](#sorting) |
 | Back to a sequence | `ToImmutableArray()`, `ToImmutableList()`, `CreateRange` |
 | Uniqueness | `items.GroupBy(i => i.CategoryId).Any(g => g.Count() > 1)` and `.All(g => g.Count() == 1)` |
 
@@ -119,6 +120,27 @@ Rules:
 - `Select` and `Where` with an index, and `GroupBy` in any form other than the two above, are refused.
 - **`GroupBy` keys** are compared as .NET's default comparer does. Two `DateTimeOffset` keys at the same instant are one key whatever their offsets. A key that is compared by reference (an `ImmutableArray<T>`, an `ImmutableList<T>`, a class) is `VER101`.
 - A lambda in a query is a single expression that only reads. See [Quantifiers](contracts.md#quantifiers).
+
+### Sorting
+
+```csharp
+public static ImmutableList<Entry> Statement(ImmutableList<Entry> lines)
+{
+    Spec.Ensures<ImmutableList<Entry>>(r => r.Count < 2 || r[0].Date <= r[1].Date, "Oldest first.");
+    Spec.Ensures<ImmutableList<Entry>>(
+        r => Spec.Sum(0, r.Count, k => (decimal)r[k].Units) == Spec.Sum(0, lines.Count, k => (decimal)lines[k].Units),
+        "Sorting changes no total.");
+    return lines.OrderBy(l => l.Date).ThenBy(l => l.Id).ToImmutableList();
+}
+```
+
+The prover knows that a sorted sequence holds the same items as its source, that it is in order, and that items with equal keys keep the order they had.
+
+- **Keys.** A key is a whole number (`Int128` included), a `decimal`, a `DateOnly`, `DateTime`, `DateTimeOffset`, `TimeOnly` or `TimeSpan`, a `char`, a `bool` or an enum. A `double` is refused, because NaN has no place in the order of `<`.
+- **Text** needs `StringComparer.Ordinal`: `OrderBy(l => l.Code, StringComparer.Ordinal)`. Without it, .NET sorts by the language of the machine, so it is refused. No other comparer is modelled.
+- **Totals.** A sum or a count over the whole of a sorted list is the one over the list it was sorted from, when that list was sorted and nothing else. Sort first, then filter or convert.
+- **`ThenBy`** follows the `OrderBy` in the same expression.
+- **Inside a lambda** a sort is `VER101`. Sort before the query.
 
 ## Dictionaries and sets
 

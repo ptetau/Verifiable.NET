@@ -364,8 +364,8 @@ internal sealed partial class CfgSsaLowerer
                 return true;
             }
 
-            // Take, Skip, Concat, Append, Prepend, Reverse, Zip, Distinct (#202, CfgSsaLowerer.LinqOperators.cs)
-            return TryExtractExtendedPipeline(inv, gamma, env, emitObligations, inlineDepth, out pipeline);
+            // A sort, or Take, Skip, Concat, Append, Prepend, Reverse, Zip, Distinct (#202, CfgSsaLowerer.LinqOperators.cs)
+            return TryExtractSort(inv, gamma, env, emitObligations, inlineDepth, out pipeline);
         }
 
         if (cur.Type is not null && (IsOpenSequenceInterface(cur.Type) || _types.TryGetSequenceInfo(cur.Type, out _, out _, out _, out _)))
