@@ -212,6 +212,25 @@ internal sealed partial class SmtTerm
             return Apply("declare-fun", SmtSort.Bool, SmtTerm.Raw(NotNull(function, nameof(function)), SmtSort.Bool), parameters, SmtTerm.Raw(NotNull(resultSort, nameof(resultSort)), SmtSort.Bool));
         }
 
+        /// <summary><c>(define-fun f ((x A)) R body)</c>: a name for <paramref name="body"/>. A sort is the text of a sort.</summary>
+        public static SmtTerm DefineFun(string function, IEnumerable<(string Name, string Sort)> parameters, string resultSort, SmtTerm body) =>
+            Apply("define-fun", SmtSort.Bool, SmtTerm.Raw(NotNull(function, nameof(function)), SmtSort.Bool), Binders(parameters),
+                SmtTerm.Raw(NotNull(resultSort, nameof(resultSort)), SmtSort.Bool), NotNull(body, nameof(body)));
+
+        /// <summary><c>(declare-datatype S ((c (slot A)) (d)))</c>: a sort whose values are what its constructors build. A sort is the text of a sort.</summary>
+        public static SmtTerm DeclareDatatype(string sort, IEnumerable<(string Constructor, IEnumerable<(string Name, string Sort)> Slots)> constructors) =>
+            Apply("declare-datatype", SmtSort.Bool, SmtTerm.Raw(NotNull(sort, nameof(sort)), SmtSort.Bool),
+                new SmtTerm(SmtSort.Bool, SmtTermKind.List, string.Empty,
+                    args: NotNull(constructors, nameof(constructors)).Select(c => Apply(NotNull(c.Constructor, "a constructor"), SmtSort.Bool, Binders(c.Slots).Args.ToArray())).ToArray()));
+
+        /// <summary><c>((_ is c) x)</c>: whether the constructor <paramref name="constructor"/> built the value.</summary>
+        public static SmtTerm IsBuiltBy(string constructor, SmtTerm term) =>
+            Apply("(_ is " + NotNull(constructor, nameof(constructor)) + ")", SmtSort.Bool, Checked([term]));
+
+        /// <summary>The value <paramref name="constructor"/> builds: <c>(c a b)</c>, or <c>c</c> when it takes nothing.</summary>
+        public static SmtTerm Built(string constructor, SmtSort sort, params SmtTerm[] args) =>
+            NotNull(args, nameof(args)).Length == 0 ? Var(constructor, sort) : Call(constructor, sort, args);
+
         /// <summary><c>(assert formula)</c>: a premise.</summary>
         public static SmtTerm Assert(SmtTerm formula) => Apply("assert", SmtSort.Bool, Of("assert", SmtSort.Bool, formula));
 

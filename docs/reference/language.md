@@ -20,6 +20,7 @@ Contents:
 - [Virtual and interface members](#virtual-and-interface-members)
 - [Members of the same name](#members-of-the-same-name)
 - [A derived class used as its base class](#a-derived-class-used-as-its-base-class)
+- [Closed families of records](#closed-families-of-records)
 - [Patterns and deconstruction](#patterns-and-deconstruction)
 - [Extension blocks](#extension-blocks)
 - [`using` and `Dispose`](#using-and-dispose)
@@ -56,7 +57,7 @@ For numbers, strings, collections and dates see the [guides](../README.md#guides
 | Constructor | What the prover knows |
 | --- | --- |
 | A positional record | Each argument is stored in the property named like its parameter. |
-| A derived positional record | The same, when its base call passes parameters straight through to the base parameters of the same name (`record Leaf(int A, int B) : Base(A)`). Any other base call (`: Base(B)`, `: Base(5)`) is `VER101`. |
+| A derived positional record | The same, when its base call passes parameters straight through to the base parameters of the same name (`record Leaf(int A, int B) : Base(A)`). The same when it gives no arguments (`record Leaf(int A) : Base`) and the base has no constructor body and no initializers. Any other base call (`: Base(B)`, `: Base(5)`) is `VER101`. |
 | A constructor with a body (class, struct or record) | Followed only when its body is plain `Member = expression` assignments from its parameters, after its `Spec` contracts. |
 | A primary constructor of a class or struct | Each parameter a member reads is stored. A class whose primary constructor calls a base constructor (`class D(int x) : B(x + 1)`) is `VER101`: the base constructor stores state of its own, which is not followed. |
 
@@ -305,7 +306,7 @@ public static class Shapes
 A value of the base class is modelled as `null` or the fields the base class stores, whatever class it really is. Seen as its base class, a derived value keeps `null` as `null` and keeps the base class's fields, with the values the derived object holds. Nothing else about it is known through the base type:
 
 - `==`, `Equals` and `with` on a record class that is not sealed are `VER101` (see [Equality](#records)), so a `Square` seen as a `Shape` is never proved equal to a `Shape` with the same `Size`. At run time they differ: a record's `Equals` compares the runtime type (`EqualityContract`).
-- A type test for a class other than the static type (`s is Square`, `s switch { Square => ... }`) is `VER101`.
+- A type test for a class other than the static type (`s is Square`, `s switch { Square => ... }`) is `VER101`, unless the base is a closed family (see [Closed families of records](#closed-families-of-records)).
 - A virtual call through the base type runs the derived override only when the cast is written on the sealed value itself (`((Shape)sq).Area()`). See [Virtual and interface members](#virtual-and-interface-members).
 
 **Refused (`VER101`):**
@@ -315,6 +316,46 @@ A value of the base class is modelled as `null` or the fields the base class sto
 - Anything typed `dynamic`: a call, a member, a conversion to or from `dynamic` (`(decimal)(dynamic)x`, `Square q = (dynamic)s`). The runtime binder decides what it does, and may convert, round or throw. This is also `VER006`.
 - A conversion to `object` or to an interface is not an upcast: it keeps the value's own model, so an interface call on a sealed value and a cast back in the same expression still see the value. A value converted to `object` or to an interface and then used where the prover needs the model of `object` or of the interface (for example `o is not null` in a callee that takes `object`) is `VER103`.
 
+## Closed families of records
+
+An abstract record whose only derived records are the sealed ones of your project is a closed family (#368). A value of one is `null` or one of its cases, so `is` and `switch` can tell the cases apart:
+
+```csharp
+internal abstract record Payment;
+internal sealed record Cash(long Amount) : Payment;
+internal sealed record Card(long Amount, string Last4) : Payment;
+
+[Verifiable]
+internal static class Payments
+{
+    public static long Taken(Payment p)
+    {
+        Spec.Ensures<long>(r => p is Cash || p is Card, "There is no other kind.");
+        return p switch
+        {
+            Cash c => c.Amount,
+            Card c => c.Amount,
+        };
+    }
+}
+```
+
+The `switch` needs no default arm. If you add a third kind later, each `switch` that forgot it is `VER102` (`SwitchExpressionException`). The C# compiler does not know that the family is closed, so it warns about the missing default (`CS8509`): turn that warning off where you rely on the proof.
+
+**A family is closed when:**
+
+- the base is an `abstract record` of this project;
+- every record that derives from it is `sealed`;
+- no other assembly can derive from it. Make the base `internal` (without `[InternalsVisibleTo]`), or give a public base an `internal abstract` member that each case overrides. A `private` constructor is not enough: a record's copy constructor is `protected`, and a record in another assembly can call it.
+
+A type test on a base that is not closed is `VER101`, and the message says what keeps it open.
+
+**Not known or refused:**
+
+- After the test, a case's fields can be read, but the rules of the case's own type (`[Invariant]`, and that its parts are not `null`) are not known: a method's entry check follows the declared type, which is the base. Test what you need, or give the base record the rule.
+- A generic family, and a case that holds the family again (`record Negate(Expr Of) : Expr`), are `VER101` for now.
+- `==` and `with` on the base record, and a cast to a case (`(Cash)p`, `p as Cash`), are `VER101`, as for any unsealed record. Use `p is Cash c`.
+
 ## Patterns and deconstruction
 
 | Pattern | Modelled on |
@@ -322,6 +363,7 @@ A value of the base class is modelled as `null` or the fields the base class sto
 | Positional patterns | Tuples (`(a, b) switch { (> 0, _) => ... }`, `(a, b) is (> 0, _)`) and records through their own compiler-written `Deconstruct` (`p is (0, > 0)`). |
 | List patterns (`[]`, `[var x]`, `[var first, .. var mid, var last]`) | `ImmutableArray<T>`, `ImmutableList<T>`, `ReadOnlySpan<T>` and `string`. |
 | Property patterns, relational patterns, `and`/`or`/`not` | The subject's own type. |
+| Type patterns (`is Cash c`, `Cash { Amount: > 0 }`) | The subject's own type, and the cases of a [closed family of records](#closed-families-of-records). |
 
 **Positional patterns on records**
 
@@ -339,7 +381,7 @@ A value of the base class is modelled as `null` or the fields the base class sto
 
 **Switch expressions.** A missing case of any kind is reported (`SwitchExpressionException`). A contract may use one, itself or through a small method.
 
-**Not modelled (`VER101`).** A pattern that tests a type other than the subject's own (`b is Derived { A: 1 }`), list patterns on a `Span<T>` or another list type, and other pattern kinds.
+**Not modelled (`VER101`).** A pattern that tests a type other than the subject's own (`b is Derived { A: 1 }`) and other than a case of a closed family, list patterns on a `Span<T>` or another list type, and other pattern kinds.
 
 **Deconstruction** (`var (a, b) = value;`)
 

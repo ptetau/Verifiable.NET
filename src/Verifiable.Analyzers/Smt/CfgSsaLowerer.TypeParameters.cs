@@ -463,7 +463,7 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>Whether code of another assembly can call <paramref name="member"/>: public or protected all the way out, or internal with <c>[InternalsVisibleTo]</c>.</summary>
-    private static bool IsVisibleOutsideTheAssembly(ISymbol member)
+    internal static bool IsVisibleOutsideTheAssembly(ISymbol member)
     {
         var internalOnly = false;
         for (var s = member; s is not null and not INamespaceSymbol; s = s.ContainingSymbol)

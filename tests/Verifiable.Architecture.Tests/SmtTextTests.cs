@@ -124,7 +124,7 @@ public sealed class SmtTextTests
         ("Verifiable.Analyzers/Smt/SmtCounterexampleAnalyzer.cs", Interpolated, 1),
         ("Verifiable.Analyzers/Smt/SmtFloat.cs", Interpolated, 10),
         ("Verifiable.Analyzers/Smt/SmtFloat.cs", TextRead, 5),
-        ("Verifiable.Analyzers/Smt/SmtTypeSystem.cs", Interpolated, 26),
+        ("Verifiable.Analyzers/Smt/SmtTypeSystem.cs", Interpolated, 22),
         ("Verifiable.Analyzers/Smt/SmtTypeSystem.cs", TextRead, 2),
         ("Verifiable.Analyzers/Smt/StructuralModel.cs", Interpolated, 4),
         ("Verifiable.Analyzers/Smt/VerifiableSmtAnalyzer.MethodProver.cs", Interpolated, 1),

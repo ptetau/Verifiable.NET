@@ -249,7 +249,7 @@ internal sealed partial class CfgSsaLowerer
         _nonDefaultImmutableArrays = nonDefaultImmutableArrays;
         _extensionalCollectionEquality = extensionalCollectionEquality;
         _requireNoOverflow = RequiresNoOverflow(method);
-        _types = new SmtTypeSystem(UsesBitVectors(method));
+        _types = new SmtTypeSystem(UsesBitVectors(method), compilation);
         _structure = new StructuralModel(compilation, _types);
         _translator = new ContractExpressionTranslator(compilation, _types);
         _translator.DateDecomposer = DecomposeDayNumber;
@@ -2664,18 +2664,7 @@ internal sealed partial class CfgSsaLowerer
                 return new SmtTypedTerm(LowerTypeTest(subject, tp.MatchedType, pattern), boolType);
 
             case IDeclarationPatternOperation dp:
-                // `is var t` (and a declaration of the subject's own nullable type) matches null; any other
-                // declaration pattern is a type test that null fails.
-                var notNull = dp.MatchesNull ? "true" : LowerTypeTest(subject, dp.MatchedType, pattern);
-                if (dp.DeclaredSymbol is ILocalSymbol locSym)
-                {
-                    var bound = !dp.MatchesNull && _types.TryGetNullableInfo(subject.Type, out _, out var oId, out var innerT) &&
-                                !_types.TryGetNullableInfo(locSym.Type, out _, out _, out _)
-                        ? new SmtTypedTerm($"(opt-val-{oId} {subject.Term})", innerT!)
-                        : subject;
-                    env.Vars[locSym] = bound;
-                }
-                return new SmtTypedTerm(notNull, boolType);
+                return new SmtTypedTerm(LowerDeclarationPattern(subject, dp, env), boolType);
 
             case IRecursivePatternOperation recPat:
                 return LowerRecursivePattern(subject, recPat, gamma, env, emitObligations, inlineDepth);
@@ -2690,6 +2679,28 @@ internal sealed partial class CfgSsaLowerer
                 // Unmodelled pattern kinds (list, slice, ITuple, ...) must never be assumed to match.
                 throw new ContractLoweringException($"Unsupported pattern '{pattern.Kind}' in '{pattern.Syntax}'.");
         }
+    }
+
+    /// <summary>The test a declaration pattern makes, with the name it declares bound to what it matched.</summary>
+    private string LowerDeclarationPattern(SmtTypedTerm subject, IDeclarationPatternOperation pattern, BlockEnv env)
+    {
+        // `is var t` (and a declaration of the subject's own nullable type) matches null; any other declaration pattern is
+        // a type test that null fails.
+        if (pattern.MatchesNull)
+        {
+            if (pattern.DeclaredSymbol is ILocalSymbol any) env.Vars[any] = subject;
+            return "true";
+        }
+
+        var test = LowerTypeTest(subject, pattern.MatchedType, pattern);
+        if (pattern.DeclaredSymbol is ILocalSymbol local)
+        {
+            env.Vars[local] = _types.TryGetNullableInfo(subject.Type, out _, out var optId, out var payload) &&
+                              !_types.TryGetNullableInfo(local.Type, out _, out _, out _)
+                ? new SmtTypedTerm($"(opt-val-{optId} {subject.Term})", payload!)
+                : AsMatchedCase(subject, pattern.MatchedType);
+        }
+        return test;
     }
 
     /// <summary>
@@ -2717,7 +2728,7 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        throw new ContractLoweringException($"Unsupported type pattern '{pattern.Syntax}' in specification or body.");
+        return TestCase(subject, matched, pattern);
     }
 
     /// <summary>The test that a value of the matched type itself (a type pattern of the subject's own type) is not null; a value type always matches.</summary>
@@ -2785,11 +2796,13 @@ internal sealed partial class CfgSsaLowerer
             clauses.Add(notNull);
         }
 
-        // `x is Derived { ... }` and `x is Derived(...)` first test the runtime type: only the subject's own type is
-        // modelled (LowerTypeTest refuses any other), so the pattern is never read as if every value had the type.
+        // `x is Derived { ... }` and `x is Derived(...)` first test the runtime type: only the subject's own type and the
+        // cases of a closed family are modelled (LowerTypeTest refuses any other), so the pattern is never read as if every
+        // value had the type.
         if (recPat.MatchedType is { } matchedType && !SymbolEqualityComparer.Default.Equals(StructuralModel.UnwrapNullable(matchedType), target.Type))
         {
             clauses.Add(LowerTypeTest(subject, matchedType, recPat));
+            target = AsMatchedCase(target, matchedType);
         }
 
         if (recPat.DeclaredSymbol is ILocalSymbol locSym)

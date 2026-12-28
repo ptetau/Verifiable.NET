@@ -312,12 +312,17 @@ internal static class InitializerProjection
     /// <summary>
     /// True when a positional record's base call is <c>: Base(a, b)</c> with each argument a parameter of the record
     /// named like the base parameter it is passed to, and the base constructor is itself a pure positional one; the
-    /// parameters passed are added to <paramref name="passed"/>. A base without an argument list is not followed.
+    /// parameters passed are added to <paramref name="passed"/>. Also true when there is no argument list and the base
+    /// constructor that runs does nothing (#368): <c>record Cash(long Amount) : Payment</c>.
     /// </summary>
     private static bool IsPassThroughBaseCall(RecordDeclarationSyntax decl, IMethodSymbol ctor, Compilation compilation, int depth, HashSet<string> passed)
     {
-        if (decl.BaseList?.Types.FirstOrDefault() is not PrimaryConstructorBaseTypeSyntax baseCall ||
-            !compilation.ContainsSyntaxTree(baseCall.SyntaxTree))
+        if (decl.BaseList?.Types.FirstOrDefault() is not PrimaryConstructorBaseTypeSyntax baseCall)
+        {
+            return IsBuiltByDoingNothing(ctor.ContainingType.BaseType!, compilation);
+        }
+
+        if (!compilation.ContainsSyntaxTree(baseCall.SyntaxTree))
         {
             return false;
         }
@@ -341,6 +346,27 @@ internal static class InitializerProjection
         }
         return IsPurePositionalRecordConstructor(baseCtor, compilation, depth + 1);
     }
+
+    /// <summary>
+    /// True when the constructor without parameters of <paramref name="record"/>, and of each record above it, only leaves
+    /// what it stores at its default: no body, and no initializer on a field or property.
+    /// </summary>
+    private static bool IsBuiltByDoingNothing(INamedTypeSymbol record, Compilation compilation)
+    {
+        for (var t = record; t.SpecialType != SpecialType.System_Object; t = t.BaseType!)
+        {
+            if (t.InstanceConstructors.FirstOrDefault(c => c.Parameters.Length == 0) is not { } made ||
+                !IsPureDefaultParameterlessConstructor(made, compilation) ||
+                t.GetMembers().Any(m => !m.IsStatic && HasInitializer(m)))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool HasInitializer(ISymbol member) =>
+        member.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is PropertyDeclarationSyntax { Initializer: not null } or VariableDeclaratorSyntax { Initializer: not null });
 
     /// <summary>
     /// Checks whether a parameterless constructor is compiler-synthesized or an empty user constructor

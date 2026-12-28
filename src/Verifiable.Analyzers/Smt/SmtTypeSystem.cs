@@ -27,10 +27,20 @@ internal sealed record SmtFieldInfo(
 
 internal sealed record SmtCompositeInfo(
     string SortName,
-    string ConstructorName,
+    string Constructor,
     IReadOnlyList<SmtFieldInfo> Fields,
     ITypeSymbol Symbol)
 {
+    /// <summary>The cases of a closed family of records (#368). Empty for any other type.</summary>
+    public IReadOnlyList<SmtCase> Cases { get; init; } = Array.Empty<SmtCase>();
+
+    /// <summary>
+    /// The constructor that builds a value from its fields. A closed family has none of its own: its fields alone don't say
+    /// which case the value is, so code that would rebuild one from them is refused.
+    /// </summary>
+    public string ConstructorName => Cases.Count == 0 ? Constructor : throw new ContractLoweringException(
+        $"A value of the abstract record '{Symbol.Name}' is not modelled apart from its cases; use the case it is.");
+
     /// <summary>The sort each field was declared with. A field whose type was still being declared (a cycle) is <c>Int</c>.</summary>
     public IReadOnlyList<string> FieldSorts { get; init; } = Array.Empty<string>();
 
@@ -124,7 +134,7 @@ internal sealed record SmtCompositeInfo(
         $"{what} names '{name}', and '{Symbol.Name}' stores two members of that name (one hides or overrides the other), so which one is meant is not known here. Give the members different names.";
 }
 
-internal sealed class SmtTypeSystem
+internal sealed partial class SmtTypeSystem
 {
     public bool UseBitVec { get; }
 
@@ -150,8 +160,12 @@ internal sealed class SmtTypeSystem
     private bool _declaredGregorian;
     private int _typeCounter;
 
-    public SmtTypeSystem(bool useBitVec)
+    /// <summary>Where the records that derive from a base record are found; without it no family of records is closed.</summary>
+    private readonly Compilation? _compilation;
+
+    public SmtTypeSystem(bool useBitVec, Compilation? compilation = null)
     {
+        _compilation = compilation;
         UseBitVec = useBitVec;
         _declarations.Add("(declare-datatype VerStr ((str-null) (str-val (str-text String))))");
     }
@@ -583,16 +597,12 @@ internal sealed class SmtTypeSystem
                 // constant of the object sort, null had to equal one of the objects when the type has few of them.
                 var nullCtor = composite.IsReferenceType ? $"null-{dtSort}" : null;
                 var nullDecl = nullCtor is null ? "" : $" ({nullCtor})";
-                if (fields.Count == 0)
-                {
-                    _declarations.Add($"(declare-datatype {dtSort} (({ctorName}){nullDecl}))");
-                }
-                else
+                var info = new SmtCompositeInfo(dtSort, ctorName, fields, composite) { FieldSorts = fieldSorts, NullConstructorName = nullCtor };
+                if (!TryDeclareClosedFamily(composite, ref info))
                 {
                     _declarations.Add($"(declare-datatype {dtSort} (({ctorName}{fieldDecls}){nullDecl}))");
                 }
 
-                var info = new SmtCompositeInfo(dtSort, ctorName, fields, composite) { FieldSorts = fieldSorts, NullConstructorName = nullCtor };
                 _compositesBySort[dtSort] = info;
                 return Cache(type, dtSort);
             }
@@ -663,19 +673,16 @@ internal sealed class SmtTypeSystem
         var key = (fromSort, toSort);
         if (!_upcasts.TryGetValue(key, out var function))
         {
-            if (UpcastRefusal(derived, baseType, fromSort, toSort) is { } reason)
+            _compositesBySort.TryGetValue(fromSort, out var from);
+            _compositesBySort.TryGetValue(toSort, out var to);
+            if (UpcastRefusal(derived, baseType, from, to) is { } reason)
             {
                 throw new ContractLoweringException(
                     $"Using a '{derived.Name}' as its base class '{baseType.Name}' is not modelled: {reason}.");
             }
 
-            var from = _compositesBySort[fromSort];
-            var to = _compositesBySort[toSort];
             function = $"upcast_{fromSort}_{toSort}";
-            var fields = to.Fields.Count == 0
-                ? to.ConstructorName
-                : $"({to.ConstructorName} {string.Join(" ", from.Fields.Take(to.Fields.Count).Select(f => $"({f.AccessorName} x)"))})";
-            _declarations.Add($"(define-fun {function} ((x {fromSort})) {toSort} (ite (= x {from.NullConstructorName}) {to.NullConstructorName} {fields}))");
+            _declarations.Add(UpcastFunction(function, from, to));
             _upcasts[key] = function;
             _upcastsByFunction[function] = (fromSort, toSort);
         }
@@ -710,10 +717,9 @@ internal sealed class SmtTypeSystem
         return false;
     }
 
-    private string? UpcastRefusal(ITypeSymbol derived, ITypeSymbol baseType, string fromSort, string toSort)
+    private string? UpcastRefusal(ITypeSymbol derived, ITypeSymbol baseType, SmtCompositeInfo? from, SmtCompositeInfo? to)
     {
-        if (!_compositesBySort.TryGetValue(fromSort, out var from) || !_compositesBySort.TryGetValue(toSort, out var to) ||
-            from.NullConstructorName is null || to.NullConstructorName is null)
+        if (from?.NullConstructorName is null || to?.NullConstructorName is null)
         {
             return $"'{derived.Name}' or '{baseType.Name}' is not a modelled class (its definition refers back to itself)";
         }
@@ -821,7 +827,8 @@ internal sealed class SmtTypeSystem
         if (type.SpecialType != SpecialType.None || type.TypeKind == TypeKind.Enum || !seen.Add(type)) return false;
         GetSort(type);
         if (TryGetNullableInfo(type, out _, out _, out var inner)) return ContainsFloatingPoint(inner!, seen);
-        return TryGetComposite(type, out var comp) && comp is not null && comp.Fields.Any(f => ContainsFloatingPoint(f.Type, seen));
+        return TryGetComposite(type, out var comp) && comp is not null &&
+               (comp.Fields.Any(f => ContainsFloatingPoint(f.Type, seen)) || comp.Cases.Any(c => ContainsFloatingPoint(c.Symbol, seen)));
     }
 
     /// <summary>The term for <c>null</c> of a modelled reference type (a composite): its null constructor.</summary>
