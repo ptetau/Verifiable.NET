@@ -720,7 +720,7 @@ internal sealed partial class CfgSsaLowerer
         var definition = TryLowerHelperDefinition(method, args, calleeEnv, gamma, implementationCall, inlineDepth);
 
         if (!implementationCall)
-            return definition ?? throw new ContractLoweringException($"Unsupported method call '{method.ContainingType?.Name}.{method.Name}' inside specification.");
+            return definition ?? LowerNamedCall(method, receiver, args);
 
         if (method.MethodKind == MethodKind.Constructor && receiver is not null)
         {
@@ -745,6 +745,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (definition is not null)
             AssumeDefinition($"(=> {gamma} (= {retTerm.Term} {definition.Term}))", PremiseKind.HelperBody, method.Name, loc);
+        NoteCallInCode(method, receiver, args, retTerm, gamma, loc);
         AssumeHelperResultFacts(method, retTerm, gamma, loc);
         AssumeCalleeEnsures(method, specs, calleeEnv, retTerm, calleeRequires, gamma, loc);
         return retTerm;

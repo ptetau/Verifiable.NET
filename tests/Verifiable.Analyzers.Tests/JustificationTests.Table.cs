@@ -73,6 +73,9 @@ public partial class JustificationTests
             Class("{P}static int Callee() { Spec.Ensures<int>(r => r == 7, \"seven\"); return 7; } public static int Use() { Spec.Ensures<int>(r => r == 7, \"s\"); return Callee(); }"),
             "", "[Unverifiable] ", "VER006", "Callee")
         { Also = ("VER101", "[Unverifiable]") },
+        [PremiseKind.SameResult] = new(
+            Class("static int Callee(int x) { var y = x; y = y > 5 ? 1 : 0; return y; } public static int Use(int x) { Spec.Requires(x > 0, \"positive\"); Spec.Ensures<int>(r => r == Callee(x), \"s\"); return Callee({P}); }"),
+            "x", "x - 1", "VER102", "fails: s;"),
         [PremiseKind.NonNullCtor] = new(
             "public sealed record Box(int Size); " +
             Class("static int F(Box b) => b.Size; [Unverifiable] static Box Maybe() => null!; public static int Use() => F({P});"),

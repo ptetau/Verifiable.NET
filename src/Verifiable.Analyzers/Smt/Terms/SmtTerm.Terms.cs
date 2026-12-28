@@ -204,6 +204,14 @@ internal sealed partial class SmtTerm
         /// <summary>A call of a function the prover declared itself, as <c>(f a b)</c>. The caller states the result sort.</summary>
         public static SmtTerm Call(string function, SmtSort result, params SmtTerm[] args) => Apply(NotNull(function, nameof(function)), NotNull(result, nameof(result)), Checked(args));
 
+        /// <summary><c>(declare-fun f (A B) R)</c>: a function of which nothing is known. A sort is the text of a sort.</summary>
+        public static SmtTerm DeclareFun(string function, IEnumerable<string> parameterSorts, string resultSort)
+        {
+            var parameters = new SmtTerm(SmtSort.Bool, SmtTermKind.List, string.Empty,
+                args: NotNull(parameterSorts, nameof(parameterSorts)).Select(s => SmtTerm.Raw(NotNull(s, "a parameter sort"), SmtSort.Bool)).ToArray());
+            return Apply("declare-fun", SmtSort.Bool, SmtTerm.Raw(NotNull(function, nameof(function)), SmtSort.Bool), parameters, SmtTerm.Raw(NotNull(resultSort, nameof(resultSort)), SmtSort.Bool));
+        }
+
         /// <summary><c>(assert formula)</c>: a premise.</summary>
         public static SmtTerm Assert(SmtTerm formula) => Apply("assert", SmtSort.Bool, Of("assert", SmtSort.Bool, formula));
 
