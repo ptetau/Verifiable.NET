@@ -400,9 +400,12 @@ internal static class NullSources
 
         return op is IAnonymousFunctionOperation { Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation binder } } } lambda &&
                SymbolEqualityComparer.Default.Equals(lambda.Symbol, setter) &&
-               binder.TargetMethod is { Name: "CreateBinder", ContainingType.Name: "EventCallbackFactoryBinderExtensions", ContainingAssembly.Name: Components } &&
-               IsDotNets(binder.TargetMethod, compilation) && IsWrittenByRazor(lambda.Syntax);
+               IsDotNetsCreateBinder(binder.TargetMethod, compilation) && IsWrittenByRazor(lambda.Syntax);
     }
+
+    private static bool IsDotNetsCreateBinder(IMethodSymbol method, Compilation compilation) =>
+        method is { Name: "CreateBinder", ContainingType.Name: "EventCallbackFactoryBinderExtensions", ContainingAssembly.Name: Components } &&
+        IsDotNets(method, compilation);
 
     /// <summary>The path of a generator's file ends in the generator's assembly, the generator and the file.</summary>
     private static bool IsWrittenByRazor(SyntaxNode setter)
