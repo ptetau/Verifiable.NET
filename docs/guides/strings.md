@@ -33,6 +33,7 @@ Rules that apply to every string member:
 - **Each throw is an obligation you must prove:** a null receiver or argument, an index, start or count out of range, a negative width, an empty old value.
 - **Ordinal only.** `StartsWith(string)` and `EndsWith(string)` without a `StringComparison` are culture-sensitive, so they are refused. So are non-ordinal `StringComparison` values. Write `StringComparison.Ordinal`, as a constant. `Contains(string)` and the `char` overloads are ordinal already.
 - **Concatenation with a value that is not a string** (`"#" + x`, `s += x`) calls `x.ToString()`. That call is checked as if written out. A `char` or a `[Verifiable]` type's `ToString` is fine. An unverified one, `object`'s virtual one, or a number's (formatted with the current culture) is `VER006`.
+- **`$"{prefix}-{number}"`** is its parts joined, when every hole is a `string` (null reads as empty) or a `char`. A number or a date in a hole is refused, because how it prints can depend on the machine's settings: turn it into text first with `n.ToString(CultureInfo.InvariantCulture)`. A width or a format (`{name,10}`, `{date:d}`) is `VER101`.
 
 Modelled: `string.Empty` (it is `""`), `s[i]` (the UTF-16 code unit at `i`; needs `0 <= i < s.Length`), `Length`, `string.IsNullOrEmpty`, `string.IsNullOrWhiteSpace` (Unicode white space), `Trim()`, `Contains`, `StartsWith`, `EndsWith`.
 
@@ -72,6 +73,7 @@ A .NET string holds at most 0x3FFFFFDF (1,073,741,791) chars, and an array at mo
 
 - `+` and `+=` on strings, and on a string and any other value (formatted with its `ToString`)
 - `string.Concat` and `string.Join`
+- `$"..."` with more than one part
 - `PadLeft` and `PadRight` (the width must be at most 0x3FFFFFDF)
 - `Replace(string, string)` when the new value is longer than the old one
 

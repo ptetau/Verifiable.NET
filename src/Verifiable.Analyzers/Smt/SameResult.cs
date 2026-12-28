@@ -161,6 +161,8 @@ internal sealed class SameResult(Compilation compilation, SmtTypeSystem types)
                 return "which the prover does not know";
             case { Type.SpecialType: SpecialType.System_Double or SpecialType.System_Single }:
                 return "which is a floating-point number";
+            case IInterpolatedStringOperation text when CfgSsaLowerer.WhyNotOnlyText(text) is null:
+                return null;
             case IInterpolatedStringOperation:
             case IDynamicInvocationOperation:
             case IArrayCreationOperation:
