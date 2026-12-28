@@ -291,7 +291,7 @@ internal static class AnalyzerTestHarness
             reportSuppressedDiagnostics: true);
 
         var withAnalyzers = updatedCompilation.WithAnalyzers(ImmutableArray.Create(analyzers), options);
-        var analyzerDiagnostics = await withAnalyzers.LocatedDiagnosticsAsync(cancellationToken, keepOpenTypes: true);
+        var analyzerDiagnostics = await withAnalyzers.LocatedDiagnosticsAsync(keepOpenTypes: true, cancellationToken);
         return genDiagnostics.IsDefaultOrEmpty ? analyzerDiagnostics : analyzerDiagnostics.AddRange(genDiagnostics);
     }
 
@@ -362,8 +362,8 @@ internal static class AnalyzerTestHarness
     /// <param name="keepOpenTypes">False sets the refusal of open types aside: see <see cref="WithoutOpenTypes"/>.</param>
     internal static async Task<ImmutableArray<Diagnostic>> LocatedDiagnosticsAsync(
         this CompilationWithAnalyzers compilation,
-        System.Threading.CancellationToken cancellationToken = default,
-        bool keepOpenTypes = false)
+        bool keepOpenTypes = false,
+        System.Threading.CancellationToken cancellationToken = default)
     {
         var all = await compilation.GetAllDiagnosticsAsync(cancellationToken).ConfigureAwait(false);
         var diagnostics = keepOpenTypes ? all : all.WithoutOpenTypes();

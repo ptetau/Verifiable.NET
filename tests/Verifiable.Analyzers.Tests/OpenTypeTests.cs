@@ -137,17 +137,17 @@ public class OpenTypeTests
 
     private static async Task AssertRefused(string code, string? named = null)
     {
-        var open = await OpenTypes(code);
+        var open = await OpenTypes(code).ConfigureAwait(false);
         Assert.True(open.Length > 0, "Accepted: " + code);
         Assert.True(named is null || Array.Exists(open, m => m.Contains($"The type `{named}` does not say", StringComparison.Ordinal)), string.Join('\n', open));
     }
 
     private static async Task<string[]> OpenTypes(string code) =>
-        [.. (await Refusals(code)).Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))];
+        [.. (await Refusals(code).ConfigureAwait(false)).Select(d => d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))];
 
     private static async Task<Diagnostic[]> Refusals(string code)
     {
-        var all = await AnalyzerTestHarness.AnalyzeReportingSuppressedAsync(Usings + code + Types, [new VerifiableGatekeeperAnalyzer()], CancellationToken.None);
+        var all = await AnalyzerTestHarness.AnalyzeReportingSuppressedAsync(Usings + code + Types, [new VerifiableGatekeeperAnalyzer()], CancellationToken.None).ConfigureAwait(false);
         var broken = all.Where(d => d.Severity == DiagnosticSeverity.Error && d.Id.StartsWith("CS", StringComparison.Ordinal)).ToList();
         Assert.True(broken.Count == 0, code + "\n" + string.Join('\n', broken));
         return [.. all.Where(AnalyzerTestHarness.IsOpenType)];
