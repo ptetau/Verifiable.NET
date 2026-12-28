@@ -96,7 +96,7 @@ This is the output of `verifiable-query check`. The parts are always the same:
 | [`VER103`](#ver103) | error | `SOLVER COULD NOT DECIDE` | Z3 ran out of budget. |
 | [`VER104`](#ver104) | error | `Z3 SOLVER NOT FOUND` | No Z3, so nothing was proved. |
 | [`VER105`](#ver105) | error | `CONTRADICTORY PREMISES` | Assumptions that can never hold. |
-| [`VER106`](#ver106) | warning | `VACUITY CHECK UNDECIDED` | Could not tell whether the assumptions can hold. |
+| [`VER106`](#ver106) | error | `VACUITY CHECK UNDECIDED` | Could not tell whether the assumptions can hold. |
 | [`VER107`](#ver107) | error | `PROOF CHECK WEAKENED` | A setting suppresses or lowers a check. |
 | [`VER108`](#ver108) | error | Contract metadata is written by hand | A `[VerifiableContractMetadata]`, or a file at a generator's output path, in source; a constrained struct with a part another generator added; an entry or a generated file another generator's output makes wrong, or a file another generator wrote at a Verifiable generator's path. |
 | [`VER109`](#ver109) | warning | This build is not recorded as checked | The build withheld its `CheckedBuild` entry, so projects that use it get `VER101`. |
@@ -464,9 +464,9 @@ Only the `Spec.Requires` calls in the leading contract block are entry precondit
 
 ### VER106
 
-**`VACUITY CHECK UNDECIDED`. Warning.**
+**`VACUITY CHECK UNDECIDED`. Error.**
 
-Z3 could not decide, within its fixed work budget, whether a method's assumptions (or a callee guarantee at one of its calls) can hold. Its proofs may be vacuous. Reported once per method, or at a type when Z3 cannot decide whether any value satisfies its rules.
+Z3 could not decide, within its fixed work budget, whether a method's assumptions (or a callee guarantee at one of its calls) can hold. Its proofs may be vacuous, so the build fails. Reported once per method, or at a type when Z3 cannot decide whether any value satisfies its rules.
 
 **Fix:** simplify the contracts the method relies on (non-linear arithmetic, quantifiers), or split it into helpers with their own contracts.
 

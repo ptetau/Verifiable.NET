@@ -133,7 +133,7 @@ public class SuppressionMeansTests
         var reachable = ProofSuppressionAuditor.AllDescriptors
             .Where(d => ProofSuppressionAuditor.GuardedIds.Contains(d.Id, StringComparer.Ordinal) && d.DefaultSeverity != DiagnosticSeverity.Error)
             .Select(d => d.Id);
-        Assert.Equal(["VER106"], reachable, StringComparer.Ordinal);
+        Assert.Empty(reachable);
     }
 
     /// <summary>A second referenced library that declares the metadata attribute must not switch <c>VER110</c> off.</summary>
