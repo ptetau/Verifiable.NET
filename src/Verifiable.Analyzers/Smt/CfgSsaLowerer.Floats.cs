@@ -676,7 +676,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void PropagateDecimalFieldShapes(string valueTerm, ITypeSymbol type, string name)
     {
-        if (!_types.TryGetComposite(type, out var comp) || comp is null || SplitSmtApplication(valueTerm) is not { } parts ||
+        if (!_types.TryGetComposite(type, out var comp) || comp is null || comp.Cases.Count > 0 || SplitSmtApplication(valueTerm) is not { } parts ||
             parts.Count != comp.Fields.Count + 1 || parts[0] != comp.ConstructorName)
         {
             return;

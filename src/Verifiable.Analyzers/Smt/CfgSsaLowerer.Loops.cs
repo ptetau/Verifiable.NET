@@ -384,7 +384,7 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>The instance field and property initializers a constructor runs; none for any other member.</summary>
-    private static IEnumerable<SyntaxNode> InitializersRunBy(IMethodSymbol method) =>
+    internal static IEnumerable<SyntaxNode> InitializersRunBy(IMethodSymbol method) =>
         method.MethodKind != MethodKind.Constructor
             ? []
             : method.ContainingType.GetMembers()
@@ -398,7 +398,7 @@ internal sealed partial class CfgSsaLowerer
                 })
                 .OfType<SyntaxNode>();
 
-    private static bool IsInsideSpecCall(IOperation op)
+    internal static bool IsInsideSpecCall(IOperation op)
     {
         for (var parent = op.Parent; parent is not null; parent = parent.Parent)
         {

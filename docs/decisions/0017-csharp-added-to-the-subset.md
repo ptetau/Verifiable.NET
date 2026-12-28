@@ -41,5 +41,5 @@ Each was met as ordinary business code that the tool refused. The subset stays a
 
 Partly built.
 
-- Built: `foreach` with no `Spec.LoopInvariant`; spread in a list, of an `ImmutableArray<T>` or `ImmutableList<T>` with the same item type; a `switch` expression inside a rule.
-- Not built: the other seven.
+- Built: `foreach` with no `Spec.LoopInvariant`; spread in a list, of an `ImmutableArray<T>` or `ImmutableList<T>` with the same item type; a `switch` expression inside a rule; a rule that names a checked method, when the result is a simple value and the method can't tell apart values the prover takes as equal; a `switch` over a closed family of records, when the family is not generic and no case holds the family again.
+- Not built: the other five.

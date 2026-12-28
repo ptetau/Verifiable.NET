@@ -216,6 +216,29 @@ public static class Orders
 | Specification-only helpers | Mark them `[Ghost]`. A `[Ghost]` function that returns a value may be called only inside a contract. A `[Ghost]` `static void` method is a [lemma](totals-and-lemmas.md#lemmas). |
 | Cost | Each argument of an expanded helper is named once, so nested helpers such as `H2(a, b) => H1(H1(b, a), H1(a, b))` grow linearly, not exponentially. |
 
+### Methods with a longer body
+
+A contract can also name a checked method that cannot be expanded, such as one with a loop:
+
+```csharp
+public static decimal Fee(ImmutableList<Line> lines)
+{
+    Spec.Ensures<decimal>(r => r == (Total(lines) > 10m ? 5m : 0m), "Five when the total is over ten.");
+    return Total(lines) > 10m ? 5m : 0m;
+}
+```
+
+The prover takes `Total(lines)` in the contract as the same value that a call `Total(lines)` in the code gives. That is all it knows from the contract alone. To use what `Total` itself promises, call it in the code with the same arguments, as `Fee` does.
+
+This is safe only when the method gives the same result each time for values the prover takes as equal. So:
+
+- The method is `[Verifiable]`, in the same project, not generic and not virtual.
+- Its result is a whole number, `decimal`, `bool`, `char`, `enum`, `DateOnly` or `string`.
+- What it reads is made of those, `ImmutableArray<T>`, `ImmutableList<T>`, and sealed records or structs whose fields never change.
+- Neither it nor a method it calls uses a floating-point number, a static field, `ToString()`, or `==` on two lists or records.
+
+Anything else is refused (`VER101`), and the message says why.
+
 A helper in another assembly is expanded only when that assembly exported its body. See [Cross-assembly contracts](cross-assembly.md).
 
 ## Nullable values

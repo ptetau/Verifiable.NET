@@ -26,6 +26,7 @@ internal enum PremiseKind
     SsaBinding,
     HelperBody,
     CalleeEnsures,
+    SameResult,
     FormatAxiom,
     LinqCountAxiom,
     SumUnfolding,
