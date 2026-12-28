@@ -18,8 +18,8 @@ The same day, asked "Settle the open interface points as the planning thread sug
 
 ## What this means
 
-- **Refused as the type of a value:** `object`, `dynamic`, `ValueType`, `Enum`, `Delegate`, and a type parameter that is not limited to a class, a record or, once they are allowed, an interface of the project's own (`where T : Money`).
-- **An interface** may be the type of a value only when every type that implements it, in any project that uses Verifiable.NET, is verified and proves the interface's rules. A type that implements it with no proof is a build error, in unmarked code too. Until that check is built, every interface is refused.
+- **Refused as the type of a value:** `object`, `dynamic`, `ValueType`, `Enum`, `Delegate`, and a type parameter that is not limited to a class, a record or a `[Verifiable]` interface (`where T : Money`).
+- **An interface** may be the type of a value only when every type that implements it, in any project that uses Verifiable.NET, is verified and proves the interface's rules. The interface is marked `[Verifiable]`. A type that implements it with no proof is a build error, in unmarked code too.
 - The rule is about types someone writes or a variable has. A value that becomes an `object` where nobody wrote a type (`"#" + 5`) is left alone, and so are members the compiler or Verifiable writes, lists of interfaces on a type, and attributes.
 - Code that is not marked `[Verifiable]` may use any type.
 - A project that does not use Verifiable.NET is outside the guarantee.
@@ -45,4 +45,4 @@ public sealed record Note(string Text, Attachment Attachment); // fine: Attachme
 
 ## Status
 
-Partly built. The refusals are built (`VER006`). Interfaces with proved implementers are not, so every interface is refused.
+Built (`VER006`). See [Interfaces whose every type is proved](../guides/generics.md#interfaces-whose-every-type-is-proved) for what an interface may hold and what is still refused: a call through one that can come back to its caller, a type test on one, and one inside a contract.

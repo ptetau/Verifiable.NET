@@ -212,7 +212,7 @@ public static class Orders
 | Recursive helpers | Not expanded. Use a contract, or a [lemma](totals-and-lemmas.md#lemmas). |
 | Preconditions | A call inside a contract must still meet the helper's preconditions. |
 | Generic helpers | Expanded for the type arguments of the call. See [Generics](generics.md). |
-| Virtual members | A call through an unsealed virtual member, or a read of an unsealed virtual property, is refused. See [virtual members](../reference/language.md#virtual-and-interface-members). |
+| Virtual members | A call through an unsealed virtual member, or a read of an unsealed virtual property, is refused. So is a member of an interface. See [virtual members](../reference/language.md#virtual-and-interface-members). |
 | Specification-only helpers | Mark them `[Ghost]`. A `[Ghost]` function that returns a value may be called only inside a contract. A `[Ghost]` `static void` method is a [lemma](totals-and-lemmas.md#lemmas). |
 | Cost | Each argument of an expanded helper is named once, so nested helpers such as `H2(a, b) => H1(H1(b, a), H1(a, b))` grow linearly, not exponentially. |
 

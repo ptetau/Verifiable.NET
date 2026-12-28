@@ -45,6 +45,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         context.RegisterSymbolAction(AnalyzeEvent, SymbolKind.Event);
         context.RegisterOperationBlockAction(AnalyzeOperationBlock);
         OpenTypeRule.Register(context);
+        CheckedInterfaceRule.Register(context);
         context.RegisterCompilationAction(RuntimeCalledCode.Report);
     }
 

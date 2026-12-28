@@ -201,14 +201,15 @@ Reported for:
 
 ### VER006
 
-**`UNVERIFIED CALL` or `OPEN TYPE`. Error.**
+**`UNVERIFIED CALL`, `OPEN TYPE` or `INTERFACE WITHOUT A PROOF`. Error.**
 
 Verified code called something the prover cannot see into, or gave a value a type that does not say what it holds:
 
 | Case | Notes |
 | --- | --- |
 | An unverified method, reflection, `dynamic`, a delegate | |
-| A value whose type does not say what it holds: `object`, an interface, or a `T` that is not limited to a class or record | It could be of a type nobody proved. See [Generics](../guides/generics.md#a-type-says-what-it-holds). |
+| A value whose type does not say what it holds: `object`, an interface that is not `[Verifiable]`, or a `T` that is not limited to a class, a record or a `[Verifiable]` interface | It could be of a type nobody proved. See [Generics](../guides/generics.md#a-type-says-what-it-holds). |
+| A type that implements a `[Verifiable]` interface and is not proved to keep its rules, or a `[Verifiable]` interface the prover cannot follow | Reported in code that is not `[Verifiable]` too. See [Interfaces whose every type is proved](../guides/generics.md#interfaces-whose-every-type-is-proved). |
 | A framework member with no model | The allowed list is in [Framework members](../framework-members.md). |
 | A member of another assembly whose precondition could not be exported | The message gives the reason. See [Cross-assembly contracts](../guides/cross-assembly.md#contracts-that-cannot-be-exported). |
 | A member of code a tool marked `[GeneratedCode]` that is not itself `[Verifiable]` | See [Generated code](../guides/scope-and-adoption.md#generated-code). |

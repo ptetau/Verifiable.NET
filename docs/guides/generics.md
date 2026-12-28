@@ -9,8 +9,8 @@ In verified code, the type of a value names what the value is. These types do no
 | Refused | Write instead |
 | --- | --- |
 | `object`, `dynamic`, `ValueType`, `Enum`, `Delegate` | The type itself. Where a value is one of several kinds, a [closed family of records](../reference/language.md#closed-families-of-records). |
-| A `T` with no limit, or limited only by `class`, `struct`, `notnull`, `unmanaged`, `new()` or an interface | `where T : Money`, with `Money` a class or record. Or the type itself. |
-| An interface, your own or one of .NET's (`IShape`, `IComparable`, `IEnumerable<int>`) | The record or struct itself, or a closed family. For a sequence, `ImmutableList<T>` or `ImmutableArray<T>`. |
+| A `T` with no limit, or limited only by `class`, `struct`, `notnull`, `unmanaged`, `new()` or an interface that is not `[Verifiable]` | `where T : Money`, with `Money` a class, a record or a `[Verifiable]` interface. Or the type itself. |
+| An interface that is not `[Verifiable]`, one of .NET's among them (`IComparable`, `IEnumerable<int>`) | Mark your own interface `[Verifiable]`: see [interfaces](#interfaces-whose-every-type-is-proved). For a sequence, `ImmutableList<T>` or `ImmutableArray<T>`. |
 
 The reason is the same for all of them: the value could be of a type that nobody proved.
 
@@ -22,6 +22,63 @@ These are not refused:
 - a lambda's parameter that LINQ gives an interface type (`GroupBy(...).Any(g => g.Count() > 1)`);
 - `(Payment)(object)cash`, where `Payment` is a closed family and `cash` one of its cases;
 - code that is not marked `[Verifiable]`. A generic record that only holds its values can stay unmarked, and verified code can use an `Interval<int>`.
+
+## Interfaces whose every type is proved
+
+Mark an interface `[Verifiable]`, and a value may have it as its type. Write a member's rules in its default body:
+
+```csharp
+[Verifiable]
+public interface ITaxRule
+{
+    long TaxOn(long net)
+    {
+        Spec.Requires(net >= 0 && net <= 1_000_000_000, "A sale, not a refund.");
+        Spec.Ensures<long>(tax => tax >= 0 && tax <= net, "Tax is never more than the sale.");
+        return 0;
+    }
+}
+
+[Verifiable]
+public sealed record NoTax : ITaxRule;                // uses the default body
+
+[Verifiable]
+public sealed record Gst(int Percent) : ITaxRule
+{
+    [Invariant("A percentage.")]
+    public bool IsPercent => Percent >= 0 && Percent <= 100;
+
+    public long TaxOn(long net) => net / 100 * Percent; // proved to keep the rules of ITaxRule.TaxOn
+}
+
+[Verifiable]
+public static class Sales
+{
+    public static long Gross(ITaxRule rule, long net)
+    {
+        Spec.Requires(net >= 0 && net <= 1_000_000, "A sale.");
+        Spec.Ensures<long>(gross => gross >= net, "Tax is never negative.");
+        return net + rule.TaxOn(net);                   // relies on the rules, whatever the type is
+    }
+}
+```
+
+- **Every class, record and struct that lists the interface is proved to keep its rules** and must be `[Verifiable]`. One that is not is a build error (`VER006`), in code that is not marked `[Verifiable]` too, and in every project that uses Verifiable.NET. A project that does not use it is outside the guarantee.
+- An implementation takes on the rules of the interface's member. It may add `Spec.Ensures`, but not `Spec.Requires`, as a caller through the interface would not know of it (`VER101`). Its types, their `?` and its attributes must be the same as the interface's.
+- A caller through the interface knows only what the interface's rules say, not which type it has.
+- A property that only gives back what it stores (`int X { get; }`) can implement a getter that has no rule. If the getter has one, give the property a body, as nothing proves a stored property.
+- For another project to implement a member, its rules must be readable there. A rule that uses something private is reported where it is written (`VER212`), and implementing the member in another project is then `VER006`.
+- An interface may extend another. The one that extends a `[Verifiable]` interface must be `[Verifiable]` too.
+
+These are refused:
+
+| Code | Diagnostic |
+| --- | --- |
+| `[Verifiable]` on an interface that is generic, or has a setter, an indexer, an event, an `[Invariant]`, a generic method, a `ref`, `in` or `out` parameter, or a `static abstract` or `static virtual` member | `VER006` |
+| Asking which type it has: `rule is Gst`, a `switch` over types, `(Gst)rule`. Use a [closed family of records](../reference/language.md#closed-families-of-records) where that matters. | `VER101` |
+| `==` on two values of the interface, or on records that hold one. `rule == null` works. | `VER101` |
+| A call through the interface that could come back to the method making it, such as a rule that holds another rule and asks it. Nothing says yet that it ends. | `VER101` |
+| A member of the interface inside a contract | `VER101` |
 
 ## What works
 
@@ -120,14 +177,14 @@ internal static bool Same<T>(T a, T b) where T : Unit => EqualityComparer<T>.Def
 
 | Code | Diagnostic | Why |
 | --- | --- | --- |
-| A value whose type is `object`, an interface or a `T` with no named limit | `VER006` | See [a type says what it holds](#a-type-says-what-it-holds). |
+| A value whose type is `object`, an interface that is not `[Verifiable]` or a `T` with no named limit | `VER006` | See [a type says what it holds](#a-type-says-what-it-holds). |
 | `==` or `Equals` on a record with a `T` field, while `T` is open | `VER101` | A `T` may be a class whose `Equals` is anything, even false for itself. Use `EqualityComparer<T>.Default` in an internal helper (above). |
 | `EqualityComparer<T>.Default.Equals` or `IEquatable<T>.Equals` on `T` in a method other assemblies can call, or given a type argument whose equality is not modelled | `VER101` | See [equality](#equality-through-equalitycomparertdefault-and-iequatablet). |
 | Any other `EqualityComparer<T>` than `Default` | `VER006` | It may be a custom comparer. |
 | A constant pattern other than `null` on a value of a type parameter | `VER101` | Whether it matches depends on the type argument. |
 | A `static virtual` or `static abstract` member through `T` | `VER101` / `VER006` | See [static interface members](#static-interface-members). |
 | Generic math: `T.Zero`, `a + b` with `INumber<T>` | `VER006` | The operator is an interface call with no model. |
-| A call through an unsealed virtual or interface member on `T` | `VER101` | A type parameter is never an exact type, even with `where T : struct, IFoo`: any struct may implement `IFoo` its own way. |
+| A call through an unsealed virtual member on `T`, or a member of an interface that is not `[Verifiable]` | `VER101` | A type parameter is never an exact type, even with `where T : struct, IFoo`: any struct may implement `IFoo` its own way. |
 | Collection items of a type parameter in `Contains`, `IndexOf`, `Remove` and similar | `VER101` | The same reason as equality. |
 
 Otherwise compare in non-generic code, where the type is known.

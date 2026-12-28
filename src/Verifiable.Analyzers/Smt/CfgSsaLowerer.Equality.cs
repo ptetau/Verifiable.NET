@@ -150,7 +150,7 @@ internal sealed partial class CfgSsaLowerer
         foreach (var side in new[] { bin.LeftOperand, bin.RightOperand })
         {
             if (UnwrapOperandType(side) is INamedTypeSymbol named && !IsFrameworkType(named) &&
-                InitializerProjection.UsesReferenceEquality(named))
+                (InitializerProjection.UsesReferenceEquality(named) || CheckedInterfaces.Is(named)))
             {
                 return named;
             }

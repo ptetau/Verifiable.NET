@@ -623,6 +623,38 @@ public sealed partial class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         return Diagnostic.Create(VerifiableDescriptors.InvalidContractExpression, loc, elm);
     }
 
+    /// <summary>An implementation asks more of its callers than the interface's method does, which a caller through the interface cannot know.</summary>
+    private static Diagnostic NarrowedInterfaceMethodError(IMethodSymbol method, IMethodSymbol promised)
+    {
+        var display = $"{method.ContainingType?.Name}.{method.Name}";
+        var promisedDisplay = $"{promised.ContainingType.Name}.{promised.Name}";
+        var loc = method.Locations.FirstOrDefault(l => l.IsInSource) ?? Location.None;
+        var elm = ElmDiagnosticFormatter.Format(
+            "PRECONDITION THE INTERFACE DOES NOT HAVE",
+            loc,
+            $"`{display}` implements `{promisedDisplay}` and has a `Spec.Requires` of its own.",
+            explanation: "Code that calls the interface's method proves only what the interface asks for, so it could break this precondition.",
+            fixHint: $"Move the `Spec.Requires` to `{promisedDisplay}`, or handle every value here. A `Spec.Ensures` of its own is fine.",
+            summary: $"{display} implements {promisedDisplay} and may not have a Spec.Requires of its own. Move it to the interface's method.");
+        return Diagnostic.Create(VerifiableDescriptors.InvalidContractExpression, loc, elm);
+    }
+
+    /// <summary>This project's settings let the prover assume more of a parameter than the project that declares the interface gives.</summary>
+    private static Diagnostic InterfaceOfAnotherProjectError(IMethodSymbol method, IMethodSymbol promised)
+    {
+        var display = $"{method.ContainingType?.Name}.{method.Name}";
+        var promisedDisplay = $"{promised.ContainingType.Name}.{promised.Name}";
+        var loc = method.Locations.FirstOrDefault(l => l.IsInSource) ?? Location.None;
+        var elm = ElmDiagnosticFormatter.Format(
+            "INTERFACE OF A PROJECT WITH OTHER SETTINGS",
+            loc,
+            $"`{display}` implements `{promisedDisplay}` of another project, and this project assumes more of its parameters.",
+            explanation: "`VerifiableClosedEnums` and `VerifiableNonDefaultImmutableArrays` are checked where a value is passed. The other project may pass a value that breaks them.",
+            fixHint: "Turn the setting off in this project, or implement the interface in a project that does not use it.",
+            summary: $"{display} implements {promisedDisplay} of another project, which does not check VerifiableClosedEnums or VerifiableNonDefaultImmutableArrays.");
+        return Diagnostic.Create(VerifiableDescriptors.InvalidContractExpression, loc, elm);
+    }
+
     private static Diagnostic UnsupportedContractError(IMethodSymbol method, (string Contract, Location Location, string Error) err)
     {
         if (err.Error.StartsWith(CfgSsaLowerer.RuleMarker, StringComparison.Ordinal))

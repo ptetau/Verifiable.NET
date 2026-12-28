@@ -11,7 +11,7 @@ namespace Verifiable.Analyzers;
 
 /// <summary>
 /// Types that do not say what they hold (decision 0019): <see langword="object"/>, <see langword="dynamic"/>, <c>ValueType</c>, <c>Enum</c>,
-/// <c>Delegate</c>, an interface, and a type parameter that is not limited to a named class or record. A value of one can be of a
+/// <c>Delegate</c>, an interface that is not <see cref="CheckedInterfaces">checked</see>, and a type parameter that is not limited to a named class, record or checked interface. A value of one can be of a
 /// type nobody proved, so verified code may not give a value such a type.
 /// </summary>
 internal static class OpenTypes
@@ -46,7 +46,7 @@ internal static class OpenTypes
         ITypeParameterSymbol parameter =>
             $"Limit it to a class or record (`where {parameter.Name} : Money`), or write the type itself.",
         { TypeKind: TypeKind.Interface } =>
-            "Use the record or struct itself. Where a value is one of several kinds, make them sealed records that derive from one abstract record.",
+            "Use the record or struct itself, or mark an interface of your own `[Verifiable]`: then every type that implements it must be proved. Where a value is one of several kinds, make them sealed records that derive from one abstract record.",
         _ => "Write the type the value has. Where it is one of several kinds, make them sealed records that derive from one abstract record.",
     };
 
@@ -142,10 +142,13 @@ internal static class OpenTypes
             ? IsLimitedToANamedType(other)
             : limit is INamedTypeSymbol named && !IsOpen(named));
 
-    private static bool IsOpen(INamedTypeSymbol type) =>
-        type.TypeKind == TypeKind.Interface ||
-        type.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum
+    private static bool IsOpen(INamedTypeSymbol type)
+    {
+        if (type.TypeKind == TypeKind.Interface) return !CheckedInterfaces.Is(type);
+
+        return type.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum
             or SpecialType.System_Delegate or SpecialType.System_MulticastDelegate;
+    }
 
     private static bool IsSequenceInterface(INamedTypeSymbol type) =>
         CheckedCodeRules.FrameworkName(type.OriginalDefinition) is "System.Collections.Generic.IEnumerable<T>" or

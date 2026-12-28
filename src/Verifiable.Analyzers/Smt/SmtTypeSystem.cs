@@ -563,9 +563,8 @@ internal sealed partial class SmtTypeSystem
             return sqSort;
         }
 
-        // A delegate is opaque code: its Method/Target fields lead back to delegate types, so it is never unfolded.
-        if (type.TypeKind == TypeKind.Delegate)
-            return Cache(type, "Int");
+        if (SortWithNoParts(type) is { } noParts)
+            return noParts;
 
         if (type is INamedTypeSymbol composite)
         {
