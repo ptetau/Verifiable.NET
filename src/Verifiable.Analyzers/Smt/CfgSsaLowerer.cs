@@ -2131,6 +2131,9 @@ internal sealed partial class CfgSsaLowerer
             case IBinaryOperation bin:
                 return LowerBinary(bin, gamma, env, emitObligations, inlineDepth);
 
+            case IInterpolatedStringOperation text:
+                return LowerInterpolatedString(text, gamma, env, emitObligations, inlineDepth);
+
             case ITupleBinaryOperation tupleBin:
                 return LowerTupleBinary(tupleBin, gamma, env, emitObligations, inlineDepth);
 
