@@ -45,7 +45,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"A switch expression with no arms always throws: '{op.Syntax}'.");
         }
 
-        if (ChecksThrowingOperations(emitObligations) && taken[taken.Count - 1].When != "true")
+        if (ChecksThrowingOperations(emitObligations) && taken[taken.Count - 1].When is not "true")
         {
             EmitSafetyObligation(
                 "SwitchExpressionException",

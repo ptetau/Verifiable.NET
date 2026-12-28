@@ -20,7 +20,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"Collection expression '{collection.Syntax}' of type '{type.Name}' is not modelled; only an empty one is.");
         }
 
-        var elements = $"(seq_elems_{seqId} {_types.GetEmptySequenceTerm(type)})";
+        var elements = $"(seq_elems_{Digits(seqId)} {_types.GetEmptySequenceTerm(type)})";
         var count = "0";
         // The items themselves, as long as every one is known.
         List<SmtTypedTerm>? known = [];
@@ -68,19 +68,19 @@ internal sealed partial class CfgSsaLowerer
 
         CheckSpreadKeepsParts(source, value, collection, gamma, emitObligations);
         _knownConcreteSequences.TryGetValue(value.Term, out var known);
-        return ($"(seq_elems_{id} {value.Term})", $"(seq_count_{id} {value.Term})", known);
+        return ($"(seq_elems_{Digits(id)} {value.Term})", $"(seq_count_{Digits(id)} {value.Term})", known);
     }
 
     /// <summary>The first <paramref name="count"/> items of one array, then the items of another.</summary>
     private string Concatenated(string first, string count, string second)
     {
-        if (count == "0")
+        if (count is "0")
         {
             // The items of the source at the same indexes, which keeps facts about it easy to use.
             return second;
         }
 
-        var k = $"__ver_cat_{++_quantifierCounter}";
+        var k = $"__ver_cat_{Digits(++_quantifierCounter)}";
         return $"(lambda (({k} Int)) (ite (< {k} {count}) (select {first} {k}) (select {second} (- {k} {count}))))";
     }
 
@@ -106,8 +106,14 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>The sum of two counts, as a literal when both are.</summary>
-    private static string AddCounts(string a, string b) =>
-        int.TryParse(a, NumberStyles.None, CultureInfo.InvariantCulture, out var x) && int.TryParse(b, NumberStyles.None, CultureInfo.InvariantCulture, out var y)
-            ? (x + y).ToString(CultureInfo.InvariantCulture)
-            : a == "0" ? b : $"(+ {a} {b})";
+    private static string AddCounts(string a, string b)
+    {
+        if (a is "0") return b;
+
+        return int.TryParse(a, NumberStyles.None, CultureInfo.InvariantCulture, out var x) && int.TryParse(b, NumberStyles.None, CultureInfo.InvariantCulture, out var y)
+            ? Digits(x + y)
+            : $"(+ {a} {b})";
+    }
+
+    private static string Digits(int number) => number.ToString(CultureInfo.InvariantCulture);
 }

@@ -428,13 +428,11 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private void EmitSumOfBuiltSequences(string function, string start, string end, string args, Location loc)
     {
-        var bv = _sumFunctions.Values.First(f => f.Name == function).BvIndex;
-        if (_inQuantifierDepth > 0 || _assertionBinders.Count > 0 ||
-            BoundNameToken.IsMatch(end) || BoundNameToken.IsMatch(args) ||
-            !TryParseIndexLiteral(start, bv, out var s) || TryParseIndexLiteral(end, bv, out _))
-        {
-            return;
-        }
+        var insideQuantifier = _inQuantifierDepth > 0 || _assertionBinders.Count > 0;
+        if (insideQuantifier || BoundNameToken.IsMatch(end) || BoundNameToken.IsMatch(args)) return;
+
+        var bv = _sumFunctions.Values.First(f => string.Equals(f.Name, function, StringComparison.Ordinal)).BvIndex;
+        if (!TryParseIndexLiteral(start, bv, out var s) || TryParseIndexLiteral(end, bv, out _)) return;
 
         // Up to one item, the two steps of EmitSumUnfolding are complete.
         foreach (var length in _knownConcreteSequences.Values.Select(items => items.Count).Where(n => n is > 1 and <= MaxBuiltSequenceLength).Distinct().OrderBy(n => n))
@@ -474,12 +472,12 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// A LINQ count is a sum of one for each item that matches: <c>Spec.Sum(0, n, k => p(xs[k]) ? 1 : 0)</c>. Stated with
-    /// the function that such a <c>Spec.Sum</c> of <c>int</c> gets, so a contract may say what is counted (#469). Under
+    /// the function that such a <c>Spec.Sum</c> of <see langword="int"/> gets, so a contract may say what is counted (#469). Under
     /// [CheckedArithmetic] an int sum is a bit-vector and the count is an integer, so nothing is stated.
     /// </summary>
     private void AssumeCountIsSum(string count, string matches, string idxVar, string end, Location loc)
     {
-        if (_types.GetSort(_compilation.GetSpecialType(SpecialType.System_Int32)) != "Int" || _assertionBinders.Count > 0) return;
+        if (_types.GetSort(_compilation.GetSpecialType(SpecialType.System_Int32)) is not "Int" || _assertionBinders.Count > 0) return;
 
         // The index name of an outermost Spec.Sum, so that the same condition gives the same function.
         const string sumIdx = "__ver_sk_0";
