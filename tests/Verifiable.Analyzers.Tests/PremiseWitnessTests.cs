@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -26,7 +27,7 @@ public class PremiseWitnessTests
         var narrowed = PremiseWitness.Narrowed(TwoLists).ToList();
 
         Assert.Equal(2, narrowed.Count);
-        Assert.All(narrowed, script => Assert.StartsWith(TwoLists, script));
+        Assert.All(narrowed, script => Assert.StartsWith(TwoLists, script, StringComparison.Ordinal));
         Assert.Equal(["(assert (= (seq_count_2 p_lines) 0))", "(assert (= (seq_count_2 p_others) 0))"], Added(narrowed[0]));
         Assert.Equal(["(assert (= (seq_count_2 p_lines) 1))", "(assert (= (seq_count_2 p_others) 1))"], Added(narrowed[1]));
     }
@@ -59,7 +60,7 @@ public class PremiseWitnessTests
             }
             """, new VerifiableSmtAnalyzer());
 
-        Assert.DoesNotContain(diagnostics, d => d.Id == "VER105");
+        Assert.DoesNotContain(diagnostics, d => string.Equals(d.Id, "VER105", StringComparison.Ordinal));
     }
 
     /// <summary>A guarantee that no value meets is still reported beside a filter.</summary>
@@ -86,7 +87,7 @@ public class PremiseWitnessTests
             }
             """, new VerifiableSmtAnalyzer());
 
-        Assert.Contains(diagnostics, d => d.Id == "VER105");
+        Assert.Contains(diagnostics, d => string.Equals(d.Id, "VER105", StringComparison.Ordinal));
     }
 
     /// <summary>A busy machine can run out of time on an easy question. Remembering that would fail every later use of it.</summary>
@@ -95,7 +96,7 @@ public class PremiseWitnessTests
     [InlineData(2_150, false)]
     [InlineData(0, false)]
     public void OnlyASpentWorkBudget_IsRemembered(long steps, bool remembered) =>
-        Assert.Equal(remembered, VerifiableSmtAnalyzer.SpentItsWork(new SmtQueryResult(SmtStatus.Unknown, "", new Dictionary<string, string>(), ErrorMessage: null, steps)));
+        Assert.Equal(remembered, VerifiableSmtAnalyzer.SpentItsWork(new SmtQueryResult(SmtStatus.Unknown, "", new Dictionary<string, string>(StringComparer.Ordinal), ErrorMessage: null, steps)));
 
-    private static string[] Added(string script) => script[TwoLists.Length..].Split('\n', System.StringSplitOptions.RemoveEmptyEntries);
+    private static string[] Added(string script) => script[TwoLists.Length..].Split('\n', StringSplitOptions.RemoveEmptyEntries);
 }
