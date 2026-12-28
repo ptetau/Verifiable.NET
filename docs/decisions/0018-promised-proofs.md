@@ -30,4 +30,4 @@ Accepted code can still fail to prove. A user then rewrites correct code with no
 
 ## Status
 
-Partly built. Rules 5 and 6 have a test each (`promised-*.cs` in the soundness corpus). Rules 1 to 3 prove in small programs but have no such test yet. The rest fail in some form. The work starts with [#469](https://github.com/ptetau/Verifiable.NET/issues/469).
+Built. Each rule has a test in the soundness corpus (`promised-*.cs`), most with wrong versions beside it that must be refused. A test shows one or more plain ways to write the rule, not every way. Known limits: a loop that adds needs its `Spec.LoopInvariant`, with a bound on the total; a `decimal` total of whole-number lines proves when the loop adds in `long` or `Int128`; and a very large method can still be more than the solver can take ([#469](https://github.com/ptetau/Verifiable.NET/issues/469)).

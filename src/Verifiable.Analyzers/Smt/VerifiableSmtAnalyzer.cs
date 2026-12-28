@@ -239,11 +239,11 @@ public sealed partial class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         /// <summary>Descriptions of the checks Z3 could not decide.</summary>
         public List<string> Undecided { get; } = new();
 
-        /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried.</summary>
+        /// <summary>Runs one premise check with the short timeout. A script that uses up its work budget is remembered and not retried.</summary>
         public (SmtStatus Status, bool CacheMiss) RunCore(string script) =>
             RunPremiseCheckCore(script, options.Z3Path, sourceFilePath, options.CacheDir, opCtx.CancellationToken, options.CacheOnly);
 
-        /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried.</summary>
+        /// <summary>Runs one premise check with the short timeout. A script that uses up its work budget is remembered and not retried.</summary>
         public SmtStatus Run(string script) => RunCore(script).Status;
 
         /// <summary>
@@ -511,7 +511,7 @@ public sealed partial class VerifiableSmtAnalyzer : DiagnosticAnalyzer
             ? mb
             : null;
 
-    /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried (unless skipped in cache-only mode).</summary>
+    /// <summary>Runs one premise check with the short timeout. A script that uses up its work budget is remembered and not retried (unless skipped in cache-only mode).</summary>
     internal static (SmtStatus Status, bool CacheMiss) RunPremiseCheckCore(
         string script,
         string? msbuildZ3Path,
@@ -525,22 +525,37 @@ public sealed partial class VerifiableSmtAnalyzer : DiagnosticAnalyzer
         if (UndecidedPremiseChecks.ContainsKey(key)) return (SmtStatus.Unknown, false);
 
         // The option sets a work budget only; it adds no assertion, so it cannot change sat or unsat.
-        var result = Z3SolverRunner.Execute(script, msbuildZ3Path, sourceFilePath, timeoutMs: PremiseCheckTimeoutMs, rlimit: PremiseCheckResourceLimit, cacheDirectory: cacheDirectory, cancellationToken: cancellationToken, cacheOnly: cacheOnly);
-        if (result.CacheMiss)
+        SmtQueryResult Ask(string question) =>
+            Z3SolverRunner.Execute(question, msbuildZ3Path, sourceFilePath, timeoutMs: PremiseCheckTimeoutMs, rlimit: PremiseCheckResourceLimit, cacheDirectory: cacheDirectory, cancellationToken: cancellationToken, cacheOnly: cacheOnly);
+
+        var result = Ask(script);
+        if (IsUndecided(result) && !SpentItsWork(result)) result = Ask(script);
+        if (IsUndecided(result))
         {
-            return (SmtStatus.Unknown, true);
+            var witness = PremiseWitness.Narrowed(script).Select(Ask).FirstOrDefault(r => r.CacheMiss || r.Status == SmtStatus.Sat);
+            if (witness is null)
+            {
+                if (SpentItsWork(result)) UndecidedPremiseChecks.TryAdd(key, 0);
+            }
+            else
+            {
+                result = witness;
+            }
         }
 
-        var status = result.Status;
-        if (status != SmtStatus.SolverUnavailable && VacuityKernel.CheckUndecided(status))
-        {
-            UndecidedPremiseChecks.TryAdd(key, 0);
-        }
-
-        return (status, false);
+        return (result.CacheMiss ? SmtStatus.Unknown : result.Status, result.CacheMiss);
     }
 
-    /// <summary>Runs one premise check with the short timeout. Undecided scripts are remembered and not retried.</summary>
+    private static bool IsUndecided(SmtQueryResult result) =>
+        !result.CacheMiss && result.Status != SmtStatus.SolverUnavailable && VacuityKernel.CheckUndecided(result.Status);
+
+    /// <summary>
+    /// Whether Z3 gave up because its work budget ran out, which it would do again. When the clock ran out instead (a busy
+    /// machine, or Z3 slow to start), the same question may well get an answer, so it is asked again and not remembered.
+    /// </summary>
+    internal static bool SpentItsWork(SmtQueryResult result) => result.RlimitCount >= PremiseCheckResourceLimit;
+
+    /// <summary>Runs one premise check with the short timeout. A script that uses up its work budget is remembered and not retried.</summary>
     internal static SmtStatus RunPremiseCheck(
         string script,
         string? msbuildZ3Path,

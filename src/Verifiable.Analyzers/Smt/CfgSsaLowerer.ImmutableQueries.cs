@@ -748,6 +748,7 @@ internal sealed partial class CfgSsaLowerer
         string gamma,
         string idxSort = "Int")
     {
+        var first = _obligations.Count;
         foreach (var ob in obligations)
         {
             EmitSafetyObligation(
@@ -757,6 +758,9 @@ internal sealed partial class CfgSsaLowerer
                 gamma,
                 $"(forall (({idxVar} {idxSort})) (=> {guard} {ob}))");
         }
+
+        // Not while a type's own rules are checked: they must not rest on themselves (see _withoutTypeRules).
+        if (_withoutTypeRules == 0) AddDeferredSequenceFacts(first);
     }
 
     private SmtTypedTerm LowerSpecQuantifier(

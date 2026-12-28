@@ -86,6 +86,7 @@ This link is used for terms that read the sequence only at the index (`xs[k]`, `
 | A short constant range (bounds are constants at most 64 apart) | Yes, computed completely. |
 | The sum over a list built in the method from up to 16 known items (`[a, b]`, `.Add(a).Add(b)`) | Yes, computed completely. An entry of known lines that adds up to zero proves. |
 | A LINQ count is a sum of ones: `xs.Count(x => p(x)) == Spec.Sum(0, xs.Count, k => p(xs[k]) ? 1 : 0)` | Yes, when both write the condition the same way. Not under `[CheckedArithmetic]`. |
+| A total for each of several things: from `total == Spec.Sum(..., k => xs[k].Account == account ? ... : 0)` for one account to `Spec.ForAll(0, n, a => balances[a] == Spec.Sum(..., k => xs[k].Account == a ? ... : 0))` for all | Yes, when both write the term the same way. |
 | A wrong total | Refuted with a `VER102` counterexample. |
 | The step at the start of the range: `sum(s, e) = term(s) + sum(s + 1, e)` for `s < e` | Yes, for exact sums (below). A loop that counts down needs it. |
 | The split law: `a <= b <= c` implies `sum(a, c) == sum(a, b) + sum(b, c)` | Yes, for exact sums, for each two sums of the same term used in the method that share an end point. |
