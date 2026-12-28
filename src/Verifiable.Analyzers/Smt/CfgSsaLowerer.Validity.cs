@@ -113,7 +113,8 @@ internal sealed partial class CfgSsaLowerer
             return HasValidityRule(named.TypeArguments[0], visited);
         }
 
-        return _types.TryGetComposite(type, out var comp) && comp!.Fields.Any(f => HasOwnFact(f, out _) || HasValidityRule(f.Type, visited));
+        return _types.TryGetComposite(type, out var comp) && comp!.Fields.Any(f => HasOwnFact(f, out _) || HasValidityRule(f.Type, visited)) ||
+               _types.CasesOf(type).Any(c => HasValidityRule(c.Symbol, visited));
     }
 
     /// <summary>

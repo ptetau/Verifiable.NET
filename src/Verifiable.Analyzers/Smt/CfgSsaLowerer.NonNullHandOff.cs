@@ -639,6 +639,11 @@ internal sealed partial class CfgSsaLowerer
             var partGamma = ResultSlotGuard(composite, field, value, target) is { } guard ? CombineAnd(gamma, guard) : gamma;
             WalkNestedPart(walk, value, field, (source, target), (sourcePart, targetPart), partGamma, depth);
         }
+
+        foreach (var c in composite.Cases)
+        {
+            WalkNestedNonNull(walk, CaseValue(value, c), c.Symbol, c.Symbol, CombineAnd(gamma, CaseTest(value, c)), depth + 1);
+        }
     }
 
     /// <summary>The goals of <see cref="WalkNestedParts"/> for the slot <paramref name="field"/> of <paramref name="value"/>, and for its parts.</summary>

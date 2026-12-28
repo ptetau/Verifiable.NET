@@ -1768,26 +1768,37 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        if (_types.TryGetComposite(value.Type, out var comp) && !SmtTypeSystem.TryGetConstrainedUnderlying(value.Type, out _))
+        if (_types.TryGetComposite(value.Type, out var comp) && comp is not null && !SmtTypeSystem.TryGetConstrainedUnderlying(value.Type, out _))
         {
-            foreach (var f in comp!.Fields)
-            {
-                if (HasOwnFact(f, out var fSeqId))
-                {
-                    AddValidityObligation(
-                        "TypeInvariant",
-                        $"[NonDefault] field '{value.Type.Name}.{f.Name}'",
-                        loc,
-                        gamma,
-                        $"(not (seq_is_default_{fSeqId} ({f.AccessorName} {value.Term})))",
-                        $"Field '{f.Name}' on '{value.Type.Name}' must be an initialized ImmutableArray (not default).");
-                }
+            EmitPartObligations(value, comp, gamma, loc);
+        }
+    }
 
-                if (HasValidityRule(f.Type))
-                {
-                    EmitValueInvariantObligations(new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type), gamma, loc);
-                }
+    /// <summary>The goals of the parts of <paramref name="value"/>: of its fields, and, of a closed family, of the case it is.</summary>
+    private void EmitPartObligations(SmtTypedTerm value, SmtCompositeInfo composite, string gamma, Location loc)
+    {
+        foreach (var f in composite.Fields)
+        {
+            if (HasOwnFact(f, out var fSeqId))
+            {
+                AddValidityObligation(
+                    "TypeInvariant",
+                    $"[NonDefault] field '{value.Type.Name}.{f.Name}'",
+                    loc,
+                    gamma,
+                    $"(not (seq_is_default_{fSeqId} ({f.AccessorName} {value.Term})))",
+                    $"Field '{f.Name}' on '{value.Type.Name}' must be an initialized ImmutableArray (not default).");
             }
+
+            if (HasValidityRule(f.Type))
+            {
+                EmitValueInvariantObligations(new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type), gamma, loc);
+            }
+        }
+
+        foreach (var c in composite.Cases.Where(c => HasValidityRule(c.Symbol)))
+        {
+            EmitValueInvariantObligations(CaseValue(value, c), CombineAnd(gamma, CaseTest(value, c)), loc);
         }
     }
 
@@ -1971,6 +1982,7 @@ internal sealed partial class CfgSsaLowerer
         _site = outerSite;
         CheckNonNullHandOff(op, result, gamma, emitObligations);
         CheckCastKeepsParts(op, result, gamma, emitObligations);
+        CheckCaseOfAnotherAssembly(op, gamma, emitObligations);
         CheckTypeArgumentsNotNullable(op);
 
         // A value read from outside the method's own arithmetic is a real C# value of its type. The Math intrinsics
@@ -2577,6 +2589,8 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var own = OwnTypedValue(conv, inner);
+        // `(Payment)(object)cash`: the value goes back up from its own type, which its term still has.
+        if (_types.IsProperBaseClass(own.Type, target)) return _translator.ConvertTo(own, target);
         return string.Equals(_types.GetSort(own.Type), _types.GetSort(target), StringComparison.Ordinal)
             ? new SmtTypedTerm(inner.Term, _translator.PartsAsKnown(own.Type, target))
             : null;

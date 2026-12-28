@@ -62,6 +62,26 @@ public class CageEntryContractTests
         public sealed record Holder([NonDefault] ImmutableArray<int> Items, Color Shade);
 
         [Verifiable]
+        public abstract record Shape(Id Key)
+        {
+            internal abstract int Kind { get; }
+        }
+
+        [Verifiable]
+        public sealed record Round(Id Key, Account Owner, Color Shade) : Shape(Key)
+        {
+            [Invariant("Round shapes have a small key.")]
+            public bool SmallKey => Key.Value < 100;
+
+            internal override int Kind => 1;
+        }
+
+        public sealed record Flat(Id Key, Node Edge, [NonDefault] ImmutableArray<int> Sides) : Shape(Key)
+        {
+            internal override int Kind => 2;
+        }
+
+        [Verifiable]
         public sealed record Corpus(int Size)
         {
             [Invariant("Sizes are not negative.")]
@@ -90,6 +110,8 @@ public class CageEntryContractTests
 
             public static int Collections(ImmutableArray<Account> accounts, [NonDefault] ImmutableArray<int> items, ImmutableList<Node> list,
                 ImmutableDictionary<string, Account> dict, ImmutableHashSet<Id> set) => 0;
+
+            public static int Shapes(Shape one, ImmutableList<Shape> many) => one is Round r ? r.Owner.Balance.Value > 0m ? 1 : 0 : many.Count;
 
             public static T Generic<T>(T value) => value;
 

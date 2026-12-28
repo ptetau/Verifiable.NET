@@ -350,9 +350,14 @@ The `switch` needs no default arm. If you add a third kind later, each `switch` 
 
 A type test on a base that is not closed is `VER101`, and the message says what keeps it open.
 
-**Not known or refused:**
+**What is known after the test.** After `p is Cash c`, everything the prover knows of a `Cash` that a method is given holds for `c`: its `[Invariant]` rules, its parts' rules, and that its parts are not `null` where their types say so.
 
-- After the test, a case's fields can be read, but the rules of the case's own type (`[Invariant]`, and that its parts are not `null`) are not known: a method's entry check follows the declared type, which is the base. Test what you need, or give the base record the rule.
+- That is proved wherever proved code hands the value on, also as the base record, and also to the code of another project.
+- Where code that is not proved hands one on, `VER008` and the run-time entry guard look at the case the value is.
+
+**Refused:**
+
+- In a project that uses another project's closed family, the cases can't be told apart: a type test on it is `VER101`.
 - A generic family, and a case that holds the family again (`record Negate(Expr Of) : Expr`), are `VER101` for now.
 - `==` and `with` on the base record, and a cast to a case (`(Cash)p`, `p as Cash`), are `VER101`, as for any unsealed record. Use `p is Cash c`.
 
