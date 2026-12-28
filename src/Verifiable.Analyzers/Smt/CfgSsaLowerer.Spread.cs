@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Operations;
@@ -12,35 +11,77 @@ namespace Verifiable.Analyzers.Smt;
 /// </summary>
 internal sealed partial class CfgSsaLowerer
 {
-    /// <summary>
-    /// The items after <paramref name="spread"/> is put behind the first <paramref name="count"/> ones, how many it adds, and
-    /// the items themselves when they are known.
-    /// </summary>
-    private (string Elements, string Added, IReadOnlyList<SmtTypedTerm>? Items) LowerSpread(
-        ISpreadOperation spread, ICollectionExpressionOperation collection, ITypeSymbol elemType, string elements, string count,
-        string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    /// <summary>A collection expression with a spread in it: each written item, and the items of each spread, one after the other.</summary>
+    private SmtTypedTerm LowerCollectionWithSpread(ICollectionExpressionOperation collection, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
+    {
+        var type = collection.Type!;
+        if (!_types.TryGetSequenceInfo(type, out var seqSort, out var seqId, out var elemType, out var isImmArr))
+        {
+            throw new ContractLoweringException($"Collection expression '{collection.Syntax}' of type '{type.Name}' is not modelled; only an empty one is.");
+        }
+
+        var elements = $"(seq_elems_{seqId} {_types.GetEmptySequenceTerm(type)})";
+        var count = "0";
+        // The items themselves, as long as every one is known.
+        List<SmtTypedTerm>? known = [];
+        foreach (var element in collection.Elements)
+        {
+            if (element is ISpreadOperation spread)
+            {
+                var added = LowerSpread(spread, collection, elemType!, gamma, env, emitObligations, inlineDepth);
+                elements = Concatenated(elements, count, added.Elements);
+                count = AddCounts(count, added.Count);
+                known = added.Known is null || known is null ? null : [.. known, .. added.Known];
+                continue;
+            }
+
+            var item = _translator.ConvertTo(LowerExpression(element, gamma, env, emitObligations, inlineDepth), elemType!);
+            elements = $"(store {elements} {count} {item.Term})";
+            count = AddCounts(count, "1");
+            known?.Add(item);
+        }
+
+        RequireImmutableArrayFits(isImmArr, count, collection.Syntax.ToString(), collection.Syntax.GetLocation(), gamma, emitObligations);
+        // A collection expression builds a new list (#131).
+        var identity = isImmArr ? null : NewCollectionIdentity();
+        var bound = BindSsaValue("seq", new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, elements, count, isImmArr, isDefault: false, identity: identity), type));
+        if (known is not null)
+        {
+            _knownConcreteSequences[bound.Term] = known;
+        }
+
+        return bound;
+    }
+
+    /// <summary>The items of what is spread, how many there are, and the items themselves when they are known.</summary>
+    private (string Elements, string Count, IReadOnlyList<SmtTypedTerm>? Known) LowerSpread(
+        ISpreadOperation spread, ICollectionExpressionOperation collection, ITypeSymbol elemType, string gamma, BlockEnv env, bool emitObligations, int inlineDepth)
     {
         var what = $"Spread element in collection expression '{collection.Syntax}'";
         var source = SkipSequenceConversions(spread.Operand);
-        var other = LowerSequenceArgument(source, gamma, env, emitObligations, inlineDepth, what);
-        if (!_types.TryGetSequenceInfo(other.Type, out _, out var otherId, out var otherElem, out _) ||
-            !spread.ElementConversion.IsIdentity || !SymbolEqualityComparer.Default.Equals(otherElem, elemType))
+        var value = LowerSequenceArgument(source, gamma, env, emitObligations, inlineDepth, what);
+        if (!_types.TryGetSequenceInfo(value.Type, out _, out var id, out var sourceElem, out _) ||
+            !spread.ElementConversion.IsIdentity || !SymbolEqualityComparer.Default.Equals(sourceElem, elemType))
         {
             throw new ContractLoweringException($"{what} is not modelled: the items must be an ImmutableArray or ImmutableList of the same item type.");
         }
 
-        CheckSpreadKeepsParts(source, other, collection, gamma, emitObligations);
-        var added = $"(seq_count_{otherId} {other.Term})";
-        var otherElements = $"(seq_elems_{otherId} {other.Term})";
-        var items = _knownConcreteSequences.TryGetValue(other.Term, out var known) ? known : null;
+        CheckSpreadKeepsParts(source, value, collection, gamma, emitObligations);
+        _knownConcreteSequences.TryGetValue(value.Term, out var known);
+        return ($"(seq_elems_{id} {value.Term})", $"(seq_count_{id} {value.Term})", known);
+    }
+
+    /// <summary>The first <paramref name="count"/> items of one array, then the items of another.</summary>
+    private string Concatenated(string first, string count, string second)
+    {
         if (count == "0")
         {
-            // First: the items are those of the source, at the same indexes, which keeps facts about it easy to use.
-            return (otherElements, added, items);
+            // The items of the source at the same indexes, which keeps facts about it easy to use.
+            return second;
         }
 
         var k = $"__ver_cat_{++_quantifierCounter}";
-        return ($"(lambda (({k} Int)) (ite (< {k} {count}) (select {elements} {k}) (select {otherElements} (- {k} {count}))))", added, items);
+        return $"(lambda (({k} Int)) (ite (< {k} {count}) (select {first} {k}) (select {second} (- {k} {count}))))";
     }
 
     /// <summary>
