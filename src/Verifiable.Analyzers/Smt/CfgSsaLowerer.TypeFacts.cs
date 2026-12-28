@@ -495,6 +495,8 @@ internal sealed partial class CfgSsaLowerer
                         PremiseKind.NonDefault, $"[NonDefault] field '{value.Type.Name}.{f.Name}'", loc);
                 }
             }
+
+            AssumeCaseFacts("true", value, comp, loc);
         }
     }
 
@@ -746,6 +748,8 @@ internal sealed partial class CfgSsaLowerer
                         PremiseKind.NonDefault, $"[NonDefault] field '{element.Type.Name}.{f.Name}'", loc);
                 }
             }
+
+            AssumeCaseFacts(guardCond, element, comp, loc);
         }
     }
 

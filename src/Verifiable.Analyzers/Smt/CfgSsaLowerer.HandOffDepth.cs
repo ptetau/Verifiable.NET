@@ -163,7 +163,7 @@ internal sealed partial class CfgSsaLowerer
             return CountsFromZero(owner) ? 0 : operands + 1;
         }
 
-        if (head.StartsWith("opt-val-", StringComparison.Ordinal) || string.Equals(head, "select", StringComparison.Ordinal)) return operands + 1;
+        if (ReadsAPart(head)) return operands + 1;
 
         // A composite (a tuple, a record, a Result) or a Nullable built here holds its operands as its parts, and an array
         // written as a function holds what it gives.
@@ -171,6 +171,13 @@ internal sealed partial class CfgSsaLowerer
                      string.Equals(head, "lambda", StringComparison.Ordinal);
         return builds ? Math.Max(0, operands - 1) : operands;
     }
+
+    /// <summary>
+    /// Whether <paramref name="function"/> gives a part of its operand that is no field: a payload, an item, or the value seen as
+    /// one of the cases of its family, which the entry check counts as a part (<see cref="ValuePartKind.Case"/>).
+    /// </summary>
+    private bool ReadsAPart(string function) =>
+        function.StartsWith("opt-val-", StringComparison.Ordinal) || string.Equals(function, "select", StringComparison.Ordinal) || _types.IsDowncast(function);
 
     /// <summary>
     /// Whether every value of <paramref name="owner"/> a field is read from has its parts proved. The owner is one of the

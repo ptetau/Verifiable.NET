@@ -155,7 +155,7 @@ internal static class CageEntryContract
 
         if (SmtTypeSystem.TryGetConstrainedUnderlying(named, out _) || SmtTypeSystem.GetInvariantMembers(named).Count > 0)
         {
-            return true;
+            return ClosedFamily.CasesOf(named).All(IsMadeByCheckedCode);
         }
 
         for (INamedTypeSymbol? cur = named; cur is not null && cur.SpecialType is not (SpecialType.System_Object or SpecialType.System_ValueType); cur = cur.BaseType)
@@ -171,7 +171,8 @@ internal static class CageEntryContract
             }
         }
 
-        return named.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T;
+        // A value of a closed family is one of its cases, so each of those must be made by checked code too.
+        return named.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T && ClosedFamily.CasesOf(named).All(IsMadeByCheckedCode);
     }
 
     /// <summary>
@@ -385,6 +386,8 @@ internal static class CageEntryContract
                 ValuePartKind.Field, field.Type, field.OriginalDefinition.Type, "." + FieldName(field),
                 NonDefaultMember: !settings.NonDefaultArrays && StorageAnalysis.IsNonDefaultField(field), Member: field));
         }
+
+        parts.AddRange(ClosedFamily.CasesOf(type).Select(c => new ValuePart(ValuePartKind.Case, c, c, string.Empty, AllowsNull: true)));
     }
 
     /// <summary>
