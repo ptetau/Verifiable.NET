@@ -686,7 +686,7 @@ internal sealed partial class CfgSsaLowerer
         {
             var read = comp.Fields[i].AccessorName;
             if (_types.GetSort(comp.Fields[i].Type) == "Real")
-                PropagateDecimalShape(given is null ? $"({read} {valueTerm})" : given[i + 1], $"({read} {name})");
+                PropagateDecimalShape(given is null ? Applied(read, valueTerm) : given[i + 1], $"({read} {name})");
         }
     }
 

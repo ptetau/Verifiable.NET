@@ -30,4 +30,4 @@ Accepted code can still fail to prove. A user then rewrites correct code with no
 
 ## Status
 
-Partly built. Rules 5 and 6 have a test each (`promised-*.cs` in the soundness corpus). Rules 1 to 3 prove in small programs but have no such test yet. The rest fail in some form. The work starts with [#469](https://github.com/ptetau/Verifiable.NET/issues/469).
+Partly built. Rules 1, 2, 3, 5 and 6 have a test each (`promised-*.cs` in the soundness corpus). The rest fail in some form. The work starts with [#469](https://github.com/ptetau/Verifiable.NET/issues/469).
