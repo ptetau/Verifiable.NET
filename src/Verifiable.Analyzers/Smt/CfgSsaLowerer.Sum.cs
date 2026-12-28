@@ -472,6 +472,24 @@ internal sealed partial class CfgSsaLowerer
         }
     }
 
+    /// <summary>
+    /// A LINQ count is a sum of one for each item that matches: <c>Spec.Sum(0, n, k => p(xs[k]) ? 1 : 0)</c>. Stated with
+    /// the function that such a <c>Spec.Sum</c> of <c>int</c> gets, so a contract may say what is counted (#469). Under
+    /// [CheckedArithmetic] an int sum is a bit-vector and the count is an integer, so nothing is stated.
+    /// </summary>
+    private void AssumeCountIsSum(string count, string matches, string idxVar, string end, Location loc)
+    {
+        if (_types.GetSort(_compilation.GetSpecialType(SpecialType.System_Int32)) != "Int" || _assertionBinders.Count > 0) return;
+
+        // The index name of an outermost Spec.Sum, so that the same condition gives the same function.
+        const string sumIdx = "__ver_sk_0";
+        var term = $"(ite {matches.Replace(idxVar, sumIdx)} 1 0)";
+        var fn = SumFunction("Int", term, sumIdx, "Int", Array.Empty<SumParam>(), roundedDecimal: false);
+        EmitSumUnfolding(fn, "0", end, "", loc);
+        EmitSumCongruence(fn, "0", end, "", loc);
+        AssumeModelled($"(= {count} ({fn} 0 {end}))", PremiseKind.LinqCountAxiom, "Count is the sum of one for each match", loc);
+    }
+
     /// <summary>The ground calls of each exactly-adding sum function, for the split law.</summary>
     private readonly Dictionary<string, List<(string Start, string End, string Args)>> _sumSplitCalls = new(StringComparer.Ordinal);
 
