@@ -37,7 +37,7 @@ internal sealed partial class CfgSsaLowerer
             }
 
             taken.Add((when, LowerExpression(arm.Value, CombineAnd(before, when), armEnv, emitObligations, inlineDepth)));
-            before = CombineAnd(before, SmtPrinter.Print(SmtTerm.Terms.Not(Condition(when))));
+            before = CombineAnd(before, SmtPrinter.Print(SmtTerm.Terms.Not(Holds(when))));
         }
 
         if (taken.Count == 0)
@@ -52,7 +52,7 @@ internal sealed partial class CfgSsaLowerer
                 "Switch expression covers every value that reaches it",
                 op.Syntax.GetLocation(),
                 gamma,
-                SmtPrinter.Print(SmtTerm.Terms.Or(taken.Select(arm => Condition(arm.When)))),
+                SmtPrinter.Print(SmtTerm.Terms.Or(taken.Select(arm => Holds(arm.When)))),
                 "A value that matches no arm makes the switch expression throw SwitchExpressionException.");
         }
 
@@ -63,7 +63,7 @@ internal sealed partial class CfgSsaLowerer
             var (first, rest, type) = _translator.UnifyForComparison(armValue, value);
             // Either arm: a part is not null by the type only where it is so in both (#342).
             type = _translator.PartsKnownOfAll([_translator.PartsAsKnown(armValue.Type, type), _translator.PartsAsKnown(value.Type, type)]);
-            value = new SmtTypedTerm(SmtPrinter.Print(SmtTerm.Terms.Ite(Condition(when), SmtTerm.Raw(first, ArmValue), SmtTerm.Raw(rest, ArmValue))), type);
+            value = new SmtTypedTerm(SmtPrinter.Print(SmtTerm.Terms.Ite(Holds(when), SmtTerm.Raw(first, ArmValue), SmtTerm.Raw(rest, ArmValue))), type);
         }
 
         return value;
@@ -72,5 +72,5 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>The sort of an arm's value, whatever it really is: the translator already gave both arms one sort.</summary>
     private static readonly SmtSort ArmValue = SmtSort.Datatype("ArmValue");
 
-    private static SmtTerm Condition(string term) => SmtTerm.Raw(term, SmtSort.Bool);
+    private static SmtTerm Holds(string term) => SmtTerm.Raw(term, SmtSort.Bool);
 }
