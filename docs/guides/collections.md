@@ -55,6 +55,7 @@ public static class Queueing
 | Any other overload or argument: an array that may be null (which throws), a span, `Create(array, start, length)` | `VER101`. |
 | `ImmutableArray.CreateRange`, `ImmutableList.CreateRange`, `ToImmutableArray()`, `ToImmutableList()` | Modelled when the source is an `ImmutableArray<T>` or `ImmutableList<T>` (`VER006` for any other `IEnumerable<T>`). |
 | A collection expression `[a, b]` | Modelled. |
+| A spread in one, `[.. xs, a, .. ys]` | Modelled when each spread is an `ImmutableArray<T>` or `ImmutableList<T>` of the same item type. A default array, a null list, another collection or an item conversion is refused. |
 
 **Operations**
 

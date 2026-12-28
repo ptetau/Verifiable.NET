@@ -170,7 +170,7 @@ public class OperationKindCoverageTests
         [OperationKind.Attribute] = (Route.NoOwnCode, "metadata, not run by the method"),
         [OperationKind.InlineArrayAccess] = (Route.NoOwnCode, "an element of an inline array"),
         [OperationKind.CollectionExpression] = (Route.Routed, "its [CollectionBuilder] method or constructor (the prover refuses one of the program)"),
-        [OperationKind.Spread] = (Route.Refused, "enumerates its operand; the prover refuses a spread element"),
+        [OperationKind.Spread] = (Route.FrameworkOnly, "enumerates an ImmutableArray or ImmutableList; the prover refuses any other operand"),
     };
 
     [Fact]
@@ -331,7 +331,7 @@ public class OperationKindCoverageTests
         { nameof(OperationKind.TypeParameterObjectCreation), "public static int G<T>() where T : new() { var t = new T(); return 1; }" },
         { nameof(OperationKind.EventAssignment), "public static int G(Ev e) { e.Changed += null; return 1; }" },
         { nameof(OperationKind.Await), "public static async System.Threading.Tasks.Task<int> G(System.Threading.Tasks.Task<int> t) => await t;" },
-        { nameof(OperationKind.Spread), "public static int G(System.Collections.Immutable.ImmutableArray<int> xs) { System.Collections.Immutable.ImmutableArray<int> ys = [.. xs]; return 1; }" },
+        { nameof(OperationKind.Spread), "public static int G(System.Collections.Generic.IEnumerable<int> xs) { System.Collections.Immutable.ImmutableArray<int> ys = [.. xs]; return 1; }" },
         { nameof(OperationKind.TupleBinary), "public static bool G(Op a, Op b) => (a, 1) == (b, 1);" },
     };
 

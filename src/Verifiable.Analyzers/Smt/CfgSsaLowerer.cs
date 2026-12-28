@@ -4060,22 +4060,31 @@ internal sealed partial class CfgSsaLowerer
                 cur = new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, $"(seq_elems_{seqId} {cur.Term})", "0", isImmArr, identity: identity), t);
             }
             var concrete = new List<SmtTypedTerm>(colExpr.Elements.Length);
-            var i = 0;
+            var allKnown = true;
+            var count = "0";
             foreach (var elemOp in colExpr.Elements)
             {
-                if (elemOp is ISpreadOperation)
+                if (elemOp is ISpreadOperation spread)
                 {
-                    throw new ContractLoweringException($"Spread element in collection expression '{colExpr.Syntax}' is not supported.");
+                    var (elems, added, items) = LowerSpread(spread, colExpr, elemType!, $"(seq_elems_{seqId} {cur.Term})", count, gamma, env, emitObligations, inlineDepth);
+                    count = AddCounts(count, added);
+                    cur = new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, elems, count, isImmArr, isDefault: false, identity: identity), t);
+                    allKnown &= items is not null;
+                    concrete.AddRange(items ?? []);
+                    continue;
                 }
                 var ev = _translator.ConvertTo(LowerExpression(elemOp, gamma, env, emitObligations, inlineDepth), elemType!);
                 concrete.Add(ev);
-                cur = new SmtTypedTerm(
-                    _types.BuildSequenceTerm(seqSort, $"(store (seq_elems_{seqId} {cur.Term}) {i} {ev.Term})", (i + 1).ToString(CultureInfo.InvariantCulture), isImmArr, isDefault: false, identity: identity),
-                    t);
-                i++;
+                var stored = $"(store (seq_elems_{seqId} {cur.Term}) {count} {ev.Term})";
+                count = AddCounts(count, "1");
+                cur = new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, stored, count, isImmArr, isDefault: false, identity: identity), t);
+            }
+            if (colExpr.Elements.Any(e => e is ISpreadOperation))
+            {
+                RequireImmutableArrayFits(isImmArr, count, colExpr.Syntax.ToString(), colExpr.Syntax.GetLocation(), gamma, emitObligations);
             }
             var bound = BindSsaValue("seq", cur);
-            _knownConcreteSequences[bound.Term] = concrete;
+            if (allKnown) _knownConcreteSequences[bound.Term] = concrete;
             return bound;
         }
 
