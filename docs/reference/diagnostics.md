@@ -185,7 +185,7 @@ Reported for:
 
 Reported for:
 
-- a `while`, `do` or `foreach` loop with no `Spec.LoopInvariant` or `Spec.Decreases`;
+- a `while` or `do` loop with no `Spec.LoopInvariant` or `Spec.Decreases`;
 - an `async` or `Task`-returning method, or `await`;
 - `throw`, `try` / `catch`;
 - `lock`, `goto`;

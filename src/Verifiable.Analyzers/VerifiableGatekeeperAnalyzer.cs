@@ -846,18 +846,6 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                         whileOp.Syntax is DoStatementSyntax ? "unannotated do-while loop" : "unannotated while loop"));
                 }
                 break;
-
-            case IForEachLoopOperation foreachOp:
-                if (!LoopHasSpecAnnotation(foreachOp.Body))
-                {
-                    context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
-                        VerifiableDescriptors.DisallowedControlFlow,
-                        foreachOp.Syntax.GetLocation(),
-                        isCandidate,
-                        ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER005_UnannotatedLoop"),
-                        "unannotated foreach loop"));
-                }
-                break;
         }
     }
 
