@@ -84,6 +84,7 @@ This link is used for terms that read the sequence only at the index (`xs[k]`, `
 | One step: from `total == Spec.Sum(0, i, ...)` to `total + term(i) == Spec.Sum(0, i + 1, ...)` | Yes. This is what a loop needs. |
 | An empty range is `0`; a range of one term is that term | Yes. |
 | A short constant range (bounds are constants at most 64 apart) | Yes, computed completely. |
+| The sum over a list built in the method from up to 16 known items (`[a, b]`, `.Add(a).Add(b)`) | Yes, computed completely. An entry of known lines that adds up to zero proves. |
 | A wrong total | Refuted with a `VER102` counterexample. |
 | The step at the start of the range: `sum(s, e) = term(s) + sum(s + 1, e)` for `s < e` | Yes, for exact sums (below). A loop that counts down needs it. |
 | The split law: `a <= b <= c` implies `sum(a, c) == sum(a, b) + sum(b, c)` | Yes, for exact sums, for each two sums of the same term used in the method that share an end point. |

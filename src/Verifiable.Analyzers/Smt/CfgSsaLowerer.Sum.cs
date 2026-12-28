@@ -145,6 +145,7 @@ internal sealed partial class CfgSsaLowerer
         foreach (var fn in exactFn == valueFn ? new[] { valueFn } : new[] { valueFn, exactFn })
         {
             EmitSumUnfolding(fn, startArg, endArg, args, loc);
+            EmitSumOfBuiltSequences(fn, startArg, endArg, args, loc);
             EmitSumCongruence(fn, startArg, endArg, args, loc);
             EmitSumCongruence(fn, startArg, previousEnd, args, loc);
             // int, long and decimal sums that never round add exactly (#203); a sum that may round (a decimal one, or any
@@ -415,6 +416,34 @@ internal sealed partial class CfgSsaLowerer
     }
 
     private const int MaxUnfoldedConstantRange = 64;
+
+    /// <summary>The longest list built from known items whose sum is computed completely.</summary>
+    private const int MaxBuiltSequenceLength = 16;
+
+    /// <summary>
+    /// A list built from <c>n</c> known items (<c>[a, b]</c>, <c>.Add(a).Add(b)</c>) has a length that is <c>n</c>, but the
+    /// bound of a sum over it is written as its <c>Count</c>, so <see cref="EmitSumUnfolding"/> takes only two steps. For
+    /// each length that a list built so far in this method has, the sum over that many terms is stated completely, and it
+    /// is this sum when the bounds are that far apart. Both are true of every sum, whichever list the bound belongs to.
+    /// </summary>
+    private void EmitSumOfBuiltSequences(string function, string start, string end, string args, Location loc)
+    {
+        var bv = _sumFunctions.Values.First(f => f.Name == function).BvIndex;
+        if (_inQuantifierDepth > 0 || _assertionBinders.Count > 0 ||
+            BoundNameToken.IsMatch(end) || BoundNameToken.IsMatch(args) ||
+            !TryParseIndexLiteral(start, bv, out var s) || TryParseIndexLiteral(end, bv, out _))
+        {
+            return;
+        }
+
+        // Up to one item, the two steps of EmitSumUnfolding are complete.
+        foreach (var length in _knownConcreteSequences.Values.Select(items => items.Count).Where(n => n is > 1 and <= MaxBuiltSequenceLength).Distinct().OrderBy(n => n))
+        {
+            var known = FormatIndexLiteral(s + length, bv);
+            EmitSumUnfolding(function, start, known, args, loc);
+            EmitSumCongruence(function, start, known, args, loc);
+        }
+    }
 
     /// <summary>
     /// The step at the start of the range for this call (#203): <c>f(s, e) = e &lt;= s ? 0 : term(s) + f(s + 1, e)</c>, the
