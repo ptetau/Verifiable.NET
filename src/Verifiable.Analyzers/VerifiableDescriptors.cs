@@ -142,7 +142,7 @@ internal static class VerifiableDescriptors
         title: "Z3 could not decide whether a method's premises can hold, so its proofs may be vacuous",
         messageFormat: "{0}",
         category: SmtCategory,
-        defaultSeverity: DiagnosticSeverity.Warning,
+        defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor HandWrittenContractMetadata = new(

@@ -138,7 +138,7 @@ For items with their own rules, no quantifier is added. The check picks one inde
 - Floating-point addition is not associative. `Spec.Sum(0, 3, k => xs[k])` is `(0 + xs[0] + xs[1]) + xs[2]`, never `xs[0] + (xs[1] + xs[2])`.
 - It never throws and has no overflow check. An overflow is an infinity, as in the loop.
 - A term that calls a math library function (`Math.Sin(xs[k])`) is `VER101`. Compute it in a local first.
-- A loop whose invariant states `total == Spec.Sum(0, i, ...)` over `double` or `float` terms proves. But the check that the assumptions are satisfiable can run out of its budget and report `VER106`. That is a warning: nothing is claimed wrongly, the proof is just not confirmed non-vacuous. Simplify the loop or split it into helpers if that happens.
+- A loop whose invariant states `total == Spec.Sum(0, i, ...)` over `double` or `float` terms proves. But the check that the assumptions are satisfiable can run out of its budget and report `VER106`. That is an error: a proof that is not confirmed non-vacuous does not count. Simplify the loop or split it into helpers if that happens.
 
 **C# 12 and earlier.** A `ulong` term converts to both `decimal` and `double`, which is ambiguous before C# 13. (The `double` and `float` overloads have `[OverloadResolutionPriority(-1)]`, which C# 13 honours.) Write `k => (decimal)xs[k]` or `(double)xs[k]`.
 
