@@ -9,7 +9,7 @@ using Xunit;
 namespace Verifiable.Analyzers.Tests;
 
 /// <summary><c>VER008</c> where code that is not proved makes a null into a place that says it is not null (#364).</summary>
-public class NullSourceTests
+public partial class NullSourceTests
 {
     private const string Domain = """
         #nullable enable
@@ -140,19 +140,6 @@ public class NullSourceTests
         const string proved = "[Verifiable] public static class Generic { public static int Length<T>(T value) where T : class => value.ToString()!.Length; }\n";
         var diagnostics = await Analyze(Domain + proved + "public static class Shell { static int M(string? s) => Generic.Length<string>(s!); }");
         Assert.Contains(diagnostics, d => string.Equals(d.Id, "VER008", StringComparison.Ordinal));
-    }
-
-    [Theory]
-    [InlineData("Microsoft.AspNetCore.Components", 0)]
-    [InlineData("NotBlazor", 1)]
-    public async Task WhatBlazorsBindWritesBack_IsNotReported_AndOnlyBlazors(string assembly, int reports)
-    {
-        var binder = AnalyzerTestHarness.CompileLibraryReference(
-            "#nullable enable\nnamespace Microsoft.AspNetCore.Components { public static class EventCallbackFactoryBinderExtensions { public static void CreateBinder(object receiver, System.Action<string?> setter) { } } }",
-            assembly);
-        var source = Domain + "#nullable disable\npublic class Page {\n#nullable enable\nstring _title = \"\";\n#nullable disable\nvoid M() => Microsoft.AspNetCore.Components.EventCallbackFactoryBinderExtensions.CreateBinder(this, v => _title = v); }";
-        var diagnostics = await AnalyzerTestHarness.AnalyzeWithReferencesAsync(source, [binder], InboundBoundaryCrossingTests.EnforceOpts, extraGenerators: null, new InboundBoundaryAnalyzer());
-        Assert.Equal(reports, diagnostics.Count(d => string.Equals(d.Id, "VER008", StringComparison.Ordinal)));
     }
 
     [Fact]
