@@ -22,11 +22,7 @@ namespace Verifiable.Analyzers;
 /// </summary>
 internal static class NullSources
 {
-    private const string Components = "Microsoft.AspNetCore.Components";
     private const string Attributes = "System.Diagnostics.CodeAnalysis.";
-
-    /// <summary>The generator of the Razor compiler, which Roslyn names the folder of its files by.</summary>
-    private const string RazorGenerator = "Microsoft.NET.Sdk.Razor.SourceGenerators.RazorSourceGenerator";
 
     /// <summary>Registers the places. <paramref name="reportsCrossing"/> says an argument is already reported at its call.</summary>
     internal static void Register(CompilationStartAnalysisContext context, Func<IMethodSymbol, IParameterSymbol, bool> reportsCrossing)
@@ -48,9 +44,9 @@ internal static class NullSources
             ? ($"Unverified code makes an array of non-nullable `{subject}` whose elements start as `null`.",
                "Verified code takes what a non-nullable type says: the value is never `null`. An array made with a size alone holds only `null` until each element is written, and nothing checks that they all are.",
                detail)
-            : ($"Unverified code puts a value that may be `null` into {subject}, which is declared non-nullable `{detail}`.",
+            : ($"Unverified code puts a value that may be `null` into {subject}.",
                "Verified code takes what a non-nullable type says: the value is never `null`. `!`, a `null` literal and code with nullable annotations off get past C#, and nothing checks the value later.",
-               $"Give a value that is not `null` (`?? throw new System.InvalidOperationException(\"missing value\")`), take off a `!` that is not needed, declare the place `{detail}?`, or make a member `required` instead of starting it with `null!`.");
+               detail);
 
     private static void Held(CompilationStartAnalysisContext context, Action<OperationAnalysisContext> analyze, params OperationKind[] kinds) =>
         context.RegisterOperationAction(
@@ -105,15 +101,15 @@ internal static class NullSources
                 Check(ctx, value, type, IsClaimedOfElement(type, value), strict: type.NullableAnnotation == NullableAnnotation.NotAnnotated, "an array element");
                 break;
             case IPropertyReferenceOperation { Property: var property }:
-                CheckMember(ctx, property, property.Type, property.OriginalDefinition.Type, value);
+                CheckMember(ctx, property, property.Type, property.OriginalDefinition.Type, target, value);
                 break;
             case IFieldReferenceOperation { Field: var field }:
-                CheckMember(ctx, field, field.Type, field.OriginalDefinition.Type, value);
+                CheckMember(ctx, field, field.Type, field.OriginalDefinition.Type, target, value);
                 break;
         }
     }
 
-    private static void CheckMember(OperationAnalysisContext ctx, ISymbol member, ITypeSymbol type, ITypeSymbol declared, IOperation value)
+    private static void CheckMember(OperationAnalysisContext ctx, ISymbol member, ITypeSymbol type, ITypeSymbol declared, IOperation target, IOperation value)
     {
         if (VerifiableSymbolHelpers.IsExemptGeneratedCode(member) || TakesNull(member, ctx.Compilation))
         {
@@ -122,8 +118,38 @@ internal static class NullSources
 
         // What .NET declares with a type of its own takes a null as .NET decides; what it declares by a type parameter stores it.
         var stores = member is not IPropertySymbol { SetMethod: { } setter } || !IsDotNets(setter, ctx.Compilation) || declared is ITypeParameterSymbol;
-        Check(ctx, value, type, IsClaimed(type), stores, $"`{member.ContainingType?.Name}.{member.Name}`");
+        Check(ctx, value, type, IsClaimed(type), stores, $"`{member.ContainingType?.Name}.{member.Name}`", SetterWay(target, value, type));
     }
+
+    /// <summary>
+    /// Where a lambda writes back what it is given, as the setter of Razor's <c>@bind</c> does: what to write instead. It only
+    /// words the report; it exempts nothing.
+    /// </summary>
+    private static string? SetterWay(IOperation target, IOperation value, ITypeSymbol type)
+    {
+        if (Unconverted(value) is not IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction } })
+        {
+            return null;
+        }
+
+        var name = target.Syntax.ToString();
+        var instead = type.SpecialType == SpecialType.System_String
+            ? "string.Empty"
+            : "throw new System.InvalidOperationException()";
+        return $" A Razor `@bind` writes such a setter: write `@bind:get=\"{name}\" @bind:set=\"v => {name} = v ?? {instead}\"`, " +
+               $"or declare `{name}` as `{Shown(type)}?`.";
+    }
+
+    /// <summary>
+    /// What to write instead of the initializer of a property with .NET's own <c>[Inject]</c>, which Razor writes for
+    /// <c>@inject</c>. It only words the report; it exempts nothing.
+    /// </summary>
+    private static string? InjectWay(ISymbol member, ITypeSymbol type, Compilation compilation) =>
+        member is IPropertySymbol { IsStatic: false } &&
+        HasAttribute(member.GetAttributes(), "Microsoft.AspNetCore.Components.InjectAttribute", compilation)
+            ? $" Blazor sets an `[Inject]` property: write `[Inject] public required {Shown(type)} {member.Name} {{ get; set; }}`. " +
+              $"Where Razor's `@inject {Shown(type)} {member.Name}` wrote it, delete that line and put this in `@code`."
+            : null;
 
     private static void AnalyzeMemberInitializer(OperationAnalysisContext ctx)
     {
@@ -134,14 +160,13 @@ internal static class NullSources
             IPropertyInitializerOperation property => property.InitializedProperties.CastArray<ISymbol>(),
             _ => ImmutableArray<ISymbol>.Empty,
         };
-        // [Inject]: Blazor sets it on a component before anything reads it, and its own `@inject` writes `default!`.
-        foreach (var member in members.Where(m => !IsInjectedByBlazor(m, ctx.Compilation)))
+        foreach (var member in members)
         {
             var type = member is IFieldSymbol f ? f.Type : ((IPropertySymbol)member).Type;
             // An initializer writes what the member holds, past any setter: only [MaybeNull] says it may give that out.
             if (member is not IFieldSymbol { IsConst: true } && !GivesNull(member, ctx.Compilation))
             {
-                Check(ctx, initializer.Value, type, IsClaimed(type), strict: true, $"`{member.ContainingType.Name}.{member.Name}`");
+                Check(ctx, initializer.Value, type, IsClaimed(type), strict: true, $"`{member.ContainingType.Name}.{member.Name}`", InjectWay(member, type, ctx.Compilation));
             }
         }
     }
@@ -328,15 +353,18 @@ internal static class NullSources
     private static bool IsAnnotationsOff(IOperation op) =>
         op.SemanticModel is { } model && !model.GetNullableContext(op.Syntax.SpanStart).AnnotationsEnabled();
 
-    private static void Check(OperationAnalysisContext ctx, IOperation value, ITypeSymbol type, bool claimed, bool strict, string place)
+    private static void Check(OperationAnalysisContext ctx, IOperation value, ITypeSymbol type, bool claimed, bool strict, string place, string? way = null)
     {
         var mayBeNull = IsMadeNull(value, 0) || (strict && !CertainValues.IsStatedNotNull(value));
-        if (!claimed || !mayBeNull || IsBoundByRazor(value, ctx.Compilation))
+        if (!claimed || !mayBeNull)
         {
             return;
         }
 
-        Report(ctx, (CertainValues.Suppression(value.Syntax) ?? value.Syntax).GetLocation(), "VER008_NullPart", place, Shown(type));
+        var shown = Shown(type);
+        Report(ctx, (CertainValues.Suppression(value.Syntax) ?? value.Syntax).GetLocation(), "VER008_NullPart",
+            $"{place}, which is declared non-nullable `{shown}`",
+            $"Give a value that is not `null` (`?? throw new System.InvalidOperationException(\"missing value\")`), take off a `!` that is not needed, declare the place `{shown}?`, or make a member `required` instead of starting it with `null!`." + way);
     }
 
     /// <summary>
@@ -378,46 +406,6 @@ internal static class NullSources
     }
 
     /// <summary>
-    /// The value Blazor's <c>@bind</c> writes back: the parameter of the setter the Razor compiler gives to
-    /// <c>CreateBinder</c>, typed <c>string?</c> for every text field. Exempt only where the Razor compiler wrote the setter:
-    /// at its generator's path, outside every <c>#line</c> mapping, as all the code of a <c>.razor</c> file is mapped to that
-    /// file. Roslyn marks a generator's file no other way, so a file placed at such a path by hand, with <c>#line hidden</c>,
-    /// is taken for one.
-    /// </summary>
-    private static bool IsBoundByRazor(IOperation value, Compilation compilation)
-    {
-        value = Unconverted(value);
-        if (value is not IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction } setter })
-        {
-            return false;
-        }
-
-        var op = value.Parent;
-        while (op is not (null or IAnonymousFunctionOperation))
-        {
-            op = op.Parent;
-        }
-
-        return op is IAnonymousFunctionOperation { Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation binder } } } lambda &&
-               SymbolEqualityComparer.Default.Equals(lambda.Symbol, setter) &&
-               IsDotNetsCreateBinder(binder.TargetMethod, compilation) && IsWrittenByRazor(lambda.Syntax);
-    }
-
-    private static bool IsDotNetsCreateBinder(IMethodSymbol method, Compilation compilation) =>
-        method is { Name: "CreateBinder", ContainingType.Name: "EventCallbackFactoryBinderExtensions", ContainingAssembly.Name: Components } &&
-        IsDotNets(method, compilation);
-
-    /// <summary>The path of a generator's file ends in the generator's assembly, the generator and the file.</summary>
-    private static bool IsWrittenByRazor(SyntaxNode setter)
-    {
-        var parts = setter.SyntaxTree.FilePath.Split('/', '\\');
-        return parts.Length >= 3 &&
-               parts[parts.Length - 2] is RazorGenerator &&
-               parts[parts.Length - 3] is "Microsoft.CodeAnalysis.Razor.Compiler" or "Microsoft.NET.Sdk.Razor.SourceGenerators" &&
-               !setter.GetLocation().GetMappedLineSpan().HasMappedPath;
-    }
-
-    /// <summary>
     /// Whether <paramref name="place"/> may be given a null: whoever reads it is told so (<c>[MaybeNull]</c> on a member),
     /// or it is an input (<c>[AllowNull]</c>) that does not come out again. <c>[MaybeNull]</c> says nothing of a parameter's input.
     /// </summary>
@@ -451,14 +439,6 @@ internal static class NullSources
         property.SetMethod is { } setter &&
         (IsDotNets(setter, compilation) ||
          setter.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is AccessorDeclarationSyntax { Body: not null } or AccessorDeclarationSyntax { ExpressionBody: not null }));
-
-    /// <summary>A property of a component with .NET's own <c>[Inject]</c>, which Blazor sets.</summary>
-    private static bool IsInjectedByBlazor(ISymbol member, Compilation compilation) =>
-        member is IPropertySymbol { IsStatic: false } property &&
-        property.GetAttributes().FirstOrDefault(a => IsDotNetAttribute(a, Components + ".InjectAttribute", compilation)) is { AttributeClass.ContainingAssembly: { Name: Components } blazor } &&
-        property.ContainingType.AllInterfaces.Any(i =>
-            SymbolEqualityComparer.Default.Equals(i.ContainingAssembly, blazor) &&
-            string.Equals(i.ToDisplayString(), Components + ".IComponent", StringComparison.Ordinal));
 
     /// <summary>.NET's own attribute of <c>System.Diagnostics.CodeAnalysis</c>: one of the same name, made by hand, says nothing here.</summary>
     private static bool Has(ISymbol place, string attribute, Compilation compilation) =>

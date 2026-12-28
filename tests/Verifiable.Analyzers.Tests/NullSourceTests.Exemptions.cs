@@ -11,7 +11,7 @@ using Xunit;
 
 namespace Verifiable.Analyzers.Tests;
 
-/// <summary>What may exempt a place from <c>VER008</c> (.NET's own symbols, never a name), and local values that must not hang it.</summary>
+/// <summary>What may exempt a place from <c>VER008</c> (.NET's own symbols, never a name), what Razor writes, and local values that must not hang it.</summary>
 public partial class NullSourceTests
 {
     private const string RazorTree = "Microsoft.CodeAnalysis.Razor.Compiler/Microsoft.NET.Sdk.Razor.SourceGenerators.RazorSourceGenerator/Page_razor.g.cs";
@@ -19,7 +19,13 @@ public partial class NullSourceTests
     private static MetadataReference Blazor =>
         MetadataReference.CreateFromFile(typeof(Microsoft.AspNetCore.Components.ComponentBase).Assembly.Location);
 
-    private static async Task<List<string>> ReportedTexts(params (string Path, string Source)[] sources)
+    private static async Task<List<string>> ReportedTexts(params (string Path, string Source)[] sources) =>
+        (await Reports(sources).ConfigureAwait(false))
+            .Select(d => d.Location.SourceTree!.ToString().Substring(d.Location.SourceSpan.Start, d.Location.SourceSpan.Length))
+            .ToList();
+
+    /// <summary>The <c>VER008</c> reports; an error of C# in <paramref name="sources"/> fails the test.</summary>
+    private static async Task<List<Diagnostic>> Reports(params (string Path, string Source)[] sources)
     {
         var trees = sources.Select(s => CSharpSyntaxTree.ParseText(s.Source, new CSharpParseOptions(LanguageVersion.Preview), s.Path)).ToArray();
         var compilation = CSharpCompilation.Create(
@@ -30,9 +36,8 @@ public partial class NullSourceTests
         var options = new AnalyzerOptions([], new AnalyzerTestHarness.DictionaryConfigOptionsProvider(InboundBoundaryCrossingTests.EnforceOpts));
         var diagnostics = await compilation.WithAnalyzers([new InboundBoundaryAnalyzer()], options).GetAllDiagnosticsAsync().ConfigureAwait(false);
         Assert.DoesNotContain(diagnostics, d => d.Id.StartsWith("AD", StringComparison.Ordinal));
-        return diagnostics.Where(d => string.Equals(d.Id, "VER008", StringComparison.Ordinal))
-            .Select(d => d.Location.SourceTree!.ToString().Substring(d.Location.SourceSpan.Start, d.Location.SourceSpan.Length))
-            .ToList();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Id.StartsWith("CS", StringComparison.Ordinal));
+        return diagnostics.Where(d => string.Equals(d.Id, "VER008", StringComparison.Ordinal)).ToList();
     }
 
     [Theory]
@@ -113,23 +118,22 @@ public partial class NullSourceTests
         """;
 
     [Theory]
-    [InlineData("public sealed class P : ComponentBase { [Inject] public string S { get; set; } = null!; }", 0)]
-    [InlineData("public abstract class B : ComponentBase { } public sealed class P : B { [Inject] private string S { get; set; } = default!; }", 0)]
-    // Blazor never fills these.
-    [InlineData("public sealed class P { [Inject] public string S { get; set; } = null!; }", 1)]
-    [InlineData("public sealed class P : ComponentBase { [Inject] public static string S { get; set; } = null!; }", 1)]
-    public async Task InjectedMembers_AreLeftToBlazor_OnlyOnAComponent(string source, int reports) =>
-        Assert.Equal(reports, (await ReportedTexts(("Page.cs", Component + source))).Count);
+    [InlineData("public sealed class P : ComponentBase { [Inject] public string S { get; set; } = null!; }")]
+    [InlineData("public abstract class B : ComponentBase { } public sealed class P : B { [Inject] private string S { get; set; } = default!; }")]
+    [InlineData("public sealed class P { [Inject] public string S { get; set; } = null!; }")]
+    [InlineData("public sealed class P : ComponentBase { [Inject] public static string S { get; set; } = null!; }")]
+    public async Task AnInjectedMemberStartedWithNull_IsReported(string source) =>
+        Assert.Single(await ReportedTexts(("Page.cs", Component + source)));
 
     [Fact]
-    public async Task AHomeMadeInjectAttribute_ExemptsNothing()
+    public async Task AHomeMadeInjectAttribute_IsReportedToo()
     {
         const string fake = "namespace Microsoft.AspNetCore.Components { public sealed class InjectAttribute : System.Attribute { } }\n";
         var reported = await ReportedTexts(("Page.cs", Component + "public sealed class P : ComponentBase { [Inject] public string S { get; set; } = null!; }\n"), ("Fake.cs", fake));
         Assert.Single(reported);
     }
 
-    // What the Razor compiler writes for `@bind`: outside every `#line` mapping, unlike anything the .razor file says.
+    // What the Razor compiler writes for `@bind`: outside every `#line` mapping.
     private const string Bound = "__value => box.Name = __value";
 
     private static string Page(string before, string binder) =>
@@ -140,18 +144,15 @@ public partial class NullSourceTests
         before + "\n#nullable disable\n" + binder + "\n#nullable restore\n} }";
 
     [Theory]
-    [InlineData(RazorTree, "#line default\n#line hidden", 0)]
-    // A command-line build puts it under the output folder.
-    [InlineData("/app/obj/Debug/net10.0/" + RazorTree, "#line default\n#line hidden", 0)]
-    // The user's own `@code` in a .razor file is in the same generated file, mapped to the .razor file.
-    [InlineData(RazorTree, "#line 3 \"/app/Page.razor\"", 1)]
-    [InlineData("/app/Page.cs", "", 1)]
-    [InlineData("/app/Page.cs", "#line default\n#line hidden", 1)]
-    [InlineData("/app/Page_razor.g.cs", "#line hidden", 1)]
-    public async Task OnlyTheSetterTheRazorCompilerWrites_IsExempt(string path, string before, int reports)
+    [InlineData(RazorTree, "#line default\n#line hidden")]
+    [InlineData("/app/obj/Debug/net10.0/" + RazorTree, "#line default\n#line hidden")]
+    [InlineData(RazorTree, "#line 3 \"/app/Page.razor\"")]
+    [InlineData("/app/Page.cs", "")]
+    [InlineData("/app/Page_razor.g.cs", "#line hidden")]
+    public async Task TheSetterOfABinder_IsReported_WhereverItIsWritten(string path, string before)
     {
         var page = Page(before, "EventCallback.Factory.CreateBinder(o, " + Bound + ", box.Name);");
-        Assert.Equal(reports, (await ReportedTexts((path, page))).Count);
+        Assert.Single(await ReportedTexts((path, page)));
     }
 
     [Theory]
@@ -159,4 +160,25 @@ public partial class NullSourceTests
     [InlineData("EventCallback.Factory.CreateBinder(o, (Item? v) => cart.Item = v!, new Item(1));")]
     public async Task AHandWrittenBinder_IsReported(string binder) =>
         Assert.Contains("v!", await ReportedTexts(("/app/Page.cs", Page("", binder))), StringComparer.Ordinal);
+
+    [Theory]
+    [InlineData("public sealed partial class P : ComponentBase { [Inject] private string S { get; set; } = default!; }",
+        "[Inject] public required string S { get; set; }")]
+    [InlineData("public sealed class Box { public string Name = \"\"; } public sealed class P { object M(Box box) => EventCallback.Factory.CreateBinder(this, (string? v) => box.Name = v!, box.Name); }",
+        "@bind:get=\"box.Name\" @bind:set=\"v => box.Name = v ?? string.Empty\"")]
+    public async Task AReportOnWhatRazorWrites_SaysWhatToWriteInstead(string source, string way)
+    {
+        var report = Assert.Single(await Reports(("Page.cs", Component + source)));
+        var message = report.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains(way, string.Join(' ', message.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal);
+    }
+
+    // What the Razor compiler writes for the ways forward, as a real Razor build gave it.
+    [Theory]
+    [InlineData("public sealed class P : ComponentBase { [Inject] public required string S { get; set; } }")]
+    [InlineData("public sealed class P : ComponentBase { private string _t = \"\"; object M() => EventCallback.Factory.CreateBinder(this, " +
+        "Microsoft.AspNetCore.Components.CompilerServices.RuntimeHelpers.CreateInferredBindSetter(callback: v => _t = v ?? string.Empty, value: _t), _t); }")]
+    [InlineData("public sealed class P : ComponentBase { private string? _t = \"\"; object M() => EventCallback.Factory.CreateBinder(this, __value => _t = __value, _t); }")]
+    public async Task TheWaysForwardOfARazorReport_AreNotReported(string source) =>
+        Assert.Empty(await ReportedTexts(("Page.cs", Component + source)));
 }
