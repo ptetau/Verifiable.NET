@@ -14,10 +14,10 @@ internal sealed partial class CfgSsaLowerer
     private readonly record struct CallInCode(IReadOnlyList<SmtTypedTerm> Args, SmtTypedTerm Result, string Gamma, Location Location);
 
     /// <summary>The function of each method that a contract has named.</summary>
-    private readonly Dictionary<IMethodSymbol, string> _namedCallFunctions = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<IMethodSymbol, string> _namedCallFunctions = [with(SymbolEqualityComparer.Default)];
 
     /// <summary>The calls the code has made so far, for a contract lowered later.</summary>
-    private readonly Dictionary<IMethodSymbol, List<CallInCode>> _callsInCode = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<IMethodSymbol, List<CallInCode>> _callsInCode = [with(SymbolEqualityComparer.Default)];
 
     private SameResult? _sameResult;
 

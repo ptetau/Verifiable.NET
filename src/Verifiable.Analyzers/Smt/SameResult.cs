@@ -37,7 +37,7 @@ internal sealed class SameResult(Compilation compilation, SmtTypeSystem types)
     /// <summary>Only code of this project is followed, so what another assembly records does not matter.</summary>
     private readonly TrustContext _trust = TrustContext.ForBuild(compilation.Assembly, isRecorded: static (_, _) => false);
 
-    private readonly Dictionary<IMethodSymbol, string?> _reasons = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<IMethodSymbol, string?> _reasons = [with(SymbolEqualityComparer.Default)];
 
     private static ImmutableHashSet<string> Names(string names) => names.Split(' ').ToImmutableHashSet(StringComparer.Ordinal);
 
@@ -254,7 +254,7 @@ internal sealed class SameResult(Compilation compilation, SmtTypeSystem types)
     /// A type whose values the prover sees whole: a simple value, a list of plain values, or a sealed record or a struct of this
     /// project whose every field is plain, never changes and is a part of the prover's value.
     /// </summary>
-    private bool IsPlain(ITypeSymbol type) => IsPlain(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+    private bool IsPlain(ITypeSymbol type) => IsPlain(type, [with(SymbolEqualityComparer.Default)]);
 
     private bool IsPlain(ITypeSymbol type, HashSet<ITypeSymbol> inside)
     {

@@ -16,7 +16,7 @@ internal sealed partial class SmtTypeSystem
     private static readonly ConditionalWeakTable<Compilation, ILookup<ISymbol?, INamedTypeSymbol>> Derived = new();
 
     /// <summary>Why the base record's cases are not modelled, by its definition, for the message where one is tested.</summary>
-    private readonly Dictionary<ITypeSymbol, string> _notClosed = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<ITypeSymbol, string> _notClosed = [with(SymbolEqualityComparer.Default)];
 
     /// <summary>Why a value of <paramref name="baseType"/> can't be tested for its case, or null when it can or when it is not an abstract record.</summary>
     public string? WhyNotClosed(ITypeSymbol baseType)
@@ -63,7 +63,7 @@ internal sealed partial class SmtTypeSystem
             .SelectMany(member => member is INamedTypeSymbol type ? TypesIn(type).Prepend(type) : TypesIn(member));
 
     /// <summary>Why a value of the family may be something other than one of <paramref name="members"/>, or null.</summary>
-    private static string? WhyOpen(Compilation compilation, INamedTypeSymbol family, IReadOnlyList<INamedTypeSymbol> members)
+    private static string? WhyOpen(Compilation compilation, INamedTypeSymbol family, List<INamedTypeSymbol> members)
     {
         if (!SymbolEqualityComparer.Default.Equals(family.ContainingAssembly, compilation.Assembly))
         {
@@ -75,12 +75,12 @@ internal sealed partial class SmtTypeSystem
             return $"no record derives from '{family.Name}'";
         }
 
-        if (HasTypeParameters(family) || members.Any(HasTypeParameters))
+        if (HasTypeParameters(family) || members.Exists(HasTypeParameters))
         {
             return $"'{family.Name}' or a record that derives from it is generic, which is not supported yet";
         }
 
-        if (members.FirstOrDefault(m => !m.IsSealed) is { } open)
+        if (members.Find(m => !m.IsSealed) is { } open)
         {
             return $"'{open.Name}' derives from '{family.Name}' and is not sealed, so other records can derive from it: write `sealed`";
         }
@@ -108,12 +108,12 @@ internal sealed partial class SmtTypeSystem
             !CfgSsaLowerer.IsVisibleOutsideTheAssembly(m));
 
     /// <summary>Why the fields of a case can't be the parts of the family's constructor for it, or null.</summary>
-    private string? WhyCaseNotStored(INamedTypeSymbol family, IReadOnlyList<INamedTypeSymbol> members, SmtCompositeInfo info)
+    private string? WhyCaseNotStored(INamedTypeSymbol family, List<INamedTypeSymbol> members, SmtCompositeInfo info)
     {
-        var ofFamily = new HashSet<ITypeSymbol>(members, SymbolEqualityComparer.Default) { family };
+        HashSet<ITypeSymbol> ofFamily = [with(SymbolEqualityComparer.Default), .. members, family];
         foreach (var member in members)
         {
-            if (Holds(member, ofFamily, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default)))
+            if (Holds(member, ofFamily, [with(SymbolEqualityComparer.Default)]))
             {
                 return $"'{member.Name}' holds a value of '{family.Name}' again, directly or inside another type, which is not supported yet";
             }
@@ -164,7 +164,7 @@ internal sealed partial class SmtTypeSystem
 
     private const string Value = "x";
 
-    private SmtCompositeInfo DeclareFamily(SmtCompositeInfo info, IReadOnlyList<INamedTypeSymbol> members)
+    private SmtCompositeInfo DeclareFamily(SmtCompositeInfo info, List<INamedTypeSymbol> members)
     {
         var stored = members.Select(m => _compositesBySort[GetSort(m)]).ToList();
         var constructors = stored.Select(c => (CaseConstructor(info, c), c.Fields.Select((_, f) => (CaseSlot(info, c, f), c.FieldSorts[f]))));
