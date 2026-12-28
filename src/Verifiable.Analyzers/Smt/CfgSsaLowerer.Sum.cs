@@ -481,11 +481,12 @@ internal sealed partial class CfgSsaLowerer
 
         // The index name of an outermost Spec.Sum, so that the same condition gives the same function.
         const string sumIdx = "__ver_sk_0";
-        var term = $"(ite {matches.Replace(idxVar, sumIdx)} 1 0)";
+        var term = SmtPrinter.Print(SmtTerm.Terms.Ite(SmtTerm.Raw(matches.Replace(idxVar, sumIdx), SmtSort.Bool), SmtTerm.Terms.IntLit(1), SmtTerm.Terms.IntLit(0)));
         var fn = SumFunction("Int", term, sumIdx, "Int", Array.Empty<SumParam>(), roundedDecimal: false);
         EmitSumUnfolding(fn, "0", end, "", loc);
         EmitSumCongruence(fn, "0", end, "", loc);
-        AssumeModelled($"(= {count} ({fn} 0 {end}))", PremiseKind.LinqCountAxiom, "Count is the sum of one for each match", loc);
+        var sum = SmtTerm.Terms.Call(fn, SmtSort.Int, SmtTerm.Terms.IntLit(0), SmtTerm.Raw(end, SmtSort.Int));
+        AssumeModelled(SmtPrinter.Print(SmtTerm.Terms.Eq(SmtTerm.Raw(count, SmtSort.Int), sum)), PremiseKind.LinqCountAxiom, "Count is the sum of one for each match", loc);
     }
 
     /// <summary>The ground calls of each exactly-adding sum function, for the split law.</summary>

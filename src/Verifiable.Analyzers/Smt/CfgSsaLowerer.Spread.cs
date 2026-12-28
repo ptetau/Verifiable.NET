@@ -20,7 +20,7 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"Collection expression '{collection.Syntax}' of type '{type.Name}' is not modelled; only an empty one is.");
         }
 
-        var elements = $"(seq_elems_{Digits(seqId)} {_types.GetEmptySequenceTerm(type)})";
+        var elements = ItemsOf(seqId, _types.GetEmptySequenceTerm(type));
         var count = "0";
         // The items themselves, as long as every one is known.
         List<SmtTypedTerm>? known = [];
@@ -36,7 +36,7 @@ internal sealed partial class CfgSsaLowerer
             }
 
             var item = _translator.ConvertTo(LowerExpression(element, gamma, env, emitObligations, inlineDepth), elemType!);
-            elements = $"(store {elements} {count} {item.Term})";
+            elements = SmtPrinter.Print(SmtTerm.Terms.Call("store", ListItems, SmtTerm.Raw(elements, ListItems), SmtTerm.Raw(count, SmtSort.Int), SmtTerm.Raw(item.Term, ListItem)));
             count = AddCounts(count, "1");
             known?.Add(item);
         }
@@ -68,7 +68,7 @@ internal sealed partial class CfgSsaLowerer
 
         CheckSpreadKeepsParts(source, value, collection, gamma, emitObligations);
         _knownConcreteSequences.TryGetValue(value.Term, out var known);
-        return ($"(seq_elems_{Digits(id)} {value.Term})", $"(seq_count_{Digits(id)} {value.Term})", known);
+        return (ItemsOf(id, value.Term), SmtPrinter.Print(SmtTerm.Terms.Call($"seq_count_{Digits(id)}", SmtSort.Int, SmtTerm.Raw(value.Term, ListItem))), known);
     }
 
     /// <summary>The first <paramref name="count"/> items of one array, then the items of another.</summary>
@@ -80,8 +80,13 @@ internal sealed partial class CfgSsaLowerer
             return second;
         }
 
-        var k = $"__ver_cat_{Digits(++_quantifierCounter)}";
-        return $"(lambda (({k} Int)) (ite (< {k} {count}) (select {first} {k}) (select {second} (- {k} {count}))))";
+        var index = $"__ver_cat_{Digits(++_quantifierCounter)}";
+        var k = SmtTerm.Terms.Var(index, SmtSort.Int);
+        var length = SmtTerm.Raw(count, SmtSort.Int);
+        return SmtPrinter.Print(SmtTerm.Terms.ArrayOf(index, SmtTerm.Terms.Ite(
+            SmtTerm.Terms.Lt(k, length),
+            SmtTerm.Terms.Call("select", ListItem, SmtTerm.Raw(first, ListItems), k),
+            SmtTerm.Terms.Call("select", ListItem, SmtTerm.Raw(second, ListItems), SmtTerm.Terms.Sub(k, length)))));
     }
 
     /// <summary>
@@ -112,8 +117,16 @@ internal sealed partial class CfgSsaLowerer
 
         return int.TryParse(a, NumberStyles.None, CultureInfo.InvariantCulture, out var x) && int.TryParse(b, NumberStyles.None, CultureInfo.InvariantCulture, out var y)
             ? Digits(x + y)
-            : $"(+ {a} {b})";
+            : SmtPrinter.Print(SmtTerm.Terms.Add(SmtTerm.Raw(a, SmtSort.Int), SmtTerm.Raw(b, SmtSort.Int)));
     }
+
+    /// <summary>The sort of an item, whatever it really is: the terms here only move items, and the lowerer checked their types.</summary>
+    private static readonly SmtSort ListItem = SmtSort.Datatype("Item");
+
+    private static readonly SmtSort ListItems = SmtSort.Array(SmtSort.Int, ListItem);
+
+    private static string ItemsOf(int sequenceId, string sequence) =>
+        SmtPrinter.Print(SmtTerm.Terms.Call($"seq_elems_{Digits(sequenceId)}", ListItems, SmtTerm.Raw(sequence, ListItem)));
 
     private static string Digits(int number) => number.ToString(CultureInfo.InvariantCulture);
 }
