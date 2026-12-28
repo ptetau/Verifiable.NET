@@ -265,7 +265,8 @@ An argument also counts where C# does not know whether it is null: from code whe
 - passes a proved member a value that may be `null`, an undeclared value of a closed enum, or a `default` `ImmutableArray`, itself or in a part up to eight down (the deepest the proof assumes anything of), the `Value` of a `Result` included;
 - constructs or mutates an `[Invariant]` type outside the generated `*Port` / `*Gate` wrappers;
 - turns a proved member into a delegate;
-- makes a `default` value, an array, or a field that is not always set, of a type whose `default` breaks its rules.
+- makes a `default` value, an array, or a field that is not always set, of a type whose `default` breaks its rules;
+- makes a `null` into a place that says it is not null (strings included): a member, an element, an argument, a tuple element or a return value given the constant `null` or `default`, or a `!` value; an array of non-null references made with a size alone. Where the place keeps the value (a member, an element, a constructor, a .NET collection, a proved member), a value C# knows nothing about counts too, as from code where nullable annotations are off. After `!` C# says nothing, so take off a `!` that is not needed. Not seen: a `null` that .NET or a library makes (`Array.Resize`, a deserializer, `FirstOrDefault` without `!`), a local or field written more than once and read later, arrays and fields of a type parameter, a member nothing ever sets, and a deconstruction of a value that is not a tuple literal.
 
 Calls, constructors, `with`, property and indexer access, user operators and conversions, and the calls the compiler inserts are all checked.
 

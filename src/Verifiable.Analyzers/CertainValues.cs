@@ -129,10 +129,16 @@ internal static class CertainValues
             return IsStatedNotNull(initial);
         }
 
-        var syntax = op.Syntax;
-        while (syntax is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } or ParenthesizedExpressionSyntax)
+        // After `!` C# says not null whatever it knew before, so nothing is known of the value.
+        if (Suppression(op.Syntax) is not null)
         {
-            syntax = syntax is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)syntax).Expression;
+            return false;
+        }
+
+        var syntax = op.Syntax;
+        while (syntax is ParenthesizedExpressionSyntax parenthesized)
+        {
+            syntax = parenthesized.Expression;
         }
 
         // Where nothing was analysed (nullable off), what the value's type was declared as still counts.
@@ -143,6 +149,27 @@ internal static class CertainValues
             Microsoft.CodeAnalysis.NullableAnnotation.None => op.Type?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated,
             _ => false,
         };
+    }
+
+    /// <summary>The <c>!</c> the expression at <paramref name="syntax"/> is under, through parentheses; null when none.</summary>
+    internal static SyntaxNode? Suppression(SyntaxNode syntax)
+    {
+        while (syntax is ParenthesizedExpressionSyntax inner)
+        {
+            syntax = inner.Expression;
+        }
+
+        while (!syntax.IsKind(SyntaxKind.SuppressNullableWarningExpression) && syntax.Parent is ParenthesizedExpressionSyntax outer)
+        {
+            syntax = outer;
+        }
+
+        if (syntax.IsKind(SyntaxKind.SuppressNullableWarningExpression))
+        {
+            return syntax;
+        }
+
+        return syntax.Parent is { } parent && parent.IsKind(SyntaxKind.SuppressNullableWarningExpression) ? parent : null;
     }
 
     private static bool IsModelled(IInvocationOperation invocation) =>
@@ -239,7 +266,7 @@ internal static class CertainValues
     /// assigned again, passed by <see langword="ref"/>, <see langword="out"/> or <see langword="in"/>, deconstructed into,
     /// or referred to by <see langword="ref"/> or address, anywhere in the member, its lambdas and its local functions.
     /// </summary>
-    private static IOperation? SoleValue(IOperation op)
+    internal static IOperation? SoleValue(IOperation op)
     {
         if (op is not ILocalReferenceOperation { Local: { RefKind: RefKind.None, IsConst: false } local } || !IsUnchangedInPlace(local.Type))
         {

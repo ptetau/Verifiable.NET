@@ -542,6 +542,7 @@ internal static class VerifiableDescriptors
                 $"`{subject}`, of type `{secondary}`, can be read before anything sets it, so it holds a `default` `{secondary}`.",
                 $"Verified code assumes every `{secondary}` keeps its rules, and a `default` one never went through the checks that make one.",
                 "Give it an initializer, make it `required`, or set it in every constructor."),
+            "VER008_NullPart" or "VER008_NullElements" => NullSources.Explain(fixKind, subject, secondary!),
             "VER008_InvariantBypass" => (
                 $"Unverified code directly constructs or mutates `{subject}`, which declares `[Invariant]` rules.",
                 "Records with `[Invariant]` attributes rely on verified construction or `[InboundPort]` gates; constructing or modifying them in unverified code does not enforce their invariants.",

@@ -21,7 +21,8 @@ namespace Verifiable.Analyzers;
 /// prover assumes where a value enters <c>[Verifiable]</c> code, the cage entry contract (<see cref="CageEntryContract"/>, #333):
 /// a call of an <c>[InboundPort]</c> method, or of a member with <c>Spec.Requires</c>; a value passed into proved code that
 /// may break a fact the member assumes of it; a delegate made from such a member; a <see langword="new"/>, <see langword="with"/> or member write
-/// of an <c>[Invariant]</c> type; and a <see langword="default"/> value, array or field of a type whose default may break a fact. A
+/// of an <c>[Invariant]</c> type; a <see langword="default"/> value, array or field of a type whose default may break a fact;
+/// and a null made into a place that says it is not null (<see cref="NullSources"/>). A
 /// crossing is any call the code makes, written or not (<see cref="ExecutedCalls"/>): methods, constructors, accessors,
 /// indexers, operators and conversions, and the calls the compiler adds.
 /// </summary>
@@ -74,6 +75,7 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
             startCtx.RegisterOperationAction(boundary.AnalyzeFieldWrite, OperationKind.FieldReference);
             startCtx.RegisterSyntaxNodeAction(boundary.AnalyzeStackAlloc, SyntaxKind.StackAllocArrayCreationExpression);
             startCtx.RegisterSymbolAction(boundary.AnalyzeStorage, SymbolKind.Field, SymbolKind.Property);
+            NullSources.Register(startCtx, boundary.ReportsCrossing);
         });
     }
 
@@ -124,6 +126,12 @@ public sealed class InboundBoundaryAnalyzer : DiagnosticAnalyzer
 
         private CageEntrySettings SettingsOf(SyntaxTree tree) =>
             _settings.GetOrAdd(tree, t => CageEntryContract.SettingsFor(options, t));
+
+        /// <summary>Whether the crossing rules already report a null passed for <paramref name="parameter"/> of <paramref name="method"/>.</summary>
+        public bool ReportsCrossing(IMethodSymbol method, IParameterSymbol parameter) =>
+            VerifiableSymbolHelpers.HasAttribute(method, VerifiableSymbolHelpers.InboundPortAttr) ||
+            CageEntryContract.HasRequires(compilation, method) ||
+            (CageEntryContract.ProofReliesOnEntry(method) && CageEntryContract.IsNonNull(parameter.Type, parameter.OriginalDefinition.Type));
 
         public void AnalyzeCrossing(OperationAnalysisContext ctx)
         {
