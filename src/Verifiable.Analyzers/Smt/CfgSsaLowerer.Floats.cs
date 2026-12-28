@@ -672,19 +672,21 @@ internal sealed partial class CfgSsaLowerer
 
     /// <summary>
     /// A name bound to a constructed value (<c>new Money(a + b)</c>): each decimal field read from the name holds the
-    /// decimal given to the constructor, with its shape and bounds (#228).
+    /// decimal given to the constructor, with its shape and bounds (#228). A name for such a name holds the same.
     /// </summary>
     private void PropagateDecimalFieldShapes(string valueTerm, ITypeSymbol type, string name)
     {
-        if (!_types.TryGetComposite(type, out var comp) || comp is null || comp.Cases.Count > 0 || SplitSmtApplication(valueTerm) is not { } parts ||
-            parts.Count != comp.Fields.Count + 1 || parts[0] != comp.ConstructorName)
+        if (!_types.TryGetComposite(type, out var comp) || comp is null || comp.Cases.Count > 0)
         {
             return;
         }
+
+        var given = SplitSmtApplication(valueTerm) is { } parts && parts.Count == comp.Fields.Count + 1 && parts[0] == comp.ConstructorName ? parts : null;
         for (var i = 0; i < comp.Fields.Count; i++)
         {
+            var read = comp.Fields[i].AccessorName;
             if (_types.GetSort(comp.Fields[i].Type) == "Real")
-                PropagateDecimalShape(parts[i + 1], $"({comp.Fields[i].AccessorName} {name})");
+                PropagateDecimalShape(given is null ? $"({read} {valueTerm})" : given[i + 1], $"({read} {name})");
         }
     }
 
