@@ -251,6 +251,7 @@ internal sealed partial class CfgSsaLowerer
                     AssumeModelled(
                         $"(= (= {cntName} {pipe.CountTerm}) (forall (({canonIdx} Int)) (=> {inRange} {fullPred})))",
                         PremiseKind.LinqCountAxiom, "Count == Length iff all elements match", loc);
+                    AssumeCountIsSum(cntName, fullPred, canonIdx, pipe.CountTerm, loc);
                 }
 
                 result = SizeAsInt(cntName);

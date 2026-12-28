@@ -145,6 +145,7 @@ internal sealed partial class CfgSsaLowerer
         foreach (var fn in exactFn == valueFn ? new[] { valueFn } : new[] { valueFn, exactFn })
         {
             EmitSumUnfolding(fn, startArg, endArg, args, loc);
+            EmitSumOfBuiltSequences(fn, startArg, endArg, args, loc);
             EmitSumCongruence(fn, startArg, endArg, args, loc);
             EmitSumCongruence(fn, startArg, previousEnd, args, loc);
             // int, long and decimal sums that never round add exactly (#203); a sum that may round (a decimal one, or any
@@ -416,6 +417,32 @@ internal sealed partial class CfgSsaLowerer
 
     private const int MaxUnfoldedConstantRange = 64;
 
+    /// <summary>The longest list built from known items whose sum is computed completely.</summary>
+    private const int MaxBuiltSequenceLength = 16;
+
+    /// <summary>
+    /// A list built from <c>n</c> known items (<c>[a, b]</c>, <c>.Add(a).Add(b)</c>) has a length that is <c>n</c>, but the
+    /// bound of a sum over it is written as its <c>Count</c>, so <see cref="EmitSumUnfolding"/> takes only two steps. For
+    /// each length that a list built so far in this method has, the sum over that many terms is stated completely, and it
+    /// is this sum when the bounds are that far apart. Both are true of every sum, whichever list the bound belongs to.
+    /// </summary>
+    private void EmitSumOfBuiltSequences(string function, string start, string end, string args, Location loc)
+    {
+        var insideQuantifier = _inQuantifierDepth > 0 || _assertionBinders.Count > 0;
+        if (insideQuantifier || BoundNameToken.IsMatch(end) || BoundNameToken.IsMatch(args)) return;
+
+        var bv = _sumFunctions.Values.First(f => string.Equals(f.Name, function, StringComparison.Ordinal)).BvIndex;
+        if (!TryParseIndexLiteral(start, bv, out var s) || TryParseIndexLiteral(end, bv, out _)) return;
+
+        // Up to one item, the two steps of EmitSumUnfolding are complete.
+        foreach (var length in _knownConcreteSequences.Values.Select(items => items.Count).Where(n => n is > 1 and <= MaxBuiltSequenceLength).Distinct().OrderBy(n => n))
+        {
+            var known = FormatIndexLiteral(s + length, bv);
+            EmitSumUnfolding(function, start, known, args, loc);
+            EmitSumCongruence(function, start, known, args, loc);
+        }
+    }
+
     /// <summary>
     /// The step at the start of the range for this call (#203): <c>f(s, e) = e &lt;= s ? 0 : term(s) + f(s + 1, e)</c>, the
     /// fact a loop that counts down (<c>total == Spec.Sum(i, n, ...)</c> with <c>i--</c>) needs. It is true of an exact sum
@@ -441,6 +468,25 @@ internal sealed partial class CfgSsaLowerer
                 EmitSumTermElementRules(reads, start, loc);
             }
         }
+    }
+
+    /// <summary>
+    /// A LINQ count is a sum of one for each item that matches: <c>Spec.Sum(0, n, k => p(xs[k]) ? 1 : 0)</c>. Stated with
+    /// the function that such a <c>Spec.Sum</c> of <see langword="int"/> gets, so a contract may say what is counted (#469). Under
+    /// [CheckedArithmetic] an int sum is a bit-vector and the count is an integer, so nothing is stated.
+    /// </summary>
+    private void AssumeCountIsSum(string count, string matches, string idxVar, string end, Location loc)
+    {
+        if (_types.GetSort(_compilation.GetSpecialType(SpecialType.System_Int32)) is not "Int" || _assertionBinders.Count > 0) return;
+
+        // The index name of an outermost Spec.Sum, so that the same condition gives the same function.
+        const string sumIdx = "__ver_sk_0";
+        var term = SmtPrinter.Print(SmtTerm.Terms.Ite(SmtTerm.Raw(matches.Replace(idxVar, sumIdx), SmtSort.Bool), SmtTerm.Terms.IntLit(1), SmtTerm.Terms.IntLit(0)));
+        var fn = SumFunction("Int", term, sumIdx, "Int", Array.Empty<SumParam>(), roundedDecimal: false);
+        EmitSumUnfolding(fn, "0", end, "", loc);
+        EmitSumCongruence(fn, "0", end, "", loc);
+        var sum = SmtTerm.Terms.Call(fn, SmtSort.Int, SmtTerm.Terms.IntLit(0), SmtTerm.Raw(end, SmtSort.Int));
+        AssumeModelled(SmtPrinter.Print(SmtTerm.Terms.Eq(SmtTerm.Raw(count, SmtSort.Int), sum)), PremiseKind.LinqCountAxiom, "Count is the sum of one for each match", loc);
     }
 
     /// <summary>The ground calls of each exactly-adding sum function, for the split law.</summary>

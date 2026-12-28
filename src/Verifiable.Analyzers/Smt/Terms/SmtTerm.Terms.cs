@@ -216,12 +216,16 @@ internal sealed partial class SmtTerm
             Apply("!", SmtSort.Bool, Of("!", SmtSort.Bool, formula)[0], SmtTerm.Raw(":pattern", SmtSort.Bool), Apply(NotNull(trigger, nameof(trigger)), SmtSort.Bool));
 
         /// <summary><c>(forall ((x Sort) ...) body)</c>. A sort is the text of a sort.</summary>
-        public static SmtTerm Forall(IEnumerable<(string Name, string Sort)> binders, SmtTerm body)
-        {
-            var list = new SmtTerm(SmtSort.Bool, SmtTermKind.List, string.Empty,
+        public static SmtTerm Forall(IEnumerable<(string Name, string Sort)> binders, SmtTerm body) =>
+            Apply("forall", SmtSort.Bool, Binders(binders), Of("forall", SmtSort.Bool, body)[0]);
+
+        /// <summary><c>(lambda ((x Int)) body)</c>: the array whose item at each index <paramref name="index"/> is <paramref name="body"/>.</summary>
+        public static SmtTerm ArrayOf(string index, SmtTerm body) =>
+            Apply("lambda", SmtSort.Array(SmtSort.Int, NotNull(body, nameof(body)).Sort), Binders([(index, "Int")]), body);
+
+        private static SmtTerm Binders(IEnumerable<(string Name, string Sort)> binders) =>
+            new(SmtSort.Bool, SmtTermKind.List, string.Empty,
                 args: NotNull(binders, nameof(binders)).Select(b => Apply(NotNull(b.Name, "a binder name"), SmtSort.Bool, SmtTerm.Raw(NotNull(b.Sort, "a binder sort"), SmtSort.Bool))).ToArray());
-            return Apply("forall", SmtSort.Bool, list, Of("forall", SmtSort.Bool, body)[0]);
-        }
 
         private static SmtTerm[] Checked(SmtTerm[] terms)
         {

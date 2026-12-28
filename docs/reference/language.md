@@ -337,7 +337,7 @@ A value of the base class is modelled as `null` or the fields the base class sto
 - A list is tested for null where the compiler's nullable analysis says it may be null, and trusted where it says it is not. A string is always tested.
 - A default span is empty.
 
-**Switch expressions.** A missing case of any kind is reported (`SwitchExpressionException`).
+**Switch expressions.** A missing case of any kind is reported (`SwitchExpressionException`). A contract may use one, itself or through a small method.
 
 **Not modelled (`VER101`).** A pattern that tests a type other than the subject's own (`b is Derived { A: 1 }`), list patterns on a `Span<T>` or another list type, and other pattern kinds.
 

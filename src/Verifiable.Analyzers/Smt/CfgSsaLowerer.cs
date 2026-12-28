@@ -2154,6 +2154,9 @@ internal sealed partial class CfgSsaLowerer
                 uType = _translator.PartsKnownOfAll([_translator.PartsAsKnown(tTerm.Type, uType), _translator.PartsAsKnown(fTerm.Type, uType)]);
                 return new SmtTypedTerm($"(ite {cTerm.Term} {pt} {pf})", uType);
 
+            case ISwitchExpressionOperation switchExpression:
+                return LowerSwitchExpression(switchExpression, gamma, env, emitObligations, inlineDepth);
+
             case IIsPatternOperation isPat:
                 var subj = LowerExpression(isPat.Value, gamma, env, emitObligations, inlineDepth);
                 return LowerPatternOp(subj, isPat.Pattern, gamma, env, emitObligations, inlineDepth);
@@ -4050,6 +4053,11 @@ internal sealed partial class CfgSsaLowerer
                 "Call it by name, or build a collection of .NET.");
         }
 
+        if (colExpr.Elements.Any(e => e is ISpreadOperation))
+        {
+            return LowerCollectionWithSpread(colExpr, gamma, env, emitObligations, inlineDepth);
+        }
+
         if (_types.TryGetSequenceInfo(t, out var seqSort, out var seqId, out var elemType, out var isImmArr))
         {
             var cur = new SmtTypedTerm(_types.GetEmptySequenceTerm(t), t);
@@ -4063,10 +4071,6 @@ internal sealed partial class CfgSsaLowerer
             var i = 0;
             foreach (var elemOp in colExpr.Elements)
             {
-                if (elemOp is ISpreadOperation)
-                {
-                    throw new ContractLoweringException($"Spread element in collection expression '{colExpr.Syntax}' is not supported.");
-                }
                 var ev = _translator.ConvertTo(LowerExpression(elemOp, gamma, env, emitObligations, inlineDepth), elemType!);
                 concrete.Add(ev);
                 cur = new SmtTypedTerm(
