@@ -210,6 +210,54 @@ public class BclTrustTests
             Verified("""public static int M(ImmutableArray<int> xs) => xs.GroupBy(x => x).Count();"""),
             LanguageVersion.Preview
         },
+        {
+            "M:System.Linq.Enumerable.OrderBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})",
+            Verified("""public static ImmutableList<int> M() { ImmutableList<int> xs = [2, -1]; Spec.Ensures<ImmutableList<int>>(r => r.Count == 2 && r[0] == -1, "in order"); return xs.OrderBy(x => x < 0 ? "a" : "b", StringComparer.Ordinal).ToImmutableList(); }"""),
+            Verified("""public static int M(ImmutableList<int> xs) => xs.OrderBy(x => "a", StringComparer.OrdinalIgnoreCase).Count();"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Linq.Enumerable.OrderByDescending``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})",
+            Verified("""public static ImmutableList<int> M() { ImmutableList<int> xs = [-1, 2]; Spec.Ensures<ImmutableList<int>>(r => r.Count == 2 && r[0] == 2, "in order"); return xs.OrderByDescending(x => x < 0 ? "a" : "b", StringComparer.Ordinal).ToImmutableList(); }"""),
+            Verified("""public static int M(ImmutableList<int> xs) => xs.OrderByDescending(x => "a", StringComparer.OrdinalIgnoreCase).Count();"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Linq.Enumerable.ThenBy``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1})",
+            Verified("""public static ImmutableList<int> M() { ImmutableList<int> xs = [2, -1]; Spec.Ensures<ImmutableList<int>>(r => r.Count == 2 && r[0] == -1, "in order"); return xs.OrderBy(x => 0).ThenBy(x => x).ToImmutableList(); }"""),
+            Verified("""public static int M(IOrderedEnumerable<int> xs) => xs.ThenBy(x => x).Count();"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Linq.Enumerable.ThenBy``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})",
+            Verified("""public static ImmutableList<int> M() { ImmutableList<int> xs = [2, -1]; Spec.Ensures<ImmutableList<int>>(r => r.Count == 2 && r[0] == -1, "in order"); return xs.OrderBy(x => 0).ThenBy(x => x < 0 ? "a" : "b", StringComparer.Ordinal).ToImmutableList(); }"""),
+            Verified("""public static int M(ImmutableList<int> xs) => xs.OrderBy(x => 0).ThenBy(x => "a", StringComparer.OrdinalIgnoreCase).Count();"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Linq.Enumerable.ThenByDescending``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1})",
+            Verified("""public static ImmutableList<int> M() { ImmutableList<int> xs = [-1, 2]; Spec.Ensures<ImmutableList<int>>(r => r.Count == 2 && r[0] == 2, "in order"); return xs.OrderBy(x => 0).ThenByDescending(x => x).ToImmutableList(); }"""),
+            Verified("""public static int M(IOrderedEnumerable<int> xs) => xs.ThenByDescending(x => x).Count();"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Linq.Enumerable.ThenByDescending``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})",
+            Verified("""public static ImmutableList<int> M() { ImmutableList<int> xs = [-1, 2]; Spec.Ensures<ImmutableList<int>>(r => r.Count == 2 && r[0] == 2, "in order"); return xs.OrderBy(x => 0).ThenByDescending(x => x < 0 ? "a" : "b", StringComparer.Ordinal).ToImmutableList(); }"""),
+            Verified("""public static int M(ImmutableList<int> xs) => xs.OrderBy(x => 0).ThenByDescending(x => "a", StringComparer.OrdinalIgnoreCase).Count();"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Linq.Enumerable.Order``1(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IComparer{``0})",
+            Verified("""public static ImmutableList<string> M() { ImmutableList<string> xs = ["b", "a"]; Spec.Ensures<ImmutableList<string>>(r => r.Count == 2 && r[0] == "a", "in order"); return xs.Order(StringComparer.Ordinal).ToImmutableList(); }"""),
+            Verified("""public static int M(ImmutableList<string> xs) => xs.Order(StringComparer.OrdinalIgnoreCase).Count();"""),
+            LanguageVersion.Preview
+        },
+        {
+            "M:System.Linq.Enumerable.OrderDescending``1(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IComparer{``0})",
+            Verified("""public static ImmutableList<string> M() { ImmutableList<string> xs = ["a", "b"]; Spec.Ensures<ImmutableList<string>>(r => r.Count == 2 && r[0] == "b", "in order"); return xs.OrderDescending(StringComparer.Ordinal).ToImmutableList(); }"""),
+            Verified("""public static int M(ImmutableList<string> xs) => xs.OrderDescending(StringComparer.OrdinalIgnoreCase).Count();"""),
+            LanguageVersion.Preview
+        },
         };
 
         // #202: a member that takes a whole sequence is modelled when it is an ImmutableArray<T> or ImmutableList<T>.

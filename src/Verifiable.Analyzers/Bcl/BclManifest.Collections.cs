@@ -308,6 +308,38 @@ internal static partial class BclManifest
         E("M:System.Linq.Enumerable.Distinct``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
             T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).Distinct().Count();"),
             T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Distinct().Count();")]),
+        E("M:System.Linq.Enumerable.OrderBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).OrderBy(x => x).Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.OrderBy(x => x).Count();")]),
+        E("M:System.Linq.Enumerable.OrderBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})", BclModel.LinqQuery, gate: BclTrust.OrdinalComparerGate, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).OrderBy(x => \"a\", StringComparer.Ordinal).Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.OrderBy(x => \"a\", StringComparer.Ordinal).Count();")]),
+        E("M:System.Linq.Enumerable.OrderByDescending``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).OrderByDescending(x => x).Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.OrderByDescending(x => x).Count();")]),
+        E("M:System.Linq.Enumerable.OrderByDescending``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})", BclModel.LinqQuery, gate: BclTrust.OrdinalComparerGate, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).OrderByDescending(x => \"a\", StringComparer.Ordinal).Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.OrderByDescending(x => \"a\", StringComparer.Ordinal).Count();")]),
+        E("M:System.Linq.Enumerable.ThenBy``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1})", BclModel.LinqQuery, gate: BclTrust.ThenByGate, throws: [
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.OrderBy(x => x).ThenBy(x => x).Count();")]),
+        E("M:System.Linq.Enumerable.ThenBy``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})", BclModel.LinqQuery, gate: BclTrust.ThenByOrdinalGate, throws: [
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.OrderBy(x => x).ThenBy(x => \"a\", StringComparer.Ordinal).Count();")]),
+        E("M:System.Linq.Enumerable.ThenByDescending``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1})", BclModel.LinqQuery, gate: BclTrust.ThenByGate, throws: [
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.OrderBy(x => x).ThenByDescending(x => x).Count();")]),
+        E("M:System.Linq.Enumerable.ThenByDescending``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})", BclModel.LinqQuery, gate: BclTrust.ThenByOrdinalGate, throws: [
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.OrderBy(x => x).ThenByDescending(x => \"a\", StringComparer.Ordinal).Count();")]),
+        E("M:System.Linq.Enumerable.Order``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).Order().Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Order().Count();")]),
+        E("M:System.Linq.Enumerable.OrderDescending``1(System.Collections.Generic.IEnumerable{``0})", BclModel.LinqQuery, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).OrderDescending().Count();"),
+            T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.OrderDescending().Count();")]),
+        E("M:System.Linq.Enumerable.Order``1(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IComparer{``0})", BclModel.LinqQuery, gate: BclTrust.OrdinalComparerGate, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<string>); _ = ((IEnumerable<string>)a).Order(StringComparer.Ordinal).Count();"),
+            T(Ane, Pre, "ImmutableList<string>? s = null; _ = s.Order(StringComparer.Ordinal).Count();")]),
+        E("M:System.Linq.Enumerable.OrderDescending``1(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IComparer{``0})", BclModel.LinqQuery, gate: BclTrust.OrdinalComparerGate, throws: [
+            T(Ioe, Bounds, "var a = default(ImmutableArray<string>); _ = ((IEnumerable<string>)a).OrderDescending(StringComparer.Ordinal).Count();"),
+            T(Ane, Pre, "ImmutableList<string>? s = null; _ = s.OrderDescending(StringComparer.Ordinal).Count();")]),
         E("M:System.Linq.Enumerable.Zip``2(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IEnumerable{``1})", BclModel.LinqQuery, gate: BclTrust.CollectionArgumentGate, throws: [
             T(Ioe, Bounds, "var a = default(ImmutableArray<int>); _ = ((IEnumerable<int>)a).Zip(ImmutableList.Create(1)).Count();"),
             T(Ane, Pre, "ImmutableList<int>? s = null; _ = s.Zip(ImmutableList<int>.Empty).Count();")]),

@@ -31,11 +31,30 @@ internal static partial class BclEdgeSweep
             "M:System.Linq.Enumerable.GroupBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1})" =>
                 new[] { "default(ImmutableArray<int>)", "ImmutableArray<int>.Empty", "ImmutableArray.Create<int>(1)", "ImmutableArray.Create<int>(1, 1)", "ImmutableArray.Create<int>(int.MinValue, int.MaxValue)" }
                     .Select(v => Hand(entry, $"GroupBy({v})", $"ImmutableArray<int> xs = {v};\nreturn xs.GroupBy(x => x).Any(g => g.Count() > 1);", "bool")).ToList(),
+            "M:System.Linq.Enumerable.OrderBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})" =>
+                SortedValues.Select(v => Hand(entry, $"OrderBy({v})", $"ImmutableArray<int> xs = {v};\nreturn xs.OrderBy(x => x < 0 ? \"a\" : \"b\", StringComparer.Ordinal).LastOrDefault();", "int")).ToList(),
+            "M:System.Linq.Enumerable.OrderByDescending``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})" =>
+                SortedValues.Select(v => Hand(entry, $"OrderByDescending({v})", $"ImmutableArray<int> xs = {v};\nreturn xs.OrderByDescending(x => x < 0 ? \"a\" : \"b\", StringComparer.Ordinal).LastOrDefault();", "int")).ToList(),
+            "M:System.Linq.Enumerable.ThenBy``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1})" =>
+                SortedValues.Select(v => Hand(entry, $"ThenBy({v})", $"ImmutableArray<int> xs = {v};\nreturn xs.OrderBy(x => 0).ThenBy(x => x).LastOrDefault();", "int")).ToList(),
+            "M:System.Linq.Enumerable.ThenBy``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})" =>
+                SortedValues.Select(v => Hand(entry, $"ThenBy({v})", $"ImmutableArray<int> xs = {v};\nreturn xs.OrderBy(x => 0).ThenBy(x => x < 0 ? \"a\" : \"b\", StringComparer.Ordinal).LastOrDefault();", "int")).ToList(),
+            "M:System.Linq.Enumerable.ThenByDescending``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1})" =>
+                SortedValues.Select(v => Hand(entry, $"ThenByDescending({v})", $"ImmutableArray<int> xs = {v};\nreturn xs.OrderBy(x => 0).ThenByDescending(x => x).LastOrDefault();", "int")).ToList(),
+            "M:System.Linq.Enumerable.ThenByDescending``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})" =>
+                SortedValues.Select(v => Hand(entry, $"ThenByDescending({v})", $"ImmutableArray<int> xs = {v};\nreturn xs.OrderBy(x => 0).ThenByDescending(x => x < 0 ? \"a\" : \"b\", StringComparer.Ordinal).LastOrDefault();", "int")).ToList(),
+            "M:System.Linq.Enumerable.Order``1(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IComparer{``0})" =>
+                SortedValues.Select(v => Hand(entry, $"Order({v})", $"ImmutableArray<int> xs = {v};\nreturn xs.Select(x => x < 0 ? \"a\" : \"B\").Order(StringComparer.Ordinal).Count(t => t == \"a\");", "int")).ToList(),
+            "M:System.Linq.Enumerable.OrderDescending``1(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IComparer{``0})" =>
+                SortedValues.Select(v => Hand(entry, $"OrderDescending({v})", $"ImmutableArray<int> xs = {v};\nreturn xs.Select(x => x < 0 ? \"a\" : \"B\").OrderDescending(StringComparer.Ordinal).Count(t => t == \"a\");", "int")).ToList(),
             _ => null,
         };
 
         return cases is null ? null : new Plan(entry, candidate, [cases.Select(c => c.Describe).ToList()], cases);
     }
+
+    private static readonly string[] SortedValues =
+        ["default(ImmutableArray<int>)", "ImmutableArray<int>.Empty", "ImmutableArray.Create<int>(1)", "ImmutableArray.Create<int>(1, -1)", "ImmutableArray.Create<int>(int.MaxValue, 0, int.MinValue)"];
 
     private static Case Hand(BclEntry entry, string describe, string body, string resultType, string support = "", string outside = "") =>
         new(entry.DocId, describe, body, body, resultType, [describe], support, outside);

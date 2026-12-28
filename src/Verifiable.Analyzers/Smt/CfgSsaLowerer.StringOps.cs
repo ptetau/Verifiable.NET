@@ -26,6 +26,10 @@ namespace Verifiable.Analyzers.Smt;
 internal sealed partial class CfgSsaLowerer
 {
     private const string CompareOrdinalDecl = "(declare-fun ver-cmp-ord (VerStr VerStr) Int)";
+
+    /// <summary>Whether <paramref name="x"/> sorts before <paramref name="y"/> by code unit; null sorts first.</summary>
+    private static string OrdinalLess(string x, string y) =>
+        $"(ite (= {x} str-null) (not (= {y} str-null)) (and (not (= {y} str-null)) (str.< (str-text {x}) (str-text {y}))))";
     private readonly Dictionary<string, string> _stringOpResults = new(StringComparer.Ordinal);
 
     private bool TryLowerStringOperation(
@@ -173,12 +177,10 @@ internal sealed partial class CfgSsaLowerer
                 var a = ShareTerm("str", Arg(0)).Term;
                 var b = ShareTerm("str", Arg(1)).Term;
                 EnsureDeclaration(CompareOrdinalDecl);
-                string Less(string x, string y) =>
-                    $"(ite (= {x} str-null) (not (= {y} str-null)) (and (not (= {y} str-null)) (str.< (str-text {x}) (str-text {y}))))";
                 // The magnitude is unknown but in 1..int.MaxValue (a difference of two code units or of two lengths).
                 var u = $"(ver-cmp-ord {a} {b})";
                 var magnitude = $"(ite (and (<= 1 {u}) (<= {u} 2147483647)) {u} 1)";
-                result = Int32Result($"(ite (= {a} {b}) 0 (ite {Less(a, b)} (- {magnitude}) {magnitude}))", -int.MaxValue);
+                result = Int32Result($"(ite (= {a} {b}) 0 (ite {OrdinalLess(a, b)} (- {magnitude}) {magnitude}))", -int.MaxValue);
                 return true;
             }
 
