@@ -2154,6 +2154,9 @@ internal sealed partial class CfgSsaLowerer
                 uType = _translator.PartsKnownOfAll([_translator.PartsAsKnown(tTerm.Type, uType), _translator.PartsAsKnown(fTerm.Type, uType)]);
                 return new SmtTypedTerm($"(ite {cTerm.Term} {pt} {pf})", uType);
 
+            case ISwitchExpressionOperation switchExpression:
+                return LowerSwitchExpression(switchExpression, gamma, env, emitObligations, inlineDepth);
+
             case IIsPatternOperation isPat:
                 var subj = LowerExpression(isPat.Value, gamma, env, emitObligations, inlineDepth);
                 return LowerPatternOp(subj, isPat.Pattern, gamma, env, emitObligations, inlineDepth);
