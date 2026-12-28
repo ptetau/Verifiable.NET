@@ -269,7 +269,7 @@ public class PathVacuityTests
     }
 
     [Fact]
-    public async Task UndecidedWholeMethodCheck_IsReportedAsAWarning()
+    public async Task UndecidedWholeMethodCheck_StopsTheBuild()
     {
         var diags = await AnalyzeAsync("""
             [Verifiable]
@@ -285,7 +285,7 @@ public class PathVacuityTests
             """);
 
         var undecided = Assert.Single(diags, d => d.Id == "VER106");
-        Assert.Equal(DiagnosticSeverity.Warning, undecided.Severity);
+        Assert.Equal(DiagnosticSeverity.Error, undecided.Severity);
         Assert.Contains("Cubes.M", undecided.GetMessage());
         Assert.Contains("may be vacuous", undecided.GetMessage());
         Assert.DoesNotContain(diags, d => d.Id is "VER105" or "VER102");
@@ -296,7 +296,7 @@ public class PathVacuityTests
     }
 
     [Fact]
-    public async Task UndecidedGuaranteeCheck_IsReportedAsAWarning()
+    public async Task UndecidedGuaranteeCheck_StopsTheBuild()
     {
         var diags = await AnalyzeAsync("""
             [Verifiable]
@@ -313,8 +313,9 @@ public class PathVacuityTests
 
         // Which check Z3 gives up on first depends on its search order, which differs between platforms: the check on
         // the callee guarantee at the call, or the earlier check that all assumptions can hold at once (the
-        // int-range facts on x, y and z make the cubes harder to settle). Either way it is one VER106 warning.
+        // int-range facts on x, y and z make the cubes harder to settle). Either way it is one VER106 error.
         var undecided = Assert.Single(diags, d => d.Id == "VER106");
+        Assert.Equal(DiagnosticSeverity.Error, undecided.Severity);
         var message = undecided.GetMessage();
         Assert.True(
             (message.Contains("at the call on line", StringComparison.Ordinal) && message.Contains("Ax.Hard", StringComparison.Ordinal)) ||
@@ -369,7 +370,7 @@ public class PathVacuityTests
 
     /// <summary>
     /// Before #205 an undecided whole-method check skipped the per-call checks, so an impossible guarantee on one path
-    /// was hidden behind the VER106 warning. Both are reported now.
+    /// was hidden behind the VER106 report. Both are reported now.
     /// </summary>
     [Fact]
     public async Task ImpossibleGuarantee_IsRejected_EvenWhenTheWholeMethodCheckIsUndecided()

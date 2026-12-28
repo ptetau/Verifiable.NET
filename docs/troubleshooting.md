@@ -248,7 +248,7 @@ The message lists the rules that clash. Common causes:
 - an `IsValid` or `[Invariant]` no value can meet (`value > 10 && value < 5`);
 - a callee whose `Spec.Ensures` or `[PureAxiom]` promises something impossible at this call.
 
-**`VER106`** (a warning): the prover could not tell whether the assumptions can hold. Simplify the contracts the method relies on, or split it.
+**`VER106`**: the prover could not tell whether the assumptions can hold, so the proofs may be empty and the build fails. Simplify the contracts the method relies on, or split it.
 
 ## Z3 is not found (`VER104`)
 

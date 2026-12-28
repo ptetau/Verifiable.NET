@@ -62,8 +62,7 @@ public sealed class ProofSuppressionAuditor : DiagnosticAnalyzer
 
     /// <summary>
     /// The gate errors outside the kernel's proof checks: every Verifiable diagnostic whose default severity is an
-    /// error. Weakening one of them is reported like weakening a proof check. Warnings by design (<c>VER106</c> aside,
-    /// which the kernel guards) stay the project's to tune: <c>VER101</c>'s warning form, <c>VER403</c>, <c>VER411</c>.
+    /// error. Weakening one of them is reported like weakening a proof check. Warnings by design stay the project's to tune: <c>VER101</c>'s warning form, <c>VER403</c>, <c>VER411</c>.
     /// </summary>
     internal static readonly ImmutableHashSet<string> GateErrorIds = AllDescriptors
         .Where(d => d.DefaultSeverity == DiagnosticSeverity.Error &&

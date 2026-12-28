@@ -308,7 +308,9 @@ internal static partial class TvOracle
                 var contract = root.TryGetProperty("contract", out var c) ? c.GetString() : null;
                 refutations.Add(new TvRefutation(symbol.Split('.').Last(), kind, reason, contract));
             }
-            else if (d.Severity == DiagnosticSeverity.Error || d.Id is "AD0001" or "VER101" or "VER103" or "VER104" or "VER105")
+            // VER106 stops a build but, like an unknown VER103, is no verdict on the values, which are compared as before.
+            else if (d.Id != "VER106" &&
+                     (d.Severity == DiagnosticSeverity.Error || d.Id is "AD0001" or "VER101" or "VER103" or "VER104" or "VER105"))
             {
                 problems.Add($"{d.Id}: {FirstLine(d)}");
             }
