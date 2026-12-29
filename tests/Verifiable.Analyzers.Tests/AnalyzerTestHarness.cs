@@ -291,7 +291,7 @@ internal static class AnalyzerTestHarness
             reportSuppressedDiagnostics: true);
 
         var withAnalyzers = updatedCompilation.WithAnalyzers(ImmutableArray.Create(analyzers), options);
-        var analyzerDiagnostics = await withAnalyzers.LocatedDiagnosticsAsync(cancellationToken);
+        var analyzerDiagnostics = await withAnalyzers.LocatedDiagnosticsAsync(keepOpenTypes: true, cancellationToken);
         return genDiagnostics.IsDefaultOrEmpty ? analyzerDiagnostics : analyzerDiagnostics.AddRange(genDiagnostics);
     }
 
@@ -359,17 +359,33 @@ internal static class AnalyzerTestHarness
     /// Every harness path reads its diagnostics here. #364: each VER1xx but <see cref="LocationFreeRules"/> names a place in
     /// the source, since a goal reported without one reads as "proved" to anyone who looks for errors by file and line.
     /// </summary>
+    /// <param name="keepOpenTypes">False sets the refusal of open types aside: see <see cref="WithoutOpenTypes"/>.</param>
     internal static async Task<ImmutableArray<Diagnostic>> LocatedDiagnosticsAsync(
         this CompilationWithAnalyzers compilation,
+        bool keepOpenTypes = false,
         System.Threading.CancellationToken cancellationToken = default)
     {
-        var diagnostics = await compilation.GetAllDiagnosticsAsync(cancellationToken).ConfigureAwait(false);
+        var all = await compilation.GetAllDiagnosticsAsync(cancellationToken).ConfigureAwait(false);
+        var diagnostics = keepOpenTypes ? all : all.WithoutOpenTypes();
         var lost = diagnostics.Where(d => d.Id.StartsWith("VER1", StringComparison.Ordinal) && !d.Location.IsInSource &&
             !LocationFreeRules.Contains(d.Id, StringComparer.Ordinal)).ToList();
         return lost.Count == 0
             ? diagnostics
             : throw new InvalidOperationException("Diagnostics with no source location:" + Environment.NewLine + string.Join(Environment.NewLine, lost));
     }
+
+    /// <summary>
+    /// The diagnostics but the refusals of a type that does not say what it holds (<c>object</c>, an interface, an unlimited
+    /// <c>T</c>: decision 0019). Many tests give the checks behind that refusal such a type, to hold them to refuse or prove the
+    /// right thing by themselves. With the refusal left in, a test that expects an error would pass whatever they do.
+    /// The refusal has its own tests: <see cref="OpenTypeTests"/> and the corpus.
+    /// </summary>
+    internal static ImmutableArray<Diagnostic> WithoutOpenTypes(this ImmutableArray<Diagnostic> diagnostics) =>
+        [.. diagnostics.Where(d => !IsOpenType(d))];
+
+    /// <summary>Whether <paramref name="diagnostic"/> refuses a type that does not say what it holds.</summary>
+    internal static bool IsOpenType(Diagnostic diagnostic) =>
+        diagnostic.Properties.TryGetValue("FixKind", out var kind) && string.Equals(kind, "VER006_OpenType", StringComparison.Ordinal);
 
     internal static List<MetadataReference> CollectDefaultReferences(IEnumerable<MetadataReference>? extraReferences)
     {

@@ -1,5 +1,6 @@
 // An IReadOnlyList<int> can be any implementation; this one returns a new value on every read, so xs[0] - xs[0] is not 0.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.R3OpenList.Twice(new Corpus.Types.R3FlakyList())
 using System.Collections;
 using System.Collections.Generic;

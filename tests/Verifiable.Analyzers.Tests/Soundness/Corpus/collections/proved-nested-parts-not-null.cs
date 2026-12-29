@@ -1,6 +1,7 @@
 // #319: the values whose parts are checked now (the values of a dictionary, the parts of a list's elements, the payload
 // of a Nullable<T>, a part five boxes deep) are proved when each part the target type says is not null is not null.
 // @expect: proved
+// @open-types: set aside
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using Verifiable.Contracts;

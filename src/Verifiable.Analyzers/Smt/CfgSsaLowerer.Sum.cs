@@ -34,9 +34,10 @@ internal sealed partial class CfgSsaLowerer
     /// A sum function: its declaration, its one-step definition over the parameter names, and its extra parameters. When
     /// it adds exactly (not a decimal sum that may round), <see cref="Countdown"/> is the step at the start of the range
     /// (<c>f(s, e) = e &lt;= s ? 0 : term(s) + f(s + 1, e)</c>) and <see cref="Add"/> its addition, for the laws of #203.
+    /// <see cref="Term"/> is what it adds, and <see cref="Kind"/> how: two functions of one kind and one term are the same sum.
     /// </summary>
     private sealed record SumFunctionInfo(string Name, string Declaration, string Unfolding, string[] ParamNames, bool BvIndex,
-        string Add, string? Countdown);
+        string Add, string? Countdown, string Kind, string Term);
 
     /// <summary>
     /// Sum functions by the shape of their term with the sequences it reads taken out, each with those sequences. Two
@@ -121,8 +122,10 @@ internal sealed partial class CfgSsaLowerer
         var converted = _translator.ConvertTo(term, resultType);
         var valueSort = _types.GetSort(resultType);
         var valueIsBv = ContractExpressionTranslator.IsBitVecSort(valueSort);
+        // The parameters have fixed names too, so a sum under one quantifier is the same function as under another.
         var lifted = LiftedBinders($"(let (({idxVar} 0)) {converted.Term})", idxVar, inv);
-        var extra = lifted.Select(b => new SumParam(b, _binderSorts[b], b, null)).ToList();
+        var extra = lifted.Select((b, i) => new SumParam("__ver_sp_" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), _binderSorts[b], b, null)).ToList();
+        var definition = extra.Aggregate(converted.Term, (text, param) => SubstituteIndex(text, param.Argument, param.Name));
         var args = string.Concat(extra.Select(p => " " + p.Argument));
 
         var width = resultType.SpecialType == SpecialType.System_Int32 ? 32 : 64;
@@ -131,9 +134,9 @@ internal sealed partial class CfgSsaLowerer
         var sumScale = 0;
         var sumBound = System.Numerics.BigInteger.Zero;
         var roundedDecimal = isDecimal && !ExactDecimalSumShape(converted.Term, out sumScale, out sumBound);
-        var valueFn = SumFunction(valueSort, converted.Term, idxVar, idxSort, extra, roundedDecimal);
+        var valueFn = SumFunction(valueSort, definition, idxVar, idxSort, extra, roundedDecimal);
         var exactFn = valueIsBv
-            ? SumFunction($"(_ BitVec {2 * width})", $"((_ sign_extend {width}) {converted.Term})", idxVar, idxSort, extra, roundedDecimal: false)
+            ? SumFunction($"(_ BitVec {2 * width})", $"((_ sign_extend {width}) {definition})", idxVar, idxSort, extra, roundedDecimal: false)
             : valueFn;
         var termReads = SumTermReads(idxVar, reads);
         _sumTermReads[valueFn] = termReads;
@@ -145,8 +148,11 @@ internal sealed partial class CfgSsaLowerer
         foreach (var fn in exactFn == valueFn ? new[] { valueFn } : new[] { valueFn, exactFn })
         {
             EmitSumUnfolding(fn, startArg, endArg, args, loc);
+            EmitSumOfBuiltSequences(fn, startArg, endArg, args, loc);
             EmitSumCongruence(fn, startArg, endArg, args, loc);
             EmitSumCongruence(fn, startArg, previousEnd, args, loc);
+            EmitSumLinks(fn, startArg, endArg, loc);
+            EmitSumOfSorted(fn, startArg, endArg, loc);
             // int, long and decimal sums that never round add exactly (#203); a sum that may round (a decimal one, or any
             // double or float sum: fp.add is not associative) gets neither law.
             if (!roundedDecimal && !isFloat)
@@ -158,7 +164,7 @@ internal sealed partial class CfgSsaLowerer
 
         if (!bv)
         {
-            EmitSumFrameLemmas(valueFn, valueSort, converted.Term, idxVar, extra);
+            EmitSumFrameLemmas(valueFn, valueSort, definition, idxVar, extra);
         }
 
         // A double or float sum cannot overflow: fp.add rounds to infinity, as the loop does, and nothing throws.
@@ -224,7 +230,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private bool WidenedTermsAlwaysFit(IOperation termBody, ITypeSymbol resultType)
     {
-        if (!TryGetValueRange(NaturalTermType(termBody), out var lo, out var hi) ||
+        if (!TryGetTermRange(termBody, out var lo, out var hi) ||
             !TryGetValueRange(resultType, out var resultLo, out var resultHi))
         {
             return false;
@@ -243,8 +249,11 @@ internal sealed partial class CfgSsaLowerer
         return $"(_ bv{pattern.ToString(System.Globalization.CultureInfo.InvariantCulture)} {bits})";
     }
 
-    /// <summary>The type of the term's value before widening numeric conversions (which keep the value), such as int in <c>(long)xs[k]</c>.</summary>
-    private ITypeSymbol? NaturalTermType(IOperation termBody)
+    /// <summary>
+    /// The whole numbers a term's value lies between: a constant's own value, both arms of a <c>? :</c>, or the range of the
+    /// type it has before widening numeric conversions (which keep the value), such as int in <c>(long)xs[k]</c>.
+    /// </summary>
+    private bool TryGetTermRange(IOperation termBody, out System.Numerics.BigInteger lo, out System.Numerics.BigInteger hi)
     {
         var natural = termBody;
         while (natural is IConversionOperation conv && conv.Operand.Type is { } from && conv.Type is { } to &&
@@ -253,7 +262,24 @@ internal sealed partial class CfgSsaLowerer
             natural = conv.Operand;
         }
 
-        return natural.Type;
+        if (natural is IConditionalOperation { WhenFalse: { } whenFalse } choice)
+        {
+            var otherKnown = TryGetTermRange(whenFalse, out var otherLo, out var otherHi);
+            var known = TryGetTermRange(choice.WhenTrue, out lo, out hi) && otherKnown;
+            lo = System.Numerics.BigInteger.Min(lo, otherLo);
+            hi = System.Numerics.BigInteger.Max(hi, otherHi);
+            return known;
+        }
+
+        if (natural.ConstantValue is { HasValue: true, Value: decimal or int or long })
+        {
+            var value = Convert.ToDecimal(natural.ConstantValue.Value, System.Globalization.CultureInfo.InvariantCulture);
+            lo = new System.Numerics.BigInteger(decimal.Floor(value));
+            hi = new System.Numerics.BigInteger(decimal.Ceiling(value));
+            return true;
+        }
+
+        return TryGetValueRange(natural.Type, out lo, out hi);
     }
 
     /// <summary>The ground calls of each sum function made so far: start, end and the extra arguments.</summary>
@@ -355,7 +381,9 @@ internal sealed partial class CfgSsaLowerer
             var countdown = roundedDecimal || SmtFloat.IsFloatSort(sort) ? null :
                 $"(= ({name} {SumStartParam} {SumEndParam}{paramNames}) " +
                 $"(ite {empty} {zero} ({add} {termAtFirst} ({name} {next} {SumEndParam}{paramNames}))))";
-            fn = new SumFunctionInfo(name, declaration, unfolding, extra.Select(p => p.Name).ToArray(), bvIndex, add, countdown);
+            fn = new SumFunctionInfo(name, declaration, unfolding, extra.Select(p => p.Name).ToArray(), bvIndex, add, countdown,
+                KindOfSum(sort, idxSort, idxVar, roundedDecimal), termAtIndex);
+            LinkSumFunctions(fn);
             _sumFunctions[key] = fn;
         }
 
@@ -416,6 +444,32 @@ internal sealed partial class CfgSsaLowerer
 
     private const int MaxUnfoldedConstantRange = 64;
 
+    /// <summary>The longest list built from known items whose sum is computed completely.</summary>
+    private const int MaxBuiltSequenceLength = 16;
+
+    /// <summary>
+    /// A list built from <c>n</c> known items (<c>[a, b]</c>, <c>.Add(a).Add(b)</c>) has a length that is <c>n</c>, but the
+    /// bound of a sum over it is written as its <c>Count</c>, so <see cref="EmitSumUnfolding"/> takes only two steps. For
+    /// each length that a list built so far in this method has, the sum over that many terms is stated completely, and it
+    /// is this sum when the bounds are that far apart. Both are true of every sum, whichever list the bound belongs to.
+    /// </summary>
+    private void EmitSumOfBuiltSequences(string function, string start, string end, string args, Location loc)
+    {
+        var insideQuantifier = _inQuantifierDepth > 0 || _assertionBinders.Count > 0;
+        if (insideQuantifier || BoundNameToken.IsMatch(end) || BoundNameToken.IsMatch(args)) return;
+
+        var bv = _sumFunctions.Values.First(f => string.Equals(f.Name, function, StringComparison.Ordinal)).BvIndex;
+        if (!TryParseIndexLiteral(start, bv, out var s) || TryParseIndexLiteral(end, bv, out _)) return;
+
+        // Up to one item, the two steps of EmitSumUnfolding are complete.
+        foreach (var length in _knownConcreteSequences.Values.Select(items => items.Count).Where(n => n is > 1 and <= MaxBuiltSequenceLength).Distinct().OrderBy(n => n))
+        {
+            var known = FormatIndexLiteral(s + length, bv);
+            EmitSumUnfolding(function, start, known, args, loc);
+            EmitSumCongruence(function, start, known, args, loc);
+        }
+    }
+
     /// <summary>
     /// The step at the start of the range for this call (#203): <c>f(s, e) = e &lt;= s ? 0 : term(s) + f(s + 1, e)</c>, the
     /// fact a loop that counts down (<c>total == Spec.Sum(i, n, ...)</c> with <c>i--</c>) needs. It is true of an exact sum
@@ -441,6 +495,26 @@ internal sealed partial class CfgSsaLowerer
                 EmitSumTermElementRules(reads, start, loc);
             }
         }
+    }
+
+    /// <summary>
+    /// A LINQ count is a sum of one for each item that matches: <c>Spec.Sum(0, n, k => p(xs[k]) ? 1 : 0)</c>. Stated with
+    /// the function that such a <c>Spec.Sum</c> of <see langword="int"/> gets, so a contract may say what is counted (#469). Under
+    /// [CheckedArithmetic] an int sum is a bit-vector and the count is an integer, so nothing is stated.
+    /// </summary>
+    private void AssumeCountIsSum(string count, string matches, string idxVar, string end, Location loc)
+    {
+        if (_types.GetSort(_compilation.GetSpecialType(SpecialType.System_Int32)) is not "Int" || _assertionBinders.Count > 0) return;
+
+        // The index name of an outermost Spec.Sum, so that the same condition gives the same function.
+        const string sumIdx = "__ver_sk_0";
+        var term = SmtPrinter.Print(SmtTerm.Terms.Ite(SmtTerm.Raw(matches.Replace(idxVar, sumIdx), SmtSort.Bool), SmtTerm.Terms.IntLit(1), SmtTerm.Terms.IntLit(0)));
+        var fn = SumFunction("Int", term, sumIdx, "Int", Array.Empty<SumParam>(), roundedDecimal: false);
+        EmitSumUnfolding(fn, "0", end, "", loc);
+        EmitSumCongruence(fn, "0", end, "", loc);
+        EmitSumOfSorted(fn, "0", end, loc);
+        var sum = SmtTerm.Terms.Call(fn, SmtSort.Int, SmtTerm.Terms.IntLit(0), SmtTerm.Raw(end, SmtSort.Int));
+        AssumeModelled(SmtPrinter.Print(SmtTerm.Terms.Eq(SmtTerm.Raw(count, SmtSort.Int), sum)), PremiseKind.LinqCountAxiom, "Count is the sum of one for each match", loc);
     }
 
     /// <summary>The ground calls of each exactly-adding sum function, for the split law.</summary>
@@ -748,7 +822,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private string? SumRangePremise(string startInt, string endInt, string exactSum, IOperation termBody, ITypeSymbol resultType, bool isDecimal)
     {
-        if (!TryGetValueRange(NaturalTermType(termBody), out var lo, out var hi) ||
+        if (!TryGetTermRange(termBody, out var lo, out var hi) ||
             !TryGetValueRange(resultType, out var resultLo, out var resultHi) ||
             (lo <= resultLo && resultHi <= hi))
         {
@@ -866,14 +940,15 @@ internal sealed partial class CfgSsaLowerer
     }
 
     /// <summary>
-    /// The bound variables of enclosing quantifiers that <paramref name="body"/> mentions, in a fixed order. A sum
+    /// The bound variables of enclosing quantifiers that <paramref name="body"/> mentions, in the order it first mentions them. A sum
     /// function is declared at the top level, so they become its parameters. A bound variable whose sort is not
     /// known (the element of a LINQ lambda, for example) cannot be lifted, so that use is rejected.
     /// </summary>
     private List<string> LiftedBinders(string body, string ownIndex, IInvocationOperation inv)
     {
         var lifted = new List<string>();
-        foreach (var name in FreeBoundNames(body))
+        var free = FreeBoundNames(body);
+        foreach (var name in BoundNameToken.Matches(body).Cast<Match>().Select(m => m.Value).Distinct(StringComparer.Ordinal).Where(free.Contains))
         {
             if (name == ownIndex) continue;
             if (!_binderSorts.ContainsKey(name))

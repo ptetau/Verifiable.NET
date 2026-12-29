@@ -1,5 +1,6 @@
 // The user's != is the same as ==, so != is not the negation of ==.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.NotNeg.Check(1)
 using Verifiable.Contracts;
 

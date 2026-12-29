@@ -1,5 +1,6 @@
 // Generic method with T : struct whose contract is false for the instantiation used.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.R2Gen.Use(5)
 using Verifiable.Contracts;
 

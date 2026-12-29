@@ -251,6 +251,7 @@ internal sealed partial class CfgSsaLowerer
                     AssumeModelled(
                         $"(= (= {cntName} {pipe.CountTerm}) (forall (({canonIdx} Int)) (=> {inRange} {fullPred})))",
                         PremiseKind.LinqCountAxiom, "Count == Length iff all elements match", loc);
+                    AssumeCountIsSum(cntName, fullPred, canonIdx, pipe.CountTerm, loc);
                 }
 
                 result = SizeAsInt(cntName);
@@ -363,8 +364,8 @@ internal sealed partial class CfgSsaLowerer
                 return true;
             }
 
-            // Take, Skip, Concat, Append, Prepend, Reverse, Zip, Distinct (#202, CfgSsaLowerer.LinqOperators.cs)
-            return TryExtractExtendedPipeline(inv, gamma, env, emitObligations, inlineDepth, out pipeline);
+            // A sort, or Take, Skip, Concat, Append, Prepend, Reverse, Zip, Distinct (#202, CfgSsaLowerer.LinqOperators.cs)
+            return TryExtractSort(inv, gamma, env, emitObligations, inlineDepth, out pipeline);
         }
 
         if (cur.Type is not null && (IsOpenSequenceInterface(cur.Type) || _types.TryGetSequenceInfo(cur.Type, out _, out _, out _, out _)))
@@ -747,6 +748,7 @@ internal sealed partial class CfgSsaLowerer
         string gamma,
         string idxSort = "Int")
     {
+        var first = _obligations.Count;
         foreach (var ob in obligations)
         {
             EmitSafetyObligation(
@@ -756,6 +758,9 @@ internal sealed partial class CfgSsaLowerer
                 gamma,
                 $"(forall (({idxVar} {idxSort})) (=> {guard} {ob}))");
         }
+
+        // Not while a type's own rules are checked: they must not rest on themselves (see _withoutTypeRules).
+        if (_withoutTypeRules == 0) AddDeferredSequenceFacts(first);
     }
 
     private SmtTypedTerm LowerSpecQuantifier(

@@ -19,13 +19,13 @@ namespace Verifiable.Analyzers.Tests;
 /// </summary>
 public class PremiseLedgerTests
 {
-    /// <summary>The 33 (kind, fact) pairs of <c>CageEntryContract.AssumptionKinds</c> before it became a view of the ledger.</summary>
+    /// <summary>The (kind, fact) pairs of <c>CageEntryContract.AssumptionKinds</c>: the 33 from before it became a view of the ledger, and <c>SameResult</c> (decision 0017).</summary>
     private static readonly (string Kind, string? Fact)[] OldAssumptionKinds =
     [
         ("Requires", "Requires"), ("NonNullReference", "NonNull"), ("NonDefault", "NonDefaultArray"), ("ClosedEnum", "ClosedEnum"),
         ("TypeAlias", "TypeRule"), ("TypeInvariant", "Invariant"),
         ("TypeRange", null), ("EnumRange", null), ("CollectionAxiom", null), ("SpanAxiom", null), ("StringAxiom", null), ("IndexRange", null), ("CalendarAxiom", null),
-        ("DecimalRound", null), ("DecimalRounding", null), ("IntegerRounding", null), ("SsaBinding", null), ("HelperBody", null), ("CalleeEnsures", null),
+        ("DecimalRound", null), ("DecimalRounding", null), ("IntegerRounding", null), ("SsaBinding", null), ("HelperBody", null), ("CalleeEnsures", null), ("SameResult", null),
         ("FormatAxiom", null), ("LinqCountAxiom", null), ("SumUnfolding", null), ("SumCongruence", null), ("BitVecLink", null), ("FloatMathFact", null),
         ("SqrtFact", null), ("GenericClampFact", null), ("FloatRemainder", null), ("ParseAxiom", null), ("DecimalRange", null), ("GuidRange", null),
         ("NonNullCtor", null), ("TypeParameterValue", null),
@@ -149,16 +149,16 @@ public class PremiseLedgerTests
         (CageEntryFact.TypeRule, RuntimeEntryCheck.EntryGuard), (CageEntryFact.Invariant, RuntimeEntryCheck.EntryGuard),
     ];
 
-    /// <summary>The old list of 33 pairs is gone from the source; the derived dictionary must still be exactly it.</summary>
+    /// <summary>The old list of pairs is gone from the source; the derived dictionary must still be exactly it.</summary>
     [Fact]
-    public void TheDerivedAssumptionKinds_AreTheOld33Pairs()
+    public void TheDerivedAssumptionKinds_AreTheListedPairs()
     {
         var derived = CageEntryContract.AssumptionKinds
             .Select(p => (p.Key, p.Value?.ToString()))
             .OrderBy(p => p.Key, StringComparer.Ordinal)
             .ToList();
         var old = OldAssumptionKinds.OrderBy(p => p.Kind, StringComparer.Ordinal).ToList();
-        Assert.Equal(33, old.Count);
+        Assert.Equal(34, old.Count);
         Assert.Equal(old, derived);
     }
 

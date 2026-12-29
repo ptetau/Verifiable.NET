@@ -803,7 +803,7 @@ public partial class RuntimeEntryGuardTests
             .Where(t => !t.IsAbstract && typeof(DiagnosticAnalyzer).IsAssignableFrom(t) && t.GetConstructor(Type.EmptyTypes) is not null)
             .Select(t => (DiagnosticAnalyzer)Activator.CreateInstance(t)!)
             .ToImmutableArray();
-        var analyzed = await updated.WithAnalyzers(analyzers, Options()).GetAllDiagnosticsAsync().ConfigureAwait(false);
+        var analyzed = await updated.WithAnalyzers(analyzers, Options()).LocatedDiagnosticsAsync().ConfigureAwait(false);
         return generated.AddRange(analyzed);
     }
 
@@ -865,7 +865,7 @@ public partial class RuntimeEntryGuardTests
             optionsProvider: AnalyzerTestHarness.GeneratorOptions(NoProperties));
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out _);
 
-        return updated.WithAnalyzers([new EntryGuardAnalyzer()], Options()).GetAllDiagnosticsAsync();
+        return updated.WithAnalyzers([new EntryGuardAnalyzer()], Options()).LocatedDiagnosticsAsync();
     }
 
     /// <summary>A member another generator adds and a part's constructor calls is followed where it can be seen.</summary>

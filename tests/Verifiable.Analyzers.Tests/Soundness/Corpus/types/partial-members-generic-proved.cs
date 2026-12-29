@@ -1,6 +1,7 @@
 // #266 review controls: a partial member of a constructed generic type runs the generic type's implementing part, and a
 // partial type's primary constructor is not a partial constructor.
 // @expect: proved
+// @open-types: set aside
 using Verifiable.Contracts;
 
 namespace Corpus.Types;

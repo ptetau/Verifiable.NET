@@ -144,6 +144,14 @@ public class BclManifestTests
         ["M:System.DateTimeOffset.ToString(System.String,System.IFormatProvider)"] = "supported constant format and CultureInfo.InvariantCulture",
         ["M:System.TimeSpan.ToString(System.String,System.IFormatProvider)"] = "supported constant format and CultureInfo.InvariantCulture",
         ["M:System.Guid.ToString(System.String)"] = "supported constant Guid format",
+        ["M:System.Linq.Enumerable.Order``1(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IComparer{``0})"] = "the comparer is StringComparer.Ordinal",
+        ["M:System.Linq.Enumerable.OrderDescending``1(System.Collections.Generic.IEnumerable{``0},System.Collections.Generic.IComparer{``0})"] = "the comparer is StringComparer.Ordinal",
+        ["M:System.Linq.Enumerable.OrderBy``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})"] = "the comparer is StringComparer.Ordinal",
+        ["M:System.Linq.Enumerable.OrderByDescending``2(System.Collections.Generic.IEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})"] = "the comparer is StringComparer.Ordinal",
+        ["M:System.Linq.Enumerable.ThenBy``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1})"] = "called on the OrderBy itself",
+        ["M:System.Linq.Enumerable.ThenBy``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})"] = "called on the OrderBy itself, with StringComparer.Ordinal",
+        ["M:System.Linq.Enumerable.ThenByDescending``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1})"] = "called on the OrderBy itself",
+        ["M:System.Linq.Enumerable.ThenByDescending``2(System.Linq.IOrderedEnumerable{``0},System.Func{``0,``1},System.Collections.Generic.IComparer{``1})"] = "called on the OrderBy itself, with StringComparer.Ordinal",
     };
 
     private sealed record SnapshotRow(string DocId, bool Accepted, bool Modelled, bool Opaque);

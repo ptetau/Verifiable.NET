@@ -26,4 +26,7 @@ internal enum ValuePartKind
 
     /// <summary>An instance field (<see cref="ValuePart.Member"/>), or the storage of an auto-property.</summary>
     Field,
+
+    /// <summary>The value itself, seen as one case of its closed family of records (<see cref="ClosedFamily"/>), when it is that case.</summary>
+    Case,
 }

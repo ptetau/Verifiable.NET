@@ -1008,6 +1008,10 @@ internal static partial class EntryGuardEmitter
                 case ValuePartKind.AliasValue:
                     text.Append("            ").Append(call).Append("(v.Value, ").Append(path).Append(", w);\n");
                     break;
+                case ValuePartKind.Case:
+                    text.Append("            if (v is ").Append(part.Type.ToDisplayString(TypeFormat)).Append(" c").Append(child.Number.ToString(CultureInfo.InvariantCulture)).Append(") { ")
+                        .Append(call).Append("(c").Append(child.Number.ToString(CultureInfo.InvariantCulture)).Append(", p, w); }\n");
+                    break;
                 case ValuePartKind.FrameworkItem:
                     text.Append(FrameworkItems((INamedTypeSymbol)type, part.Index, call, path));
                     break;

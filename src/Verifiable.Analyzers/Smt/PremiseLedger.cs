@@ -55,6 +55,7 @@ internal static class PremiseLedger
         new(PremiseKind.SsaBinding, Justification.Definition, "Names the value of an SSA variable: the symbol is fresh."),
         new(PremiseKind.HelperBody, Justification.Definition, "Defines the result of an inlined helper by its body: the symbol is fresh."),
         new(PremiseKind.CalleeEnsures, Justification.CalleeGuarantee, "The Spec.Ensures of a callee that is proved, assumed at its call site."),
+        new(PremiseKind.SameResult, Justification.CalleeGuarantee, "A call of a proved method gives what the method gives for these arguments, each time: a method that could give another result is refused (SameResult)."),
         new(PremiseKind.FormatAxiom, Justification.Modelled, "The length of a formatted number or of ToString.", BackingTest: TvText),
         new(PremiseKind.LinqCountAxiom, Justification.Modelled, "Count against Any and All of an immutable collection.", BackingTest: TvCollection),
         new(PremiseKind.SumUnfolding, Justification.Modelled, "One step of the definition of Spec.Sum.", BackingTest: "TranslationValidationLoopProperties"),

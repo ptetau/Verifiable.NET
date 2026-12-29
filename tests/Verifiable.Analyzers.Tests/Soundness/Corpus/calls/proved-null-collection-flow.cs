@@ -2,6 +2,7 @@
 // null once a list is stored in it on every path, or on every pass of a loop; a T that came in as a T, or a T? tested
 // for null, is not null; and a lambda that gives what it was given keeps it not null.
 // @expect: proved
+// @open-types: set aside
 using System.Collections.Immutable;
 using System.Linq;
 using Verifiable.Contracts;

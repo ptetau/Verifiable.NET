@@ -3,6 +3,7 @@
 // handed to Read has a square in B saw nothing to check, while Read assumed one. Boom was proved, and throws
 // NullReferenceException: the copy keeps B as it was, null.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.NrwApp.Boom()
 using Verifiable.Contracts;
 

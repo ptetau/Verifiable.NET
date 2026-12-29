@@ -1,5 +1,6 @@
 // A user-defined == whose body says "never equal": the analyzer treats it as structural equality instead.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.CustomEq.Same(1)
 using Verifiable.Contracts;
 

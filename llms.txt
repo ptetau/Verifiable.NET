@@ -73,7 +73,7 @@ Rules:
 
 - `because` is a plain-English reason. It appears in every failure message. A missing one is `VER302` (info).
 - `Spec.Requires` / `Spec.RequiresWhen` must be in the leading contract block: the statements at the top of the method before the first statement that is not a `Spec.*` call. Anywhere else is `VER101`.
-- Every `while`, `do` and `for` loop needs `Spec.Decreases`, and so does every recursive method (at the top). Otherwise `VER101`. `foreach` needs no measure. A `while`/`do`/`foreach` with no annotation at all is `VER005`.
+- Every `while`, `do` and `for` loop needs `Spec.Decreases`, and so does every recursive method (at the top). Otherwise `VER101`. `foreach` needs no measure, and an invariant only when a proof depends on what the loop worked out. A `while`/`do` with no annotation at all is `VER005`.
 - After a loop the prover knows only the loop invariant and that the loop condition is false. State bounds on the loop variable in the invariant.
 - A verified caller knows only a callee's contract, not its body, unless the callee is a single-expression helper used inside a contract.
 - A contract with more than 3 top-level `&&` clauses is `VER301` (info). Split it.

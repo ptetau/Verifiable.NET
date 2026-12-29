@@ -2,6 +2,7 @@
 // word, past three levels: a NpfBox<NpfBox<NpfBox<NpfBox<NpfBox<NpfSquare?>>>>> holding a null square was handed on as
 // a NpfBox<NpfBox<NpfBox<NpfBox<NpfBox<NpfSquare>>>>>, and Boom was proved: it throws NullReferenceException.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.NpfApp.Boom()
 using Verifiable.Contracts;
 

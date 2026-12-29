@@ -1,5 +1,6 @@
 // Generic method with T : struct and a correct contract, called with two instantiations.
 // @expect: proved
+// @open-types: set aside
 using Verifiable.Contracts;
 
 namespace Corpus.Calls;

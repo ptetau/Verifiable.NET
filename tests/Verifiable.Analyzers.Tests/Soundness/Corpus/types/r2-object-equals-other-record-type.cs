@@ -1,5 +1,6 @@
 // Equals(object) on records of different types with the same shape is false.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.ObjEq.Same(1)
 using Verifiable.Contracts;
 

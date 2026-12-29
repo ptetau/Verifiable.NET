@@ -23,9 +23,9 @@ The complete member list, with what each can throw, is in [Framework members](..
 | `ImmutableSortedSet<T>`, `ImmutableSortedDictionary<K, V>` | Modelled for keys of an integer type, `char`, `bool` or an enum only. |
 | `ReadOnlySpan<T>`, `ReadOnlyMemory<T>` | Modelled as immutable sequences. |
 | `List<T>`, `Dictionary<K, V>`, `T[]`, `HashSet<T>`, `IList<T>`, `ICollection<T>`, `IDictionary<K, V>`, `ISet<T>`, the `System.Collections.Concurrent` collections, `Span<T>`, `Memory<T>`, `StringBuilder` | `VER002`. |
-| `IReadOnlyList<T>`, `IImmutableList<T>` | Pass the gatekeeper, but the prover does not read one it only knows through the interface (`VER101`). See below. |
+| `IEnumerable<T>`, `IReadOnlyList<T>`, `IImmutableList<T>` and the other interfaces | `VER006`. See below. |
 
-**Interfaces.** An `IReadOnlyList<T>` or `IImmutableList<T>` that is a parameter, field or call result may be any implementation: a mutable list, or a hand-written one whose reads differ. So reading it (`Count`, an index, a query, `foreach`, `Add`) is `VER101`. Take an `ImmutableList<T>` or `ImmutableArray<T>` instead. An `ImmutableList<T>` assigned to an `IReadOnlyList<T>` local keeps its model.
+**Interfaces.** An `IEnumerable<T>`, `IReadOnlyList<T>` or `IImmutableList<T>` may be any implementation: a mutable list, or a hand-written one whose reads differ. So a value may not have such a type (`VER006`). Take an `ImmutableList<T>` or `ImmutableArray<T>` instead. See [a type says what it holds](generics.md#a-type-says-what-it-holds).
 
 ## Sequences: `ImmutableArray<T>` and `ImmutableList<T>`
 
@@ -55,6 +55,7 @@ public static class Queueing
 | Any other overload or argument: an array that may be null (which throws), a span, `Create(array, start, length)` | `VER101`. |
 | `ImmutableArray.CreateRange`, `ImmutableList.CreateRange`, `ToImmutableArray()`, `ToImmutableList()` | Modelled when the source is an `ImmutableArray<T>` or `ImmutableList<T>` (`VER006` for any other `IEnumerable<T>`). |
 | A collection expression `[a, b]` | Modelled. |
+| A spread in one, `[.. xs, a, .. ys]` | Modelled when each spread is an `ImmutableArray<T>` or `ImmutableList<T>` of the same item type. A default array, a null list, another collection or an item conversion is refused. |
 
 **Operations**
 
@@ -81,6 +82,7 @@ Over an `ImmutableArray<T>` or `ImmutableList<T>`, these become quantified formu
 | Predicates | `Any`, `All`, `Count`, `Contains` |
 | Shaping | `Where`, `Select`, `Take(n)`, `Skip(n)` (both clamp `n` to `0..Count`), `Reverse()`, `Append(x)`, `Prepend(x)`, `Concat(other)`, `Zip(other)` (pairs, as many as the shorter has), `Distinct()` (the first of equal items, compared as `Contains` compares) |
 | Ending | `First`, `Last`, `Single` (each with or without a predicate, and their `OrDefault` forms), `ElementAt(i)`, `ElementAtOrDefault(i)`, `Min()`, `Max()`, `Sum()` (also with a selector) |
+| Sorting | `OrderBy(key)`, `OrderByDescending(key)`, then `ThenBy(key)` or `ThenByDescending(key)`; `Order()`, `OrderDescending()`. See [Sorting](#sorting) |
 | Back to a sequence | `ToImmutableArray()`, `ToImmutableList()`, `CreateRange` |
 | Uniqueness | `items.GroupBy(i => i.CategoryId).Any(g => g.Count() > 1)` and `.All(g => g.Count() == 1)` |
 
@@ -118,6 +120,27 @@ Rules:
 - `Select` and `Where` with an index, and `GroupBy` in any form other than the two above, are refused.
 - **`GroupBy` keys** are compared as .NET's default comparer does. Two `DateTimeOffset` keys at the same instant are one key whatever their offsets. A key that is compared by reference (an `ImmutableArray<T>`, an `ImmutableList<T>`, a class) is `VER101`.
 - A lambda in a query is a single expression that only reads. See [Quantifiers](contracts.md#quantifiers).
+
+### Sorting
+
+```csharp
+public static ImmutableList<Entry> Statement(ImmutableList<Entry> lines)
+{
+    Spec.Ensures<ImmutableList<Entry>>(r => r.Count < 2 || r[0].Date <= r[1].Date, "Oldest first.");
+    Spec.Ensures<ImmutableList<Entry>>(
+        r => Spec.Sum(0, r.Count, k => (decimal)r[k].Units) == Spec.Sum(0, lines.Count, k => (decimal)lines[k].Units),
+        "Sorting changes no total.");
+    return lines.OrderBy(l => l.Date).ThenBy(l => l.Id).ToImmutableList();
+}
+```
+
+The prover knows that a sorted sequence holds the same items as its source, that it is in order, and that items with equal keys keep the order they had.
+
+- **Keys.** A key is a whole number (`Int128` included), a `decimal`, a `DateOnly`, `DateTime`, `DateTimeOffset`, `TimeOnly` or `TimeSpan`, a `char`, a `bool` or an enum. A `double` is refused, because NaN has no place in the order of `<`.
+- **Text** needs `StringComparer.Ordinal`: `OrderBy(l => l.Code, StringComparer.Ordinal)`. Without it, .NET sorts by the language of the machine, so it is refused. No other comparer is modelled.
+- **Totals.** A sum or a count over the whole of a sorted list is the one over the list it was sorted from, when that list was sorted and nothing else. Sort first, then filter or convert.
+- **`ThenBy`** follows the `OrderBy` in the same expression.
+- **Inside a lambda** a sort is `VER101`. Sort before the query.
 
 ## Dictionaries and sets
 

@@ -929,9 +929,8 @@ internal static class Z3SolverRunner
             return parts[1];
         }
 
-        if (parts.Count >= 2 && parts[0].StartsWith("mk-Dt_", StringComparison.Ordinal))
+        if (parts.Count >= 2 && BuiltTypeName(parts[0]) is { } typeName)
         {
-            var typeName = parts[0].Substring("mk-Dt_".Length);
             var formattedArgs = new List<string>(parts.Count - 1);
             for (var k = 1; k < parts.Count; k++)
             {
@@ -941,6 +940,16 @@ internal static class Z3SolverRunner
         }
 
         return raw;
+    }
+
+    /// <summary>The type a constructor of the model builds (<c>mk-Dt_Name_1</c>, or <c>case_Dt_Name_1_Dt_Family_2</c> of a closed family), or null.</summary>
+    private static string? BuiltTypeName(string constructor)
+    {
+        const string built = "mk-Dt_", ofFamily = "case_Dt_";
+        if (constructor.StartsWith(built, StringComparison.Ordinal)) return constructor.Substring(built.Length);
+        if (!constructor.StartsWith(ofFamily, StringComparison.Ordinal)) return null;
+        var family = constructor.LastIndexOf("_Dt_", StringComparison.Ordinal);
+        return family > ofFamily.Length ? constructor.Substring(ofFamily.Length, family - ofFamily.Length) : null;
     }
 
     private sealed class WorkerPool

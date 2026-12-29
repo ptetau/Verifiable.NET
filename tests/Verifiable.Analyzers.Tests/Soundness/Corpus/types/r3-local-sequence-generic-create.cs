@@ -1,5 +1,6 @@
 // One<T>() builds its list from default(T); at T = R3GSPos that item's Value is 0, which breaks IsValid, so reading it back must not assume it.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.R3GenericSeq.Read()
 using System.Collections.Immutable;
 using Verifiable.Contracts;

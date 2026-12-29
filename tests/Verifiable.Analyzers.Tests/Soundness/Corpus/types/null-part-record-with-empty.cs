@@ -2,6 +2,7 @@
 // Pair<Square> came out of the copy as a Pair<Square> whose parts nobody checked. Read assumed a square in B. Boom was
 // proved, and throws NullReferenceException.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.NreApp.Boom()
 using Verifiable.Contracts;
 

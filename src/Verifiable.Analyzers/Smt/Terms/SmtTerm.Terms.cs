@@ -204,6 +204,33 @@ internal sealed partial class SmtTerm
         /// <summary>A call of a function the prover declared itself, as <c>(f a b)</c>. The caller states the result sort.</summary>
         public static SmtTerm Call(string function, SmtSort result, params SmtTerm[] args) => Apply(NotNull(function, nameof(function)), NotNull(result, nameof(result)), Checked(args));
 
+        /// <summary><c>(declare-fun f (A B) R)</c>: a function of which nothing is known. A sort is the text of a sort.</summary>
+        public static SmtTerm DeclareFun(string function, IEnumerable<string> parameterSorts, string resultSort)
+        {
+            var parameters = new SmtTerm(SmtSort.Bool, SmtTermKind.List, string.Empty,
+                args: NotNull(parameterSorts, nameof(parameterSorts)).Select(s => SmtTerm.Raw(NotNull(s, "a parameter sort"), SmtSort.Bool)).ToArray());
+            return Apply("declare-fun", SmtSort.Bool, SmtTerm.Raw(NotNull(function, nameof(function)), SmtSort.Bool), parameters, SmtTerm.Raw(NotNull(resultSort, nameof(resultSort)), SmtSort.Bool));
+        }
+
+        /// <summary><c>(define-fun f ((x A)) R body)</c>: a name for <paramref name="body"/>. A sort is the text of a sort.</summary>
+        public static SmtTerm DefineFun(string function, IEnumerable<(string Name, string Sort)> parameters, string resultSort, SmtTerm body) =>
+            Apply("define-fun", SmtSort.Bool, SmtTerm.Raw(NotNull(function, nameof(function)), SmtSort.Bool), Binders(parameters),
+                SmtTerm.Raw(NotNull(resultSort, nameof(resultSort)), SmtSort.Bool), NotNull(body, nameof(body)));
+
+        /// <summary><c>(declare-datatype S ((c (slot A)) (d)))</c>: a sort whose values are what its constructors build. A sort is the text of a sort.</summary>
+        public static SmtTerm DeclareDatatype(string sort, IEnumerable<(string Constructor, IEnumerable<(string Name, string Sort)> Slots)> constructors) =>
+            Apply("declare-datatype", SmtSort.Bool, SmtTerm.Raw(NotNull(sort, nameof(sort)), SmtSort.Bool),
+                new SmtTerm(SmtSort.Bool, SmtTermKind.List, string.Empty,
+                    args: NotNull(constructors, nameof(constructors)).Select(c => Apply(NotNull(c.Constructor, "a constructor"), SmtSort.Bool, Binders(c.Slots).Args.ToArray())).ToArray()));
+
+        /// <summary><c>((_ is c) x)</c>: whether the constructor <paramref name="constructor"/> built the value.</summary>
+        public static SmtTerm IsBuiltBy(string constructor, SmtTerm term) =>
+            Apply("(_ is " + NotNull(constructor, nameof(constructor)) + ")", SmtSort.Bool, Checked([term]));
+
+        /// <summary>The value <paramref name="constructor"/> builds: <c>(c a b)</c>, or <c>c</c> when it takes nothing.</summary>
+        public static SmtTerm Built(string constructor, SmtSort sort, params SmtTerm[] args) =>
+            NotNull(args, nameof(args)).Length == 0 ? Var(constructor, sort) : Call(constructor, sort, args);
+
         /// <summary><c>(assert formula)</c>: a premise.</summary>
         public static SmtTerm Assert(SmtTerm formula) => Apply("assert", SmtSort.Bool, Of("assert", SmtSort.Bool, formula));
 
@@ -216,12 +243,16 @@ internal sealed partial class SmtTerm
             Apply("!", SmtSort.Bool, Of("!", SmtSort.Bool, formula)[0], SmtTerm.Raw(":pattern", SmtSort.Bool), Apply(NotNull(trigger, nameof(trigger)), SmtSort.Bool));
 
         /// <summary><c>(forall ((x Sort) ...) body)</c>. A sort is the text of a sort.</summary>
-        public static SmtTerm Forall(IEnumerable<(string Name, string Sort)> binders, SmtTerm body)
-        {
-            var list = new SmtTerm(SmtSort.Bool, SmtTermKind.List, string.Empty,
+        public static SmtTerm Forall(IEnumerable<(string Name, string Sort)> binders, SmtTerm body) =>
+            Apply("forall", SmtSort.Bool, Binders(binders), Of("forall", SmtSort.Bool, body)[0]);
+
+        /// <summary><c>(lambda ((x Int)) body)</c>: the array whose item at each index <paramref name="index"/> is <paramref name="body"/>.</summary>
+        public static SmtTerm ArrayOf(string index, SmtTerm body) =>
+            Apply("lambda", SmtSort.Array(SmtSort.Int, NotNull(body, nameof(body)).Sort), Binders([(index, "Int")]), body);
+
+        private static SmtTerm Binders(IEnumerable<(string Name, string Sort)> binders) =>
+            new(SmtSort.Bool, SmtTermKind.List, string.Empty,
                 args: NotNull(binders, nameof(binders)).Select(b => Apply(NotNull(b.Name, "a binder name"), SmtSort.Bool, SmtTerm.Raw(NotNull(b.Sort, "a binder sort"), SmtSort.Bool))).ToArray());
-            return Apply("forall", SmtSort.Bool, list, Of("forall", SmtSort.Bool, body)[0]);
-        }
 
         private static SmtTerm[] Checked(SmtTerm[] terms)
         {

@@ -1,5 +1,6 @@
 // MakeNew<T>() returns new T(); at T = R3GNStatus that is 0, which is not a declared member of the closed enum.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.R3GenNew.Use()
 using Verifiable.Contracts;
 

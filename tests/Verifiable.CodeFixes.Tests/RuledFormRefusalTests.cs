@@ -100,10 +100,10 @@ public class RuledFormRefusalTests
     public async Task NamedArguments_OnAConstructedGeneric_TakeTheNewNames()
     {
         var text = await AssertFixKeeps(One(
-            "[Verifiable] public readonly record struct A<T>(T Item, int Count) { [Invariant(\"Some.\")] public bool Ok() => Count >= 0; }",
-            "o.Add(new A<int>(Item: 1, Count: 2)); o.Add(new A<string>(Count: 3, Item: \"x\"));")).ConfigureAwait(true);
+            "public record U(int N); public sealed record V(int N) : U(N); [Verifiable] public readonly record struct A<T>(T Item, int Count) where T : U { [Invariant(\"Some.\")] public bool Ok() => Count >= 0; }",
+            "o.Add(new A<U>(Item: new U(1), Count: 2)); o.Add(new A<V>(Count: 3, Item: new V(1)));")).ConfigureAwait(true);
 
-        Assert.Contains("new A<int>(item: 1, count: 2)", text, StringComparison.Ordinal);
+        Assert.Contains("new A<U>(item: new U(1), count: 2)", text, StringComparison.Ordinal);
     }
 
     [Fact]

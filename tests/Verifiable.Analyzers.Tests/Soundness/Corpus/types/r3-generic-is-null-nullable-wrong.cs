@@ -1,5 +1,6 @@
 // A generic null test expanded for int? sees a null int? as null: a caller that claims it never is must be refuted.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.GenericIsNullNullableWrong.OfNullable(null)
 using Verifiable.Contracts;
 

@@ -63,7 +63,8 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>
     /// Quantified "every element is valid" assumptions for sequences that entered from outside. They are kept out of
     /// the shared assertions (a quantifier there makes every premise check harder) and added only to the proofs of
-    /// element-validity obligations, which are the only ones that need them.
+    /// element-validity obligations and of the checks inside a quantifier's lambda, where an element read has no fact of
+    /// its own.
     /// </summary>
     private readonly List<(string Term, string Assertion)> _deferredSequenceAssumptions = new();
 
@@ -113,7 +114,8 @@ internal sealed partial class CfgSsaLowerer
             return HasValidityRule(named.TypeArguments[0], visited);
         }
 
-        return _types.TryGetComposite(type, out var comp) && comp!.Fields.Any(f => HasOwnFact(f, out _) || HasValidityRule(f.Type, visited));
+        return _types.TryGetComposite(type, out var comp) && comp!.Fields.Any(f => HasOwnFact(f, out _) || HasValidityRule(f.Type, visited)) ||
+               _types.CasesOf(type).Any(c => HasValidityRule(c.Symbol, visited));
     }
 
     /// <summary>
@@ -238,9 +240,17 @@ internal sealed partial class CfgSsaLowerer
             $"(forall (({binder} {binderSort})) (=> {inRange} {body}))",
             reason);
 
-        if (_obligations.Count != obligationCount)
+        AddDeferredSequenceFacts(obligationCount);
+    }
+
+    /// <summary>
+    /// Gives each obligation from <paramref name="first"/> on the "every element is valid" facts of the sequences it names.
+    /// </summary>
+    private void AddDeferredSequenceFacts(int first)
+    {
+        for (var i = first; i < _obligations.Count; i++)
         {
-            var added = _obligations[_obligations.Count - 1];
+            var added = _obligations[i];
             var extra = _deferredSequenceAssumptions
                 .Where(d => added.ScriptPreamble.Contains(d.Term, StringComparison.Ordinal) ||
                             added.GoalTerm.Contains(d.Term, StringComparison.Ordinal))
@@ -248,7 +258,7 @@ internal sealed partial class CfgSsaLowerer
                 .ToList();
             if (extra.Count > 0)
             {
-                _obligations[_obligations.Count - 1] = added with { ScriptPreamble = added.ScriptPreamble + "\n" + string.Join("\n", extra) };
+                _obligations[i] = added with { ScriptPreamble = added.ScriptPreamble + "\n" + string.Join("\n", extra) };
             }
         }
     }
@@ -267,13 +277,17 @@ internal sealed partial class CfgSsaLowerer
         return true;
     }
 
+    /// <summary>A collection type that the nullable annotations say is not null.</summary>
+    private bool IsNotNullCollection(ITypeSymbol type) =>
+        type.NullableAnnotation == NullableAnnotation.NotAnnotated && TryGetCollectionCount(type, out _);
+
     /// <summary>
     /// Mirror of the element assumptions: every element of a sequence that enters from outside (parameter, call
     /// result, field) is valid. Emitted as one quantified assertion, so that the same fact can be proved on exit.
     /// </summary>
     private void EmitSequenceElementAssumptions(SmtTypedTerm seq, int seqId, ITypeSymbol elemType, string? guardCond, Location loc)
     {
-        if (!(HasValidityRule(elemType) || IsAnnotatedNonNullReference(elemType))) return;
+        if (!(HasValidityRule(elemType) || IsAnnotatedNonNullReference(elemType) || IsNotNullCollection(elemType))) return;
         var idx = $"__ver_va_{++_quantifierCounter}";
         var inRange = $"(and (>= {idx} 0) (< {idx} (seq_count_{seqId} {seq.Term})))";
         EmitQuantifiedAssumptions(seq, idx, "Int",

@@ -46,5 +46,8 @@ Everything else on a page, and the one-line summaries below, is an explanation w
 | [0014](0014-build-time-budget.md) | Sample builds may get up to 10% slower for stronger checks. | Applies to all work |
 | [0015](0015-fix-the-root.md) | Issues name a root problem, and a fix closes the whole category. | Applies to all work |
 | [0016](0016-an-unsure-proof-stops-the-build.md) | A proof that may be empty (`VER106`) stops the build. | Yes |
+| [0017](0017-csharp-added-to-the-subset.md) | Ten more kinds of C# join the subset. Comparing text without regard to case does not. | Partly |
+| [0018](0018-promised-proofs.md) | Nine common business rules always prove, or the version is not released. | Partly |
+| [0019](0019-types-say-what-they-hold.md) | In verified code, a type says what it holds: no `object`, no unlimited `T`, and interfaces only when every implementer is proved. | Partly |
 
 Choices about how one stretch of work is run (how many agents, what goes first, who merges) are not here. They end with that work.

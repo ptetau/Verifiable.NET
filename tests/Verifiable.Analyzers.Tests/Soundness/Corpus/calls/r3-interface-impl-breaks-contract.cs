@@ -1,5 +1,6 @@
 // A [Verifiable] struct implements a contracted interface method and breaks its promise; callers through the interface trust the promise.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.IfaceImpl.Call(new Corpus.Calls.BadNext())
 using Verifiable.Contracts;
 

@@ -2,6 +2,7 @@
 // is the same object (C# only warns, CS8620, and `!` silences it), but a method that takes the second type assumes the
 // part it says is not null is not. BoxSeven and First were proved to read it: each throws NullReferenceException.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.NnnApp.Boxed(0)
 // @witness: Corpus.Calls.NnnApp.Listed(0)
 using System.Collections.Immutable;

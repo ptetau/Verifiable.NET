@@ -121,7 +121,7 @@ public readonly record struct Pair(int Left, int Right)
 
 A `void` method's `Spec.Ensures(condition)` is checked where the method ends.
 
-**Iterators take preconditions only.** A method with `yield return` or `yield break` may have `Spec.Requires`, and its body is checked (division, overflow, callee preconditions). A `Spec.Ensures` or `Spec.EnsuresWhen` on it is `VER101`: it would be about the sequence the iterator yields, which the prover does not build. Return an `ImmutableArray<T>` built in the method instead.
+**Iterators are refused.** A method with `yield return` or `yield break` gives an `IEnumerable<T>`, which does not [say what it holds](generics.md#a-type-says-what-it-holds) (`VER006`). Return an `ImmutableArray<T>` built in the method instead.
 
 ## Conditional contracts
 
@@ -215,6 +215,29 @@ public static class Orders
 | Virtual members | A call through an unsealed virtual member, or a read of an unsealed virtual property, is refused. See [virtual members](../reference/language.md#virtual-and-interface-members). |
 | Specification-only helpers | Mark them `[Ghost]`. A `[Ghost]` function that returns a value may be called only inside a contract. A `[Ghost]` `static void` method is a [lemma](totals-and-lemmas.md#lemmas). |
 | Cost | Each argument of an expanded helper is named once, so nested helpers such as `H2(a, b) => H1(H1(b, a), H1(a, b))` grow linearly, not exponentially. |
+
+### Methods with a longer body
+
+A contract can also name a checked method that cannot be expanded, such as one with a loop:
+
+```csharp
+public static decimal Fee(ImmutableList<Line> lines)
+{
+    Spec.Ensures<decimal>(r => r == (Total(lines) > 10m ? 5m : 0m), "Five when the total is over ten.");
+    return Total(lines) > 10m ? 5m : 0m;
+}
+```
+
+The prover takes `Total(lines)` in the contract as the same value that a call `Total(lines)` in the code gives. That is all it knows from the contract alone. To use what `Total` itself promises, call it in the code with the same arguments, as `Fee` does.
+
+This is safe only when the method gives the same result each time for values the prover takes as equal. So:
+
+- The method is `[Verifiable]`, in the same project, not generic and not virtual.
+- Its result is a whole number, `decimal`, `bool`, `char`, `enum`, `DateOnly` or `string`.
+- What it reads is made of those, `ImmutableArray<T>`, `ImmutableList<T>`, and sealed records or structs whose fields never change.
+- Neither it nor a method it calls uses a floating-point number, a static field, `ToString()`, or `==` on two lists or records.
+
+Anything else is refused (`VER101`), and the message says why.
 
 A helper in another assembly is expanded only when that assembly exported its body. See [Cross-assembly contracts](cross-assembly.md).
 

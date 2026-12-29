@@ -58,7 +58,7 @@ The measure is read at the top of the body. So a pass after which the loop condi
 
 - **First in the body.** `Spec.LoopInvariant` and `Spec.Decreases` are the first statements of the loop body, before any other statement. They are checked where the loop is entered and at the top of every pass, so one written further down would not mean what it says. That is `VER101`.
 - **Every `while`, `do` and `for` loop needs a `Spec.Decreases`.** Without it nothing shows the loop ends, and a proof about what follows it would hold without ever being used. That is `VER101`.
-- **A `while`, `do` or `foreach` body with neither call is `VER005`.**
+- **A `while` or `do` body with neither call is `VER005`.** A `foreach` needs neither.
 - **Loops can be nested.** Each loop has its own invariant and measure. An inner loop runs all its passes on every pass of the outer one.
 - **Values the loop carries round keep their type's rules.** A local assigned in the body is checked against its type's rules on entry and after every pass. See [where type rules are assumed](contracts.md#where-type-rules-are-assumed-and-checked).
 
@@ -92,7 +92,9 @@ To state that the loop computes an exact total, use `Spec.Sum`. See [Totals and 
 
 ## `foreach`
 
-A `foreach` over a finite collection ends on its own and needs no `Spec.Decreases`. It still needs a `Spec.LoopInvariant`.
+A `foreach` over a finite collection ends on its own and needs no `Spec.Decreases`. It needs a `Spec.LoopInvariant` only when a proof depends on what the loop worked out.
+
+Here nothing does, so there is no invariant:
 
 ```csharp
 [Verifiable]
@@ -105,7 +107,6 @@ public static class Flags
         var found = false;
         foreach (var x in xs)
         {
-            Spec.LoopInvariant(x >= -100 && x <= 100, "Each item keeps the bound from the precondition.");
             if (x < 0) found = true;
         }
         return found;
@@ -113,6 +114,7 @@ public static class Flags
 }
 ```
 
+- Without an invariant, the prover knows nothing about a local that the loop changes, beyond its type's rules. To prove something about it after the loop, such as a bound on a total, say so in a `Spec.LoopInvariant`.
 - `foreach` over an `ImmutableArray<T>` or `ImmutableList<T>` hands out the items of the sequence. Facts about them from `Spec.Requires` (for example `xs.All(...)`) hold for each item.
 - The loop does not know which item it is on. Use an indexed `for` or `while` loop when the proof needs the position.
 - A collection that may be null (`ImmutableList<int>?`) must be checked first, since `foreach` over null throws.

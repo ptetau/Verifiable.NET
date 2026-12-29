@@ -84,6 +84,9 @@ This link is used for terms that read the sequence only at the index (`xs[k]`, `
 | One step: from `total == Spec.Sum(0, i, ...)` to `total + term(i) == Spec.Sum(0, i + 1, ...)` | Yes. This is what a loop needs. |
 | An empty range is `0`; a range of one term is that term | Yes. |
 | A short constant range (bounds are constants at most 64 apart) | Yes, computed completely. |
+| The sum over a list built in the method from up to 16 known items (`[a, b]`, `.Add(a).Add(b)`) | Yes, computed completely. An entry of known lines that adds up to zero proves. |
+| A LINQ count is a sum of ones: `xs.Count(x => p(x)) == Spec.Sum(0, xs.Count, k => p(xs[k]) ? 1 : 0)` | Yes, when both write the condition the same way. Not under `[CheckedArithmetic]`. |
+| A total for each of several things: from `total == Spec.Sum(..., k => xs[k].Account == account ? ... : 0)` for one account to `Spec.ForAll(0, n, a => balances[a] == Spec.Sum(..., k => xs[k].Account == a ? ... : 0))` for all | Yes, when both write the term the same way. |
 | A wrong total | Refuted with a `VER102` counterexample. |
 | The step at the start of the range: `sum(s, e) = term(s) + sum(s + 1, e)` for `s < e` | Yes, for exact sums (below). A loop that counts down needs it. |
 | The split law: `a <= b <= c` implies `sum(a, c) == sum(a, b) + sum(b, c)` | Yes, for exact sums, for each two sums of the same term used in the method that share an end point. |
@@ -188,7 +191,7 @@ How a lemma works:
 - **Verified code calls it as a statement.** The call must meet its preconditions (`VER102` otherwise). After the call the lemma's postconditions are assumed, on that path only.
 - **It costs nothing at run time.** `[Conditional("VERIFIABLE_SPEC")]` makes the compiler remove each call, with the evaluation of its arguments. So an argument that changes state (`Lemma(i++)`, `Lemma(i ??= 1)`, a call of a `void`, `[Unverifiable]` or `[Effects]` method) is `VER101`: do that before the call.
 - A lemma may call other lemmas, and is checked for termination like any recursive method.
-- A lemma may be generic. It is proved once for every type argument, and assumed at each call for the call's type arguments.
+- A lemma may be generic, with type parameters [limited to a class or record](generics.md#a-type-says-what-it-holds). It is proved once for every type argument, and assumed at each call for the call's type arguments.
 - A lemma whose preconditions can never hold is `VER105`.
 
 What is refused (`VER006`):

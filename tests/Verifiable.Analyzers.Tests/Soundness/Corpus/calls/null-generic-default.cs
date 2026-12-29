@@ -2,6 +2,7 @@
 // reference type. Get<T> gave `default!` as a T, and Empty<T> stored it in a Box<T>: each was proved, and each call
 // below throws NullReferenceException.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.NgdApp.Size(Corpus.Calls.NgdApp.Get<System.Collections.Immutable.ImmutableList<int>>())
 // @witness: Corpus.Calls.NgdApp.Boxed()
 using System.Collections.Immutable;

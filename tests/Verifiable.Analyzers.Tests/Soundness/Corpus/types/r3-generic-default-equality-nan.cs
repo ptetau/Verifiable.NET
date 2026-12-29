@@ -1,6 +1,7 @@
 // EqualityComparer<T>.Default.Equals runs the type argument's Equals, which for double says NaN equals NaN, unlike ==
 // (.NET 8 to 11). A generic comparison expanded for double that claims to agree with == must be refuted (#228).
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.GenericDefaultEqualityNaN.SameAsOperator(double.NaN)
 using System.Collections.Generic;
 using Verifiable.Contracts;

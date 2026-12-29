@@ -1,5 +1,6 @@
 // An IImmutableList<int> can be any implementation, not only ImmutableList<int>; this one returns a new value on every read.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.R3OpenImmList.Twice(new Corpus.Types.R3FlakyImmList())
 using System;
 using System.Collections;

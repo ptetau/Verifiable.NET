@@ -472,7 +472,7 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
         return _types.TryGetComposite(type, out var comp) && comp is not null &&
-               comp.Fields.Any(f => ContainsDateTimeOffset(f.Type, seen));
+               (comp.Fields.Any(f => ContainsDateTimeOffset(f.Type, seen)) || comp.Cases.Any(c => ContainsDateTimeOffset(c.Symbol, seen)));
     }
 
     /// <summary>

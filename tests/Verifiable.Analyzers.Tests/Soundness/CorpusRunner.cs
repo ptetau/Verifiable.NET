@@ -90,6 +90,16 @@ internal static class CorpusRunner
             return new CorpusReport(diagnostics, fatal.Select(f => $"{program.RelativePath}: {f}").ToList(), false, [], [], []);
         }
 
+        if (program.SetsOpenTypesAside)
+        {
+            var all = diagnostics;
+            diagnostics = [.. all.Where(d => !d.IsOpenType)];
+            if (diagnostics.Length == all.Length)
+            {
+                fatal.Add("No type here is refused for not saying what it holds. Remove `// @open-types: set aside`.");
+            }
+        }
+
         foreach (var d in diagnostics)
         {
             if (d.Level == DiagnosticSeverity.Error && d.Id.StartsWith("CS", StringComparison.Ordinal))

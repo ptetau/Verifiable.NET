@@ -1,5 +1,6 @@
 // A generic method's result is not assumed to keep T's rules, so a caller that needs them tests the value first.
 // @expect: proved
+// @open-types: set aside
 using Verifiable.Contracts;
 
 namespace Corpus.Types;

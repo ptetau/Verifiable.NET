@@ -306,7 +306,9 @@ internal sealed partial class CfgSsaLowerer
         if (!query.HasFilter)
         {
             var items = $"(lambda (({k} Int)) {_translator.ConvertTo(query.ElementAt(k), elemType!).Term})";
-            return KnowElements(query, BindSsaValue("query", new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, items, query.CountTerm, isImmArr, identity: identity), resultType)));
+            var made = KnowElements(query, BindSsaValue("query", new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, items, query.CountTerm, isImmArr, identity: identity), resultType)));
+            RememberSorted(queryOp, query, made, seqId);
+            return made;
         }
 
         if (_inQuantifierDepth > 0 || _inSpecQuantifierDepth > 0 || _assertionBinders.Count > 0)
@@ -314,7 +316,25 @@ internal sealed partial class CfgSsaLowerer
             throw new ContractLoweringException($"{what} inside a quantified lambda is not modelled; compute it before the query.");
         }
 
-        // The count: the same value as the query's Count() (one constant per query, see the LINQ Count).
+        var cnt = FilteredCount(query, loc);
+        var eSort = _types.GetSort(elemType!);
+        // Its items are its source's, at the same place in it, and the call that filters them was handed the source with
+        // their parts checked (#409).
+        var arr = NewTermName("queryItems", Origin.CheckedCode);
+        _decls.Add($"(declare-const {arr} (Array Int {eSort}))");
+        var i = $"__ver_mat_{++_quantifierCounter}";
+        string Match(string idx) => CombineAnd($"(and (>= {idx} 0) (< {idx} {query.CountTerm}))", query.FilterAt(idx));
+        string Item(string idx) => _translator.ConvertTo(query.ElementAt(idx), elemType!).Term;
+        AssumeModelled($"(forall (({k} Int)) (=> (and (>= {k} 0) (< {k} {cnt})) (exists (({i} Int)) (and {Match(i)} (= (select {arr} {k}) {Item(i)})))))",
+            PremiseKind.CollectionAxiom, "every item of a filtered query comes from its source", loc);
+        AssumeModelled($"(forall (({i} Int)) (=> {Match(i)} (exists (({k} Int)) (and (>= {k} 0) (< {k} {cnt}) (= (select {arr} {k}) {Item(i)})))))",
+            PremiseKind.CollectionAxiom, "every item that passes the filter is in the result", loc);
+        return KnowElements(query, BindSsaValue("query", new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, arr, cnt, isImmArr, identity: identity), resultType)));
+    }
+
+    /// <summary>How many items pass the filter of <paramref name="query"/>: the same value as its <c>Count()</c> (one constant per query, see the LINQ Count).</summary>
+    private string FilteredCount(SequencePipeline query, Location loc)
+    {
         const string canonIdx = "__ver_cnt_i";
         var inRangeCanon = $"(and (>= {canonIdx} 0) (< {canonIdx} {query.CountTerm}))";
         var filterCanon = query.FilterAt(canonIdx);
@@ -329,19 +349,7 @@ internal sealed partial class CfgSsaLowerer
             AssumeModelled($"(= (= {cnt} {query.CountTerm}) (forall (({canonIdx} Int)) (=> {inRangeCanon} {filterCanon})))", PremiseKind.LinqCountAxiom, "Count == Length iff all elements match", loc);
         }
 
-        var eSort = _types.GetSort(elemType!);
-        // Its items are its source's, at the same place in it, and the call that filters them was handed the source with
-        // their parts checked (#409).
-        var arr = NewTermName("queryItems", Origin.CheckedCode);
-        _decls.Add($"(declare-const {arr} (Array Int {eSort}))");
-        var i = $"__ver_mat_{++_quantifierCounter}";
-        string Match(string idx) => CombineAnd($"(and (>= {idx} 0) (< {idx} {query.CountTerm}))", query.FilterAt(idx));
-        string Item(string idx) => _translator.ConvertTo(query.ElementAt(idx), elemType!).Term;
-        AssumeModelled($"(forall (({k} Int)) (=> (and (>= {k} 0) (< {k} {cnt})) (exists (({i} Int)) (and {Match(i)} (= (select {arr} {k}) {Item(i)})))))",
-            PremiseKind.CollectionAxiom, "every item of a filtered query comes from its source", loc);
-        AssumeModelled($"(forall (({i} Int)) (=> {Match(i)} (exists (({k} Int)) (and (>= {k} 0) (< {k} {cnt}) (= (select {arr} {k}) {Item(i)})))))",
-            PremiseKind.CollectionAxiom, "every item that passes the filter is in the result", loc);
-        return KnowElements(query, BindSsaValue("query", new SmtTypedTerm(_types.BuildSequenceTerm(seqSort, arr, cnt, isImmArr, identity: identity), resultType)));
+        return cnt;
     }
 
     /// <summary>

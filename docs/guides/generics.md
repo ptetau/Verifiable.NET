@@ -1,22 +1,44 @@
 # Generics
 
-Generic code is proved once, for every type argument. So the prover refuses anything whose meaning depends on which type `T` turns out to be.
+Generic code is proved once, for every type argument. So a type parameter must say what it can be, and the prover refuses anything whose meaning depends on which type `T` turns out to be.
+
+## A type says what it holds
+
+In verified code, the type of a value names what the value is. These types do not, so a parameter, a result, a field, a property, a local, a type argument or a tuple element that has one is refused (`VER006`):
+
+| Refused | Write instead |
+| --- | --- |
+| `object`, `dynamic`, `ValueType`, `Enum`, `Delegate` | The type itself. Where a value is one of several kinds, a [closed family of records](../reference/language.md#closed-families-of-records). |
+| A `T` with no limit, or limited only by `class`, `struct`, `notnull`, `unmanaged`, `new()` or an interface | `where T : Money`, with `Money` a class or record. Or the type itself. |
+| An interface, your own or one of .NET's (`IShape`, `IComparable`, `IEnumerable<int>`) | The record or struct itself, or a closed family. For a sequence, `ImmutableList<T>` or `ImmutableArray<T>`. |
+
+The reason is the same for all of them: the value could be of a type that nobody proved.
+
+These are not refused:
+
+- a list of interfaces on a type: `record struct Money(int Cents) : IComparable<Money>`;
+- members the compiler or Verifiable writes, such as a record's `Equals(object?)`;
+- an `object` that nobody wrote (`"#" + 5`), or that is the argument of a .NET method that takes one (`a.Equals((object)b)`);
+- a lambda's parameter that LINQ gives an interface type (`GroupBy(...).Any(g => g.Count() > 1)`);
+- `(Payment)(object)cash`, where `Payment` is a closed family and `cash` one of its cases;
+- code that is not marked `[Verifiable]`. A generic record that only holds its values can stay unmarked, and verified code can use an `Interval<int>`.
 
 ## What works
 
 A generic helper, or a member of a generic type, is expanded for the type arguments of the call:
 
 ```csharp
+public record Unit(string Name);
 public readonly record struct Interval<T>(T Low, T High);
 
 [Verifiable]
 public static class Intervals
 {
-    static Interval<T> Swap<T>(Interval<T> x) => new(x.High, x.Low);
+    static Interval<T> Swap<T>(Interval<T> x) where T : Unit => new(x.High, x.Low);
 
-    public static Interval<int> Flip(Interval<int> x)
+    public static Interval<Unit> Flip(Interval<Unit> x)
     {
-        Spec.Ensures<Interval<int>>(r => r.Low == x.High && r.High == x.Low, "The ends are swapped.");
+        Spec.Ensures<Interval<Unit>>(r => r.Low == x.High && r.High == x.Low, "The ends are swapped.");
         return Swap(x);
     }
 }
@@ -76,25 +98,19 @@ The interface's own static members that are not `virtual` or `abstract` are call
 
 `a is null`, `a is not null` and `a ?? b` on a value of `T` are modelled.
 
-- Expanded at a call, they mean what they mean for the type argument: never null for `int` or a record struct, null exactly when it is for `string`, `int?` or a record class.
-- Proved for every `T`, the test is a fact nothing is known about, except that it is false under `where T : struct` or `where T : unmanaged`. So `IsNull<T>(a)` with `Spec.Ensures<bool>(r => !r)` is refuted (`IsNull<string>(null)` is true), and nothing is assumed of `default(T)`.
+- Expanded at a call, they mean what they mean for the type argument: null exactly when the value given is.
+- Proved for every `T`, the test is a fact nothing is known about, and nothing is assumed of `default(T)`.
 - Other constant patterns on `T` (`a is 0`) are still `VER101`.
 
 ### Equality through `EqualityComparer<T>.Default` and `IEquatable<T>`
 
-`EqualityComparer<T>.Default.Equals(a, b)`, and `a.Equals(b)` through `where T : IEquatable<T>`, run the `Equals` of the type argument:
+`EqualityComparer<T>.Default.Equals(a, b)`, and `a.Equals(b)` through `where T : Unit, IEquatable<T>`, run the `Equals` of the type argument:
 
 ```csharp
-internal static bool Same<T>(T a, T b) => EqualityComparer<T>.Default.Equals(a, b);
-
-public static bool NaNs(double x)
-{
-    Spec.Ensures<bool>(r => r, "Equals says NaN equals NaN.");
-    return Same(x, x);
-}
+internal static bool Same<T>(T a, T b) where T : Unit => EqualityComparer<T>.Default.Equals(a, b);
 ```
 
-- **Expanded at a call** with a type argument whose equality is modelled, it is that type's `Equals`: the integers, `bool`, `char` and enums by value, `decimal` by value whatever the scale (`1.0m` equals `1.00m`), strings ordinally, `Nullable<T>` and null equal to null, sealed records and record structs field by field. For `double`, `float` and `Half` it is `Equals`, not `==`: NaN equals NaN and `-0.0` equals `0.0`. These facts were measured on .NET 8, 9, 10 and 11.
+- **Expanded at a call** with a type argument whose equality is modelled, it is that type's `Equals`: a sealed record is compared field by field, and null equals null. A `double`, `float` or `Half` field is compared with `Equals`, not `==`: NaN equals NaN and `-0.0` equals `0.0`. These facts were measured on .NET 8, 9, 10 and 11.
 - **Proved for every `T`**, it is a relation nothing is known about, not even that `a` equals itself.
 - **`IEquatable<T>.Equals` needs its receiver not null.** On a null string or record it throws `NullReferenceException`, so `a.Equals(b)` on `T` must show `a is not null` (`VER102` otherwise).
 - **Every verified call is checked**, through any chain of generic helpers: a generic method that compares values of `T` may only be given a type argument whose equality is modelled, or a type parameter of its caller. A class compared by reference, an unsealed record (the value may be a derived record), a type with a hand-written `Equals`, or an `ImmutableArray` is `VER101` at the call.
@@ -104,6 +120,7 @@ public static bool NaNs(double x)
 
 | Code | Diagnostic | Why |
 | --- | --- | --- |
+| A value whose type is `object`, an interface or a `T` with no named limit | `VER006` | See [a type says what it holds](#a-type-says-what-it-holds). |
 | `==` or `Equals` on a record with a `T` field, while `T` is open | `VER101` | A `T` may be a class whose `Equals` is anything, even false for itself. Use `EqualityComparer<T>.Default` in an internal helper (above). |
 | `EqualityComparer<T>.Default.Equals` or `IEquatable<T>.Equals` on `T` in a method other assemblies can call, or given a type argument whose equality is not modelled | `VER101` | See [equality](#equality-through-equalitycomparertdefault-and-iequatablet). |
 | Any other `EqualityComparer<T>` than `Default` | `VER006` | It may be a custom comparer. |
@@ -121,7 +138,6 @@ The result of a generic method is **not** assumed to keep the rules of its type 
 
 - The method was checked against `T`, which has no rules, and `default(T)` or `new T()` may have made the value.
 - So `MakeDefault<PosInt>().Value > 0` is not proved.
-- A `T` that is a closed enum is not assumed to be a declared member.
 - The method's own postconditions still hold.
 
 This applies only where a value of `T` can be stored. A generic type none of whose stored fields depends on a type parameter (the unit of a `Quantity<TUnit>(decimal Value)`) keeps all its rules, as the generic code was checked against them.

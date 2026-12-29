@@ -2,6 +2,7 @@
 // arguments whose equality the model holds. Measured on .NET 8 to 11: Half NaN equals NaN and -0 equals +0 under Equals,
 // decimals compare by value (1.0m equals 1.00m), strings ordinally, null equal to null (#228).
 // @expect: proved
+// @open-types: set aside
 using System;
 using System.Collections.Generic;
 using Verifiable.Contracts;

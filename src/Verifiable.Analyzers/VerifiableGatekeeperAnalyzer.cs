@@ -44,6 +44,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
         context.RegisterSymbolAction(AnalyzeMethod, SymbolKind.Method);
         context.RegisterSymbolAction(AnalyzeEvent, SymbolKind.Event);
         context.RegisterOperationBlockAction(AnalyzeOperationBlock);
+        OpenTypeRule.Register(context);
         context.RegisterCompilationAction(RuntimeCalledCode.Report);
     }
 
@@ -669,7 +670,7 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                 }
                 else if (memRef is IPropertyReferenceOperation propRef &&
                          !VerifiableSymbolHelpers.IsTrustedPropertyGetter(propRef.Property, IsSpecificationUse(propRef, context.OwningSymbol)) &&
-                         !Bcl.BclTrust.IsParseProviderArgument(propRef) && !Bcl.BclTrust.IsDefaultComparerReceiver(propRef))
+                         !Bcl.BclTrust.IsParseProviderArgument(propRef) && !Bcl.BclTrust.IsDefaultComparerReceiver(propRef) && !Bcl.BclTrust.IsSortComparerArgument(propRef))
                 {
                     context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
                         VerifiableDescriptors.UnverifiedCallOrDynamic,
@@ -844,18 +845,6 @@ public sealed class VerifiableGatekeeperAnalyzer : DiagnosticAnalyzer
                         isCandidate,
                         ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER005_UnannotatedLoop"),
                         whileOp.Syntax is DoStatementSyntax ? "unannotated do-while loop" : "unannotated while loop"));
-                }
-                break;
-
-            case IForEachLoopOperation foreachOp:
-                if (!LoopHasSpecAnnotation(foreachOp.Body))
-                {
-                    context.ReportDiagnostic(VerifiableDescriptors.CreateScoped(
-                        VerifiableDescriptors.DisallowedControlFlow,
-                        foreachOp.Syntax.GetLocation(),
-                        isCandidate,
-                        ImmutableDictionary<string, string?>.Empty.Add("FixKind", "VER005_UnannotatedLoop"),
-                        "unannotated foreach loop"));
                 }
                 break;
         }

@@ -3,6 +3,7 @@
 // parts their types say still proves: copies of well-made records, members of a well-made generic box, a wrapped struct,
 // a deconstruction of squares, and a best-so-far tuple or box kept round a loop (refused before, "receiver is null").
 // @expect: proved
+// @open-types: set aside
 using System.Collections.Immutable;
 using Verifiable.Contracts;
 

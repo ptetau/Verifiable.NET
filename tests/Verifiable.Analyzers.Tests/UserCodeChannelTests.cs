@@ -170,14 +170,14 @@ public partial class UserCodeChannelTests
         AnalyzerTestHarness.LibraryCompilation(source, "Unsafe330", buildProperties: null, generators: [], extraReferences: null,
                 options => options.WithAllowUnsafe(true))
             .WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()))
-            .GetAllDiagnosticsAsync();
+            .LocatedDiagnosticsAsync();
 
     private static async Task<List<Diagnostic>> CheckedProjectErrors(string source, params MetadataReference[] libraries)
     {
         var diags = await AnalyzerTestHarness.LibraryCompilation(source, "Checked330", buildProperties: null, generators: [], libraries,
                 options => options.WithOverflowChecks(true))
             .WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer()))
-            .GetAllDiagnosticsAsync().ConfigureAwait(false);
+            .LocatedDiagnosticsAsync().ConfigureAwait(false);
         return diags.Where(d => string.Equals(d.Id, "AD0001", StringComparison.Ordinal) || d.Severity == DiagnosticSeverity.Error && !string.Equals(d.Id, "VER104", StringComparison.Ordinal)).ToList();
     }
 

@@ -249,7 +249,7 @@ internal sealed partial class CfgSsaLowerer
         _nonDefaultImmutableArrays = nonDefaultImmutableArrays;
         _extensionalCollectionEquality = extensionalCollectionEquality;
         _requireNoOverflow = RequiresNoOverflow(method);
-        _types = new SmtTypeSystem(UsesBitVectors(method));
+        _types = new SmtTypeSystem(UsesBitVectors(method), compilation);
         _structure = new StructuralModel(compilation, _types);
         _translator = new ContractExpressionTranslator(compilation, _types);
         _translator.DateDecomposer = DecomposeDayNumber;
@@ -1768,26 +1768,37 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        if (_types.TryGetComposite(value.Type, out var comp) && !SmtTypeSystem.TryGetConstrainedUnderlying(value.Type, out _))
+        if (_types.TryGetComposite(value.Type, out var comp) && comp is not null && !SmtTypeSystem.TryGetConstrainedUnderlying(value.Type, out _))
         {
-            foreach (var f in comp!.Fields)
-            {
-                if (HasOwnFact(f, out var fSeqId))
-                {
-                    AddValidityObligation(
-                        "TypeInvariant",
-                        $"[NonDefault] field '{value.Type.Name}.{f.Name}'",
-                        loc,
-                        gamma,
-                        $"(not (seq_is_default_{fSeqId} ({f.AccessorName} {value.Term})))",
-                        $"Field '{f.Name}' on '{value.Type.Name}' must be an initialized ImmutableArray (not default).");
-                }
+            EmitPartObligations(value, comp, gamma, loc);
+        }
+    }
 
-                if (HasValidityRule(f.Type))
-                {
-                    EmitValueInvariantObligations(new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type), gamma, loc);
-                }
+    /// <summary>The goals of the parts of <paramref name="value"/>: of its fields, and, of a closed family, of the case it is.</summary>
+    private void EmitPartObligations(SmtTypedTerm value, SmtCompositeInfo composite, string gamma, Location loc)
+    {
+        foreach (var f in composite.Fields)
+        {
+            if (HasOwnFact(f, out var fSeqId))
+            {
+                AddValidityObligation(
+                    "TypeInvariant",
+                    $"[NonDefault] field '{value.Type.Name}.{f.Name}'",
+                    loc,
+                    gamma,
+                    $"(not (seq_is_default_{fSeqId} ({f.AccessorName} {value.Term})))",
+                    $"Field '{f.Name}' on '{value.Type.Name}' must be an initialized ImmutableArray (not default).");
             }
+
+            if (HasValidityRule(f.Type))
+            {
+                EmitValueInvariantObligations(new SmtTypedTerm($"({f.AccessorName} {value.Term})", f.Type), gamma, loc);
+            }
+        }
+
+        foreach (var c in composite.Cases.Where(c => HasValidityRule(c.Symbol)))
+        {
+            EmitValueInvariantObligations(CaseValue(value, c), CombineAnd(gamma, CaseTest(value, c)), loc);
         }
     }
 
@@ -1971,6 +1982,7 @@ internal sealed partial class CfgSsaLowerer
         _site = outerSite;
         CheckNonNullHandOff(op, result, gamma, emitObligations);
         CheckCastKeepsParts(op, result, gamma, emitObligations);
+        CheckCaseOfAnotherAssembly(op, gamma, emitObligations);
         CheckTypeArgumentsNotNullable(op);
 
         // A value read from outside the method's own arithmetic is a real C# value of its type. The Math intrinsics
@@ -2119,6 +2131,9 @@ internal sealed partial class CfgSsaLowerer
             case IBinaryOperation bin:
                 return LowerBinary(bin, gamma, env, emitObligations, inlineDepth);
 
+            case IInterpolatedStringOperation text:
+                return LowerInterpolatedString(text, gamma, env, emitObligations, inlineDepth);
+
             case ITupleBinaryOperation tupleBin:
                 return LowerTupleBinary(tupleBin, gamma, env, emitObligations, inlineDepth);
 
@@ -2153,6 +2168,9 @@ internal sealed partial class CfgSsaLowerer
                 // Either arm: a part is not null by the type only where it is so in both (#342).
                 uType = _translator.PartsKnownOfAll([_translator.PartsAsKnown(tTerm.Type, uType), _translator.PartsAsKnown(fTerm.Type, uType)]);
                 return new SmtTypedTerm($"(ite {cTerm.Term} {pt} {pf})", uType);
+
+            case ISwitchExpressionOperation switchExpression:
+                return LowerSwitchExpression(switchExpression, gamma, env, emitObligations, inlineDepth);
 
             case IIsPatternOperation isPat:
                 var subj = LowerExpression(isPat.Value, gamma, env, emitObligations, inlineDepth);
@@ -2574,6 +2592,8 @@ internal sealed partial class CfgSsaLowerer
         }
 
         var own = OwnTypedValue(conv, inner);
+        // `(Payment)(object)cash`: the value goes back up from its own type, which its term still has.
+        if (_types.IsProperBaseClass(own.Type, target)) return _translator.ConvertTo(own, target);
         return string.Equals(_types.GetSort(own.Type), _types.GetSort(target), StringComparison.Ordinal)
             ? new SmtTypedTerm(inner.Term, _translator.PartsAsKnown(own.Type, target))
             : null;
@@ -2661,18 +2681,7 @@ internal sealed partial class CfgSsaLowerer
                 return new SmtTypedTerm(LowerTypeTest(subject, tp.MatchedType, pattern), boolType);
 
             case IDeclarationPatternOperation dp:
-                // `is var t` (and a declaration of the subject's own nullable type) matches null; any other
-                // declaration pattern is a type test that null fails.
-                var notNull = dp.MatchesNull ? "true" : LowerTypeTest(subject, dp.MatchedType, pattern);
-                if (dp.DeclaredSymbol is ILocalSymbol locSym)
-                {
-                    var bound = !dp.MatchesNull && _types.TryGetNullableInfo(subject.Type, out _, out var oId, out var innerT) &&
-                                !_types.TryGetNullableInfo(locSym.Type, out _, out _, out _)
-                        ? new SmtTypedTerm($"(opt-val-{oId} {subject.Term})", innerT!)
-                        : subject;
-                    env.Vars[locSym] = bound;
-                }
-                return new SmtTypedTerm(notNull, boolType);
+                return new SmtTypedTerm(LowerDeclarationPattern(subject, dp, env), boolType);
 
             case IRecursivePatternOperation recPat:
                 return LowerRecursivePattern(subject, recPat, gamma, env, emitObligations, inlineDepth);
@@ -2687,6 +2696,28 @@ internal sealed partial class CfgSsaLowerer
                 // Unmodelled pattern kinds (list, slice, ITuple, ...) must never be assumed to match.
                 throw new ContractLoweringException($"Unsupported pattern '{pattern.Kind}' in '{pattern.Syntax}'.");
         }
+    }
+
+    /// <summary>The test a declaration pattern makes, with the name it declares bound to what it matched.</summary>
+    private string LowerDeclarationPattern(SmtTypedTerm subject, IDeclarationPatternOperation pattern, BlockEnv env)
+    {
+        // `is var t` (and a declaration of the subject's own nullable type) matches null; any other declaration pattern is
+        // a type test that null fails.
+        if (pattern.MatchesNull)
+        {
+            if (pattern.DeclaredSymbol is ILocalSymbol any) env.Vars[any] = subject;
+            return "true";
+        }
+
+        var test = LowerTypeTest(subject, pattern.MatchedType, pattern);
+        if (pattern.DeclaredSymbol is ILocalSymbol local)
+        {
+            env.Vars[local] = _types.TryGetNullableInfo(subject.Type, out _, out var optId, out var payload) &&
+                              !_types.TryGetNullableInfo(local.Type, out _, out _, out _)
+                ? new SmtTypedTerm($"(opt-val-{optId} {subject.Term})", payload!)
+                : AsMatchedCase(subject, pattern.MatchedType);
+        }
+        return test;
     }
 
     /// <summary>
@@ -2714,7 +2745,7 @@ internal sealed partial class CfgSsaLowerer
             }
         }
 
-        throw new ContractLoweringException($"Unsupported type pattern '{pattern.Syntax}' in specification or body.");
+        return TestCase(subject, matched, pattern);
     }
 
     /// <summary>The test that a value of the matched type itself (a type pattern of the subject's own type) is not null; a value type always matches.</summary>
@@ -2782,11 +2813,13 @@ internal sealed partial class CfgSsaLowerer
             clauses.Add(notNull);
         }
 
-        // `x is Derived { ... }` and `x is Derived(...)` first test the runtime type: only the subject's own type is
-        // modelled (LowerTypeTest refuses any other), so the pattern is never read as if every value had the type.
+        // `x is Derived { ... }` and `x is Derived(...)` first test the runtime type: only the subject's own type and the
+        // cases of a closed family are modelled (LowerTypeTest refuses any other), so the pattern is never read as if every
+        // value had the type.
         if (recPat.MatchedType is { } matchedType && !SymbolEqualityComparer.Default.Equals(StructuralModel.UnwrapNullable(matchedType), target.Type))
         {
             clauses.Add(LowerTypeTest(subject, matchedType, recPat));
+            target = AsMatchedCase(target, matchedType);
         }
 
         if (recPat.DeclaredSymbol is ILocalSymbol locSym)
@@ -4050,6 +4083,11 @@ internal sealed partial class CfgSsaLowerer
                 "Call it by name, or build a collection of .NET.");
         }
 
+        if (colExpr.Elements.Any(e => e is ISpreadOperation))
+        {
+            return LowerCollectionWithSpread(colExpr, gamma, env, emitObligations, inlineDepth);
+        }
+
         if (_types.TryGetSequenceInfo(t, out var seqSort, out var seqId, out var elemType, out var isImmArr))
         {
             var cur = new SmtTypedTerm(_types.GetEmptySequenceTerm(t), t);
@@ -4063,10 +4101,6 @@ internal sealed partial class CfgSsaLowerer
             var i = 0;
             foreach (var elemOp in colExpr.Elements)
             {
-                if (elemOp is ISpreadOperation)
-                {
-                    throw new ContractLoweringException($"Spread element in collection expression '{colExpr.Syntax}' is not supported.");
-                }
                 var ev = _translator.ConvertTo(LowerExpression(elemOp, gamma, env, emitObligations, inlineDepth), elemType!);
                 concrete.Add(ev);
                 cur = new SmtTypedTerm(

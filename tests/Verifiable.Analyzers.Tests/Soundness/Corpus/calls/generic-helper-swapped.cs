@@ -1,5 +1,6 @@
 // A generic helper is expanded for its type arguments, not trusted beyond its body: Flip swaps the ends.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.GenericHelperSwapped.Low(1, 2)
 using Verifiable.Contracts;
 
