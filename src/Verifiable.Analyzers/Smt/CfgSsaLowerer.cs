@@ -243,6 +243,7 @@ internal sealed partial class CfgSsaLowerer
         bool extensionalCollectionEquality = false)
     {
         _compilation = compilation;
+        _heldInterfaces = new HeldInterfaces(compilation);
         _method = method;
         _trackProofPremises = trackProofPremises;
         _closedEnums = closedEnums;
@@ -585,6 +586,7 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>Assumes the method's preconditions at its entry.</summary>
     private void AssumeEntryPreconditions(BlockEnv entryEnv)
     {
+        BindParametersOfCheckedInterfaces(entryEnv);
         // Method Spec.Requires / Spec.RequiresWhen entry assumptions
         var unguardedRequires = new List<string>();
         _entryAssumptionDepth++;
@@ -708,7 +710,10 @@ internal sealed partial class CfgSsaLowerer
                 }
             }
         }
-        return CrossAssemblyContractCache.HasRequires(compilation, method);
+
+        // Whoever calls the implementation must keep the preconditions of the checked interface's method too.
+        return CrossAssemblyContractCache.HasRequires(compilation, method) ||
+            CheckedInterfaces.ImplementedBy(method).Any(promised => MethodHasSpecRequires(compilation, promised));
     }
 
     /// <summary>True if this <c>Spec.Requires</c> / <c>Spec.RequiresWhen</c> is in its member's leading contract block.</summary>
@@ -1519,6 +1524,8 @@ internal sealed partial class CfgSsaLowerer
                 {
                     ensEnv.Vars[kv.Key] = kv.Value;
                 }
+
+                BindParametersOfCheckedInterfaces(ensEnv);
                 if (self is not null)
                 {
                     ensEnv.ThisOverride = self;
@@ -2586,7 +2593,7 @@ internal sealed partial class CfgSsaLowerer
     /// </summary>
     private SmtTypedTerm? CastKeepingValue(IConversionOperation conv, SmtTypedTerm inner, ITypeSymbol target)
     {
-        if (conv.IsImplicit || !conv.Conversion.IsReference || !target.IsReferenceType)
+        if (conv.IsImplicit || !conv.Conversion.IsReference || !target.IsReferenceType || CheckedInterfaces.Is(inner.Type))
         {
             return null;
         }
@@ -3663,7 +3670,7 @@ internal sealed partial class CfgSsaLowerer
         {
             if (PropertyThatRuns(receiver, bound, baseType) is not { } implementation)
             {
-                return ReadUnknownOverridableProperty(receiver, bound);
+                return ReadOpenProperty(receiver, bound, gamma, at, emitObligations, inlineDepth);
             }
 
             member = implementation;
@@ -3818,6 +3825,20 @@ internal sealed partial class CfgSsaLowerer
 
         var args = evaluated.OrderBy(a => a.Ordinal).Select(a => a.Value).ToList();
         return LowerHelperCallOnce(getter, receiver, args, gamma, propRef.Syntax.GetLocation(), emitObligations, inlineDepth);
+    }
+
+    /// <summary>
+    /// The read of a property whose getter is not known. Of a checked interface, it is a call that goes by the interface's contract, as each
+    /// type's getter was proved to keep it.
+    /// </summary>
+    private SmtTypedTerm ReadOpenProperty(SmtTypedTerm receiver, IPropertySymbol bound, string gamma, Location at, bool emitObligations, int inlineDepth)
+    {
+        if (!CheckedInterfaces.Is(bound.ContainingType)) return ReadUnknownOverridableProperty(receiver, bound);
+
+        return emitObligations && bound.GetMethod is { } promised
+            ? LowerHelperCall(promised, receiver, [], gamma, at, implementationCall: true, inlineDepth)
+            : throw new ContractLoweringException(
+                $"'{bound.ContainingType.Name}.{bound.Name}' cannot be read here: a contract, or code that stands for a call in one, may not call a method of an interface yet.");
     }
 
     /// <summary>

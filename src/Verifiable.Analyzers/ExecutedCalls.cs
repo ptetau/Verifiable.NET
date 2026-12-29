@@ -730,6 +730,10 @@ internal static class ExecutedCalls
         return index.TryGetValue(definition, out var found) ? found : [];
     }
 
+    /// <summary>The methods with source here that override or implement a member that <paramref name="wanted"/> accepts.</summary>
+    public static IEnumerable<IMethodSymbol> SourceImplementationsWhere(Compilation compilation, System.Func<IMethodSymbol, bool> wanted) =>
+        Implementations.GetValue(compilation, BuildIndex).Where(entry => wanted(entry.Key)).SelectMany(entry => entry.Value);
+
     private static ConcurrentDictionary<IMethodSymbol, List<IMethodSymbol>> BuildIndex(Compilation compilation)
     {
         var index = new Dictionary<IMethodSymbol, List<IMethodSymbol>>(SymbolEqualityComparer.Default);

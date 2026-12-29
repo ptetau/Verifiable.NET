@@ -493,6 +493,7 @@ internal static class VerifiableDescriptors
             "VER004" => FormatVer004(location, subject, fixKind),
             "VER005" => FormatVer005(location, subject, fixKind),
             "VER006" when string.Equals(fixKind, OpenTypeRule.FixKind, StringComparison.Ordinal) => OpenTypeRule.Format(location, subject, args),
+            "VER006" when string.Equals(fixKind, CheckedInterfaceRule.FixKind, StringComparison.Ordinal) => CheckedInterfaceRule.Format(location, args),
             "VER006" => FormatVer006(location, subject, fixKind, relatedLocation, relatedHeading,
                 args.Length > 1 ? args[1]?.ToString() : null),
             "VER008" => FormatVer008(location, subject, fixKind, relatedLocation, relatedHeading,

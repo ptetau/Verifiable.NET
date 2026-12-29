@@ -462,9 +462,8 @@ internal sealed partial class CfgSsaLowerer
             var exactType = ExactReceiverType(inv.Instance, out var exactSeen, out var throughUpcast);
             if (exactType is null)
             {
-                var shown = inv.Instance.Type is ITypeParameterSymbol tp ? $"type parameter '{tp.Name}'" : $"unsealed type '{inv.Instance.Type?.Name ?? method.ContainingType?.Name}'";
-                throw new ContractLoweringException(
-                    $"Virtual call to '{method.ContainingType?.Name}.{method.Name}' on {shown} cannot be verified: a non-[Verifiable] subclass or implementation may override it. Seal the type or method.");
+                RefuseUnlessInterfaceIsChecked(inv.Instance, method);
+                return (method, recvTerm);
             }
             if (ExactImplementation(exactType, method) is { } impl && !SymbolEqualityComparer.Default.Equals(impl, method))
             {
@@ -477,6 +476,19 @@ internal sealed partial class CfgSsaLowerer
         }
 
         return (method, recvTerm);
+    }
+
+    /// <summary>
+    /// Refuses a call whose target is not known, unless it is a member of a checked interface: whichever type the value has, its member was
+    /// proved to keep the interface's contract, which the call goes by.
+    /// </summary>
+    private static void RefuseUnlessInterfaceIsChecked(IOperation receiver, IMethodSymbol method)
+    {
+        if (CheckedInterfaces.Is(method.ContainingType)) return;
+
+        var shown = receiver.Type is ITypeParameterSymbol tp ? $"type parameter '{tp.Name}'" : $"unsealed type '{receiver.Type?.Name ?? method.ContainingType?.Name}'";
+        throw new ContractLoweringException(
+            $"Virtual call to '{method.ContainingType?.Name}.{method.Name}' on {shown} cannot be verified: a non-[Verifiable] subclass or implementation may override it. Seal the type or method.");
     }
 
     /// <summary>The receiver as a value of its exact type: an upcast to a base class is undone, so that the override runs on the object itself.</summary>

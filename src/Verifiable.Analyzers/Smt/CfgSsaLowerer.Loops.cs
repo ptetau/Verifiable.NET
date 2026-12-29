@@ -185,6 +185,14 @@ internal sealed partial class CfgSsaLowerer
         var why = "A call chain that comes back to the same method may never return, and then the callee's `Spec.Ensures` would be assumed for a result that never arrives. A measure that goes down on every recursive call and cannot go below zero shows that the chain ends.";
         const string fix = "Add `Spec.Decreases(measure, \"why\")` to the top of the method: a non-negative `int` or `long` expression over its parameters that is smaller at every recursive call, for example `Spec.Decreases(n, \"n goes down by one.\")`.";
 
+        if (CheckedInterfaces.Is(callee.ContainingType))
+        {
+            _errors.Add((calleeDisplay, loc, RuleText(
+                $"`{display}` calls `{calleeDisplay}`, and a type that implements it can call `{display}` back.", why,
+                "Call the method of a named type here, or let the caller pass in the value. A measure on an interface's method is not supported yet.")));
+            return;
+        }
+
         if (_currentSpecs.MethodDecreases.Count != 1)
         {
             if (!_reportedRecursionWithoutMeasure)
@@ -209,9 +217,14 @@ internal sealed partial class CfgSsaLowerer
             return;
         }
 
-        var callerMeasure = _currentSpecs.MethodDecreases[0];
-        var calleeMeasure = calleeSpecs.MethodDecreases[0];
+        AddMeasureGoesDown(callee, receiver, args, gamma, loc, calleeSpecs);
+    }
 
+    /// <summary>The goal that the callee's measure at this call is not negative and below this method's own on entry.</summary>
+    private void AddMeasureGoesDown(IMethodSymbol callee, SmtTypedTerm? receiver, IReadOnlyList<SmtTypedTerm> args, string gamma, Location loc, MethodSpecs calleeSpecs)
+    {
+        var (callerMeasure, calleeMeasure) = (_currentSpecs.MethodDecreases[0], calleeSpecs.MethodDecreases[0]);
+        var calleeDisplay = $"{callee.ContainingType?.Name}.{callee.Name}";
         try
         {
             var entryEnv = new BlockEnv { ThisOverride = _entryThis };
@@ -276,14 +289,14 @@ internal sealed partial class CfgSsaLowerer
             return false;
         }
 
-        if (SymbolEqualityComparer.Default.Equals(start, target))
+        // A call through a checked interface runs the member of whatever type the value has.
+        var stack = new Stack<IMethodSymbol>([start, .. ImplementationsBehind(callee)]);
+        if (stack.Contains(target, SymbolEqualityComparer.Default))
         {
             return true;
         }
 
         var visited = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
-        var stack = new Stack<IMethodSymbol>();
-        stack.Push(start);
         while (stack.Count > 0)
         {
             var current = stack.Pop();
@@ -336,7 +349,7 @@ internal sealed partial class CfgSsaLowerer
                 called.Add(orig);
             }
 
-            foreach (var implementation in ExecutedCalls.SourceImplementations(_compilation, target))
+            foreach (var implementation in ExecutedCalls.SourceImplementations(_compilation, target).Concat(ImplementationsBehind(target)))
             {
                 called.Add(CallGraphNode(implementation));
             }

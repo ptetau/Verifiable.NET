@@ -5,8 +5,10 @@ namespace Verifiable.Contracts;
 /// <summary>
 /// Marks an assembly, type, enum, or method as a hermetically sealed Verifiable Cage enforced with compile-time errors.
 /// When applied to a non-<see cref="FlagsAttribute"/> enum, constrains SMT verification to declared enum members.
+/// An interface marked with it may be the type of a value in verified code, and every type that implements it must be proved to keep
+/// the rules its default methods state.
 /// </summary>
-[AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method | AttributeTargets.Enum)]
+[AttributeUsage(AttributeTargets.Assembly | AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Method | AttributeTargets.Enum | AttributeTargets.Interface)]
 public sealed class VerifiableAttribute : Attribute;
 
 /// <summary>

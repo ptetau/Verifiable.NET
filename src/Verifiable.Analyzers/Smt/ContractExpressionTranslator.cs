@@ -371,6 +371,31 @@ internal sealed partial class ContractExpressionTranslator
         return term;
     }
 
+    /// <summary>
+    /// An object seen as one of its base classes or as a checked interface it implements, or null when <paramref name="targetType"/> is neither.
+    /// Refuses a cast the other way.
+    /// </summary>
+    private SmtTypedTerm? SeenAsAnotherType(SmtTypedTerm value, ITypeSymbol targetType)
+    {
+        // A class seen as one of its base classes (#243): null stays null, and an object keeps the base class's fields.
+        if (_types.IsProperBaseClass(value.Type, targetType))
+        {
+            // Its parts are the derived class's arguments as the base class has them (a Derived<Square?> is a Base<Square?>), #342.
+            return new SmtTypedTerm(_types.Upcast(value.Term, value.Type, targetType), PartsAsKnown(value.Type, targetType, 0));
+        }
+
+        // A cast to a derived class tests the runtime type and throws when it is something else; the model of a value of
+        // the base class holds neither the runtime type nor the fields a derived class adds.
+        if (_types.IsProperBaseClass(targetType, value.Type))
+        {
+            throw new ContractLoweringException(
+                $"The conversion of '{value.Type.Name}' to its derived class '{targetType.Name}' is not modelled: it depends on the runtime type of the value, " +
+                $"which the model of a '{value.Type.Name}' does not hold. Take a '{targetType.Name}' where the value is made.");
+        }
+
+        return _types.AsCheckedInterface(value.Term, value.Type, targetType) is { } seen ? new SmtTypedTerm(seen, targetType) : null;
+    }
+
     public SmtTypedTerm ConvertTo(SmtTypedTerm value, ITypeSymbol targetType)
     {
         // A span or a memory is converted only from a string (to ReadOnlySpan<char>: a null string gives the empty span) or as itself (#203).
@@ -394,20 +419,9 @@ internal sealed partial class ContractExpressionTranslator
             return new SmtTypedTerm(value.Term, PartsAsKnown(value.Type, targetType, 0));
         }
 
-        // A class seen as one of its base classes (#243): null stays null, and an object keeps the base class's fields.
-        if (_types.IsProperBaseClass(value.Type, targetType))
+        if (SeenAsAnotherType(value, targetType) is { } seen)
         {
-            // Its parts are the derived class's arguments as the base class has them (a Derived<Square?> is a Base<Square?>), #342.
-            return new SmtTypedTerm(_types.Upcast(value.Term, value.Type, targetType), PartsAsKnown(value.Type, targetType, 0));
-        }
-
-        // A cast to a derived class tests the runtime type and throws when it is something else; the model of a value of
-        // the base class holds neither the runtime type nor the fields a derived class adds.
-        if (_types.IsProperBaseClass(targetType, value.Type))
-        {
-            throw new ContractLoweringException(
-                $"The conversion of '{value.Type.Name}' to its derived class '{targetType.Name}' is not modelled: it depends on the runtime type of the value, " +
-                $"which the model of a '{value.Type.Name}' does not hold. Take a '{targetType.Name}' where the value is made.");
+            return seen;
         }
 
         // A string seen through an interface or object (IEquatable<string>, object) is still the same VerStr

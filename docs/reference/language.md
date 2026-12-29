@@ -226,6 +226,8 @@ public static class Accounts
 
 A virtual, abstract or interface member is followed (its body inlined, or the exact override's contract used) only when the receiver's type is a **sealed class or a struct**, seen through any cast. Then the override or interface implementation that type has is the one used.
 
+A member of a [`[Verifiable]` interface](../guides/generics.md#interfaces-whose-every-type-is-proved) is used through its contract on any receiver, as every type that implements it is proved to keep that contract.
+
 Otherwise:
 
 - a virtual method call is `VER101`;
@@ -235,7 +237,7 @@ Also:
 
 - A type parameter is never an exact type, even with `where T : struct, IFoo`. Any struct may implement `IFoo` its own way.
 - So a `static virtual` or `static abstract` interface member, which is called through a type parameter, is refused too, whatever it is marked with. Call it on a named checked type, or pass the value in. See [Generics](../guides/generics.md#static-interface-members).
-- A `[Verifiable]` method that implements an interface method with `Spec.Requires`/`Spec.Ensures` (a default interface method with a contract) is `VER101`, as an override of a contracted method is.
+- A `[Verifiable]` method that implements an interface method with `Spec.Requires`/`Spec.Ensures` is `VER101` where the interface is not `[Verifiable]`, as an override of a contracted method is. Where it is, the method is proved to keep that contract.
 - A property of another assembly that is virtual or abstract is not a stored field. See [Cross-assembly contracts](../guides/cross-assembly.md#properties-of-types-from-other-assemblies).
 
 ## Members of the same name

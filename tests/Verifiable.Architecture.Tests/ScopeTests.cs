@@ -22,6 +22,7 @@ public sealed class ScopeTests
     {
         ["SpecQualityAnalyzer.cs"] = "Chooses which advisory spec-quality warnings to report: [VerifiableCandidate] code gets them as migration guidance, unannotated code does not; nothing is trusted or assumed.",
         ["OpenTypeRule.cs"] = "One of the gatekeeper's rules, in a file of its own: it reports an error in [Verifiable] code and a warning in [VerifiableCandidate] code; nothing is trusted or assumed.",
+        ["CheckedInterfaceRule.cs"] = "One of the gatekeeper's rules, in a file of its own: a type that implements a [Verifiable] interface must be in [Verifiable] scope itself, and any other scope is an error.",
         ["ContractDependencies.cs"] = "Lists the contract attributes whose change invalidates a cached proof; it reads no scope.",
     };
 

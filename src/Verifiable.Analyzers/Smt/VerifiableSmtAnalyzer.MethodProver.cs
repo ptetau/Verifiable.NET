@@ -122,17 +122,35 @@ public sealed partial class VerifiableSmtAnalyzer
         /// <summary>The checks of the method as written, before its body is lowered.</summary>
         private void ReportMethodChecks(OperationBlockAnalysisContext opCtx, IMethodSymbol method, bool initializer)
         {
-            if (!initializer) MisplacedPreconditions.Report(opCtx, method);
+            if (initializer) return;
 
-            if (!initializer && options.RequireOneAnswer && OneAnswerCheck.IsCandidate(method))
+            MisplacedPreconditions.Report(opCtx, method);
+            if (options.RequireOneAnswer && OneAnswerCheck.IsCandidate(method))
             {
                 ReportOneAnswer(opCtx, method, options);
             }
 
-            if (!initializer && (method.IsOverride || method.ContainingType?.AllInterfaces.Length > 0) &&
+            if ((method.IsOverride || method.ContainingType?.AllInterfaces.Length > 0) &&
                 CfgSsaLowerer.FindContractedOverriddenMethod(opCtx.Compilation, method) is { } contractedBase)
             {
                 opCtx.ReportDiagnostic(OverrideOfContractedMethodError(method, contractedBase));
+            }
+
+            ReportInterfaceChecks(opCtx, method);
+        }
+
+        /// <summary>What a method that implements a member of a checked interface may not do (decision 0019).</summary>
+        private void ReportInterfaceChecks(OperationBlockAnalysisContext opCtx, IMethodSymbol method)
+        {
+            if (CfgSsaLowerer.FindMethodNarrowedByRequires(opCtx.Compilation, method) is { } narrowed)
+            {
+                opCtx.ReportDiagnostic(NarrowedInterfaceMethodError(method, narrowed));
+            }
+
+            if ((options.ClosedEnums || NonDefaultImmutableArrays(opCtx, opCtx.OperationBlocks.FirstOrDefault()?.Syntax.SyntaxTree)) &&
+                CfgSsaLowerer.FindMethodOfAnotherProject(opCtx.Compilation, method) is { } elsewhere)
+            {
+                opCtx.ReportDiagnostic(InterfaceOfAnotherProjectError(method, elsewhere));
             }
         }
 

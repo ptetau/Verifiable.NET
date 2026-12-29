@@ -42,6 +42,12 @@ internal sealed class CrossAssemblyContractCache
         /// <summary>Why a precondition of this member cannot be used here; any entry makes calls fail closed (#101).</summary>
         public List<string> NotExported { get; } = new();
 
+        /// <summary>
+        /// For a member of an interface: why a postcondition of it cannot be used here. Callers know less, and a type here may not
+        /// implement it, as nothing would hold the type to the rule (decision 0019).
+        /// </summary>
+        public List<string> EnsuresNotRead { get; } = new();
+
         /// <summary>For a type: why one of its rules (IsValid, [Invariant]) was not exported; constructions fail closed (#104).</summary>
         public List<string> RulesNotExported { get; } = new();
 
@@ -182,6 +188,23 @@ internal sealed class CrossAssemblyContractCache
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// True when a rule of <paramref name="member"/>, a member of an interface of another assembly, is not available here, so a type here
+    /// that implements it cannot be held to it (decision 0019).
+    /// </summary>
+    public static bool TryGetUnreadRule(Compilation compilation, IMethodSymbol member, out string reason)
+    {
+        reason = string.Empty;
+        if (!IsForeign(compilation, member) ||
+            !ForCompilation(compilation).GetOrBuild(member.ContainingAssembly).Members.TryGetValue(Key(member), out var contracts))
+        {
+            return false;
+        }
+
+        reason = string.Join("; ", contracts.NotExported.Concat(contracts.EnsuresNotRead));
+        return reason.Length > 0;
     }
 
     /// <summary>
@@ -691,14 +714,19 @@ internal sealed class CrossAssemblyContractCache
             For(property).ValueNotExported.Add(reason);
         }
 
+        foreach (var (member, reason) in metadata.EnsuresNotExported)
+        {
+            For(member).EnsuresNotRead.Add(reason);
+        }
+
         ApplyTypeMarkers(metadata.TypeMarkers, For);
 
         AssemblyContracts Result() => HoldsNothing(members, checkedMembers)
             ? AssemblyContracts.Empty
             : new AssemblyContracts(members, metadata.BodySet, reqSet, checkedMembers);
 
-        var loadedRequires = LoadStubs(metadata.RawEntries, assembly.Name, For);
-        FailUnloadedRequires(metadata.RawEntries, loadedRequires, For);
+        var loaded = LoadStubs(metadata.RawEntries, assembly.Name, For);
+        FailUnloaded(metadata.RawEntries, loaded, For);
         return Result();
     }
 
@@ -711,6 +739,7 @@ internal sealed class CrossAssemblyContractCache
         List<(ISymbol Member, string Reason)> NotExportedEntries,
         List<(ISymbol Type, string Reason)> RulesNotExported,
         List<(ISymbol Property, string Reason)> ValuesNotExported,
+        List<(ISymbol Member, string Reason)> EnsuresNotExported,
         List<(string Id, List<ISymbol> Members)> Ambiguous,
         HashSet<ISymbol> CheckedMembers);
 
@@ -724,6 +753,7 @@ internal sealed class CrossAssemblyContractCache
         var notExportedEntries = new List<(ISymbol Member, string Reason)>();
         var rulesNotExported = new List<(ISymbol Type, string Reason)>();
         var valuesNotExported = new List<(ISymbol Property, string Reason)>();
+        var ensuresNotExported = new List<(ISymbol Member, string Reason)>();
         var ambiguous = new List<(string Id, List<ISymbol> Members)>();
         var checkedMembers = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
         Dictionary<string, List<ISymbol>>? idIndex = null;
@@ -814,25 +844,14 @@ internal sealed class CrossAssemblyContractCache
                 continue;
             }
 
-            // A precondition the library could not export (#101). Its expression is `false`, which an older
-            // analyzer turns into an unprovable precondition; here it is refused with the library's reason instead.
-            if (kind == "Requires" && notExported is not null)
-            {
-                notExportedEntries.Add((resolved.OriginalDefinition, notExported));
-                reqSet.Add(resolved.OriginalDefinition);
-                continue;
-            }
-
-            // A computed property whose value the library could not export (#104). Its expression compiles nowhere;
-            // reads are refused with the reason.
-            if (kind == "Body" && notExported is not null)
-            {
-                valuesNotExported.Add((resolved.OriginalDefinition, notExported));
-                continue;
-            }
-
+            // What the library could not export: a precondition (#101; its expression is `false`, which an older analyzer turns
+            // into an unprovable precondition), a computed property's value (#104; its expression compiles nowhere) or a
+            // postcondition of an interface's member. Uses are refused with the library's reason.
             if (notExported is not null)
             {
+                var reasons = kind switch { "Requires" => notExportedEntries, "Body" => valuesNotExported, "Ensures" => ensuresNotExported, _ => null };
+                reasons?.Add((resolved.OriginalDefinition, notExported));
+                if (kind == "Requires") reqSet.Add(resolved.OriginalDefinition);
                 continue;
             }
 
@@ -848,7 +867,7 @@ internal sealed class CrossAssemblyContractCache
         }
 
         return new ContractMetadata(rawEntries, typeMarkers, bodySet, reqSet, notExportedEntries, rulesNotExported,
-            valuesNotExported, ambiguous, checkedMembers);
+            valuesNotExported, ensuresNotExported, ambiguous, checkedMembers);
     }
 
     /// <summary>Fails closed each member that shares a documentation ID with another member of its assembly.</summary>
@@ -889,36 +908,46 @@ internal sealed class CrossAssemblyContractCache
     /// <summary>
     /// Every precondition read from the metadata must reach the prover. One whose expression does not compile
     /// here (it names something this compilation cannot see) would otherwise be dropped without a word, and
-    /// callers proved against a weaker contract; it fails closed instead (#101).
+    /// callers proved against a weaker contract; it fails closed instead (#101). So does a postcondition, for a type
+    /// that implements an interface's member (decision 0019).
     /// </summary>
-    private static void FailUnloadedRequires(
+    private static void FailUnloaded(
         List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field, string? Arithmetic)> rawEntries,
-        HashSet<int> loadedRequires,
+        HashSet<int> loaded,
         Func<ISymbol, MemberContracts> forMember)
     {
         for (var i = 0; i < rawEntries.Count; i++)
         {
             var (member, kind, expr, _, _, _) = rawEntries[i];
-            if (kind == "Requires" && !loadedRequires.Contains(i))
+            if (loaded.Contains(i))
+            {
+                continue;
+            }
+
+            if (kind == "Requires")
             {
                 forMember(member).NotExported.Add($"its exported precondition `{expr}` cannot be read in this compilation");
+            }
+            else if (kind == "Ensures")
+            {
+                forMember(member).EnsuresNotRead.Add($"its exported postcondition `{expr}` cannot be read in this compilation");
             }
         }
     }
 
     /// <summary>
     /// Writes each entry as a stub method, parses the stubs as one tree in this compilation and binds each into its
-    /// member's contracts; the indices of the <c>Requires</c> entries that loaded (none when no stub could be written or parsed).
+    /// member's contracts; the indices of the <c>Requires</c> and <c>Ensures</c> entries that loaded (none when no stub could be written or parsed).
     /// </summary>
     private HashSet<int> LoadStubs(
         List<(ISymbol Member, string Kind, string Expression, string? Description, string? Field, string? Arithmetic)> rawEntries,
         string assemblyName,
         Func<ISymbol, MemberContracts> forMember)
     {
-        var loadedRequires = new HashSet<int>();
+        var loaded = new HashSet<int>();
         if (rawEntries.Count == 0)
         {
-            return loadedRequires;
+            return loaded;
         }
 
         var stubPlan = new List<(int Index, string StubName, ISymbol Member, string Kind, string Expression, string? Description, string? Field)>();
@@ -964,7 +993,7 @@ internal sealed class CrossAssemblyContractCache
 
         if (stubPlan.Count == 0)
         {
-            return loadedRequires;
+            return loaded;
         }
 
         var parseOptions = (_compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions)
@@ -976,7 +1005,7 @@ internal sealed class CrossAssemblyContractCache
 
         if (stubTree.GetDiagnostics().Any(d => d.Severity == DiagnosticSeverity.Error))
         {
-            return loadedRequires;
+            return loaded;
         }
 
         StubModes.Add(stubTree, wrappingStubs);
@@ -985,14 +1014,14 @@ internal sealed class CrossAssemblyContractCache
         return BindStubs(stubTree, stubModel, stubPlan, forMember);
     }
 
-    /// <summary>Binds each planned stub of <paramref name="stubTree"/> into its member's contracts; the indices of the <c>Requires</c> entries that loaded.</summary>
+    /// <summary>Binds each planned stub of <paramref name="stubTree"/> into its member's contracts; the indices of the <c>Requires</c> and <c>Ensures</c> entries that loaded.</summary>
     private static HashSet<int> BindStubs(
         SyntaxTree stubTree,
         SemanticModel stubModel,
         List<(int Index, string StubName, ISymbol Member, string Kind, string Expression, string? Description, string? Field)> stubPlan,
         Func<ISymbol, MemberContracts> forMember)
     {
-        var loadedRequires = new HashSet<int>();
+        var loaded = new HashSet<int>();
         var methodDecls = stubTree.GetRoot()
             .DescendantNodes()
             .OfType<MethodDeclarationSyntax>()
@@ -1041,10 +1070,11 @@ internal sealed class CrossAssemblyContractCache
                     break;
                 case "Requires":
                     mc.Requires.Add(entry);
-                    loadedRequires.Add(index);
+                    loaded.Add(index);
                     break;
                 case "Ensures":
                     mc.Ensures.Add(entry);
+                    loaded.Add(index);
                     break;
                 case "Construct" when !mc.Construct.ContainsKey(field!):
                     mc.Construct[field!] = entry;
@@ -1052,7 +1082,7 @@ internal sealed class CrossAssemblyContractCache
             }
         }
 
-        return loadedRequires;
+        return loaded;
     }
 
     /// <summary>For each tree of contract stubs: the stubs whose arithmetic may wrap (the library's [UncheckedArithmetic] code).</summary>

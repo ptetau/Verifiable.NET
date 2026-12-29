@@ -29,7 +29,15 @@ internal sealed partial class CfgSsaLowerer
     /// <summary>One call of a Spec method, with what every kind of clause reads from it.</summary>
     private sealed record SpecCall(IInvocationOperation Inv, Location Loc, string Text, string? Because, string? Clause);
 
-    private static MethodSpecs ExtractMethodSpecs(
+    /// <summary>The contract of <paramref name="method"/>: the one it states, and those of the checked interfaces' methods it implements.</summary>
+    private static MethodSpecs ExtractMethodSpecs(Compilation compilation, IMethodSymbol method, ImmutableArray<IOperation> existingBlocks)
+    {
+        var specs = ExtractOwnSpecs(compilation, method, existingBlocks);
+        AddContractsOfCheckedInterfaces(compilation, method, specs);
+        return specs;
+    }
+
+    private static MethodSpecs ExtractOwnSpecs(
         Compilation compilation,
         IMethodSymbol method,
         ImmutableArray<IOperation> existingBlocks)
@@ -68,7 +76,7 @@ internal sealed partial class CfgSsaLowerer
     {
         // A call binds to a partial method's defining declaration, which has no body; the contract is written in the
         // implementing declaration, against its parameters (#252: before, a caller assumed no precondition at all).
-        var implSpecs = ExtractMethodSpecs(compilation, partialImpl, default);
+        var implSpecs = ExtractOwnSpecs(compilation, partialImpl, default);
         var bound = new MethodSpecs();
         bound.MethodDecreases.AddRange(implSpecs.MethodDecreases);
         bound.AnnotationCalls.UnionWith(implSpecs.AnnotationCalls);

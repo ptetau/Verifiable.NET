@@ -175,7 +175,7 @@ internal sealed partial class CfgSsaLowerer
                 conv.Operand.Type is { } operandType && _types.GetSort(operandType) != _types.GetSort(conv.Type!))
             {
                 throughConversion = true;
-                throughUpcast |= _types.IsProperBaseClass(operandType, conv.Type!);
+                throughUpcast |= _types.IsProperBaseClass(operandType, conv.Type!) || CheckedInterfaces.Is(conv.Type);
                 op = conv.Operand;
                 continue;
             }

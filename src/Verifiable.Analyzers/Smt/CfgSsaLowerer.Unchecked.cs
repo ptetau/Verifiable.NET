@@ -305,8 +305,9 @@ internal sealed partial class CfgSsaLowerer
             : null;
     }
 
-    /// <summary>What to mark to have the code of <paramref name="type"/> checked: an interface takes no <c>[Verifiable]</c>.</summary>
-    private static string Verified(INamedTypeSymbol type) => type.TypeKind == TypeKind.Interface ? "the assembly" : "the type";
+    /// <summary>What to mark to have the code of <paramref name="type"/> checked. Not every interface takes <c>[Verifiable]</c> itself.</summary>
+    private static string Verified(INamedTypeSymbol type) =>
+        type.TypeKind == TypeKind.Interface && CheckedInterfaces.NotSupportedReason(type) is not null ? "the assembly" : "the type";
 
     /// <summary>
     /// A type whose code is user code: not declared in .NET (decided by its assembly's name and signing key, not by its
@@ -348,6 +349,22 @@ internal sealed partial class CfgSsaLowerer
     internal static string? UncheckedCodeReason(Compilation compilation, IMethodSymbol member) =>
         UncheckedCodeReason(compilation, member, new HashSet<IMethodSymbol>([], SymbolEqualityComparer.Default));
 
+    /// <summary>Whether the build of the assembly that <paramref name="method"/> comes from vouches for it.</summary>
+    private static bool IsReliedOnElsewhere(Compilation compilation, IMethodSymbol method, INamedTypeSymbol type)
+    {
+        // An interface's member with no code of its own. The record of the interface says that its build checked every type there that implements it.
+        if (method.IsAbstract && CheckedInterfaces.Is(type))
+        {
+            return CrossAssemblyContractCache.IsRecordedChecked(compilation, type);
+        }
+
+        // A member of a constrained struct's template is relied on through its Generated entry (#332): exempt code is
+        // never recorded as Checked, and the prover models these members by their meaning.
+        return type.IsValueType && method is { MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: true, Parameters.Length: 0 } ||
+            CrossAssemblyContractCache.IsRecordedChecked(compilation, method) ||
+            VerifiableSymbolHelpers.IsGeneratedConstrainedMember(method);
+    }
+
     private static string? UncheckedCodeReason(Compilation compilation, IMethodSymbol member, HashSet<IMethodSymbol> visiting)
     {
         var method = (member.ReducedFrom ?? member).OriginalDefinition;
@@ -375,11 +392,7 @@ internal sealed partial class CfgSsaLowerer
                        : UncheckedLocalSourceReason(compilation, method, visiting));
         }
 
-        // A member of a constrained struct's template is relied on through its Generated entry (#332): exempt code is
-        // never recorded as Checked, and the prover models these members by their meaning.
-        if (method is { MethodKind: MethodKind.Constructor, IsImplicitlyDeclared: true, Parameters.Length: 0 } && type.IsValueType ||
-            CrossAssemblyContractCache.IsRecordedChecked(compilation, method) ||
-            VerifiableSymbolHelpers.IsGeneratedConstrainedMember(method))
+        if (IsReliedOnElsewhere(compilation, method, type))
         {
             return null;
         }
