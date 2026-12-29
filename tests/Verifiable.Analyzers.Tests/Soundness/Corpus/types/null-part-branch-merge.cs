@@ -3,6 +3,7 @@
 // check that a value handed to Read has a square in its box saw nothing to check, while Read assumed one: Boom was
 // proved, and Boom(true) throws NullReferenceException.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.NpbApp.Boom(true)
 using Verifiable.Contracts;
 

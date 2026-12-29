@@ -10,7 +10,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Verifiable.Analyzers.Tests.Soundness;
 
 /// <summary>A diagnostic reduced to plain data, so it can cross the process boundary.</summary>
-public sealed record DiagInfo(string Id, int Severity, bool IsSuppressed, string? FilePath, int Start, int Length, int Line, int Column, string Message)
+public sealed record DiagInfo(string Id, int Severity, bool IsSuppressed, string? FilePath, int Start, int Length, int Line, int Column, string Message, bool IsOpenType = false)
 {
     public DiagnosticSeverity Level => (DiagnosticSeverity)Severity;
 
@@ -23,7 +23,7 @@ public sealed record DiagInfo(string Id, int Severity, bool IsSuppressed, string
             inSource ? d.Location.SourceTree?.FilePath : null,
             inSource ? d.Location.SourceSpan.Start : 0,
             inSource ? d.Location.SourceSpan.Length : 0,
-            span.Line, span.Character, d.GetMessage());
+            span.Line, span.Character, d.GetMessage(System.Globalization.CultureInfo.InvariantCulture), AnalyzerTestHarness.IsOpenType(d));
     }
 }
 

@@ -1,6 +1,7 @@
 // An iterator promises a postcondition that is false, and the analyzer must not accept it: a yield break ends the
 // enumeration with the promise broken.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Control.IteratorDrain.Drain(0)
 using System.Collections.Generic;
 using Verifiable.Contracts;

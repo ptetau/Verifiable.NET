@@ -2,6 +2,7 @@
 // plain CdShape, `(CdSquare)(object)s` throws, and `(object)s as CdSquare` is null. Relabelling the value as a CdSquare
 // would prove every claim below (review of #247).
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.CastDownThroughObject.Cast(new Corpus.Calls.CdShape(1))
 // @witness: Corpus.Calls.CastDownThroughObject.ViaInterface(new Corpus.Calls.CdShape(1))
 // @witness: Corpus.Calls.CastDownThroughObject.IsSquareNull(new Corpus.Calls.CdShape(1))

@@ -1,6 +1,7 @@
 // A correct program: `is null` and `??` on a value of a type parameter, expanded for each type argument. A value type is
 // never null, a string or Nullable is null as it is, and `??` keeps a present value (#228).
 // @expect: proved
+// @open-types: set aside
 using Verifiable.Contracts;
 
 namespace Corpus.Types;

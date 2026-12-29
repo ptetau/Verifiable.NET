@@ -492,6 +492,7 @@ internal static class VerifiableDescriptors
             "VER003" => FormatVer003(location, subject, fixKind),
             "VER004" => FormatVer004(location, subject, fixKind),
             "VER005" => FormatVer005(location, subject, fixKind),
+            "VER006" when string.Equals(fixKind, OpenTypeRule.FixKind, StringComparison.Ordinal) => OpenTypeRule.Format(location, subject, args),
             "VER006" => FormatVer006(location, subject, fixKind, relatedLocation, relatedHeading,
                 args.Length > 1 ? args[1]?.ToString() : null),
             "VER008" => FormatVer008(location, subject, fixKind, relatedLocation, relatedHeading,
@@ -745,7 +746,7 @@ internal static class VerifiableDescriptors
             "VER006_Dynamic" => (
                 "`dynamic` dispatch crosses out of the verified closed world.",
                 "Runtime dynamic binding defers method resolution and type checks until execution, making static proof impossible.",
-                "Use concrete static types or interfaces/records instead of `dynamic`."),
+                "Use the type itself, or a closed family of records, instead of `dynamic`."),
             "VER006_StaticConstructor" => (
                 $"Reading `{subject}` first runs the static constructor (or the static initializers) of a type that is not `[Verifiable]`.",
                 "That code runs once, on first use, and nothing has checked it: it may throw, read the clock or the environment, or change other state.",

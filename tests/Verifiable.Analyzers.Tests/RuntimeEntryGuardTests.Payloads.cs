@@ -35,7 +35,7 @@ public partial class RuntimeEntryGuardTests
         var options = new AnalyzerOptions(ImmutableArray<AdditionalText>.Empty, AnalyzerTestHarness.GeneratorOptions(InboundBoundaryCrossingTests.EnforceOpts));
         var diagnostics = await Compile(source)
             .WithAnalyzers(ImmutableArray.Create<DiagnosticAnalyzer>(new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer(), new EntryGuardAnalyzer(), new InboundBoundaryAnalyzer()), options)
-            .GetAllDiagnosticsAsync().ConfigureAwait(false);
+            .LocatedDiagnosticsAsync().ConfigureAwait(false);
         var errors = diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)
             .Select(d => (d.Id, Message: d.GetMessage(CultureInfo.InvariantCulture))).ToArray();
         Assert.DoesNotContain(errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id is "AD0001" or "VER104");

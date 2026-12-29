@@ -540,7 +540,7 @@ public partial class RuntimeEntryGuardTests
             .WithAnalyzers(
                 ImmutableArray.Create<DiagnosticAnalyzer>(new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer(), new EntryGuardAnalyzer(), new LinearObligationAnalyzer()),
                 Options())
-            .GetAllDiagnosticsAsync();
+            .LocatedDiagnosticsAsync();
 
     private static string[] GuardFiles(CSharpCompilation compilation) =>
         compilation.SyntaxTrees.Where(t => t.FilePath.EndsWith(EntryGuardEmitter.HintSuffix, StringComparison.Ordinal))

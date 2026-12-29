@@ -1,5 +1,6 @@
 // The default interface method has NO contract and returns -1; a caller through the interface must not assume anything about it.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.R2IDefNo.Use(new Corpus.Calls.R2IDefNoImpl(1))
 using Verifiable.Contracts;
 

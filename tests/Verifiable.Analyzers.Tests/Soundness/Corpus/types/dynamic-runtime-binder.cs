@@ -2,6 +2,7 @@
 // `(dynamic)s as RbSquare` is null for a plain shape, and assigning a plain shape to a RbSquare through dynamic throws
 // RuntimeBinderException. Each claim below was proved (second review of #247).
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.DynamicRuntimeBinder.Dec()
 // @witness: Corpus.Types.DynamicRuntimeBinder.AsDyn(new Corpus.Types.RbShape(1))
 // @witness: Corpus.Types.DynamicRuntimeBinder.ImplicitDyn(new Corpus.Types.RbShape(1))

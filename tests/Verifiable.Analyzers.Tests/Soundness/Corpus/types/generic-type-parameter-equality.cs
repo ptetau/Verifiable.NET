@@ -1,6 +1,7 @@
 // Equality on a value of a type parameter is the Equals of the type argument, which may be anything: for a class whose
 // Equals is false even for itself, an interval is not equal to itself. Refused, never assumed reflexive.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.GenericTypeParameterEquality.OddPair()
 using Verifiable.Contracts;
 

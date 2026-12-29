@@ -1,6 +1,7 @@
 // #315: a call through an interface runs the struct's own M, which is [Unverifiable]. The gatekeeper saw only
 // the interface's member, and the prover trusted any member written in this compilation. Go() throws DivideByZeroException.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.HiddenCalls.UitDemo.Go()
 using Verifiable.Contracts;
 

@@ -3,6 +3,7 @@
 // proves: the same type on every branch and every pass, a value checked where it is stored, and an upcast of a
 // Derived<Square>.
 // @expect: proved
+// @open-types: set aside
 using System.Collections.Immutable;
 using Verifiable.Contracts;
 

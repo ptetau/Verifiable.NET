@@ -4,6 +4,7 @@
 // property for null proves it is not null. What a verified method declared to return a non-nullable T returns, an element
 // of a list of T, and a field of a record of T are not null; an [AllowNull] parameter tested for null may be given null.
 // @expect: proved
+// @open-types: set aside
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using Verifiable.Contracts;

@@ -35,6 +35,9 @@ public sealed record CorpusLibrary(string Name, bool IsChecked, bool AsSource, s
 /// <item><c>@no-witness: reason</c>: for bugs a run cannot show, such as a leaked <c>[MustConsume]</c> token.</item>
 /// <item><c>@known-bug: description</c>: the analyzer gets this program wrong today. The test passes while that is
 /// still true and fails once it is fixed, so the marker is removed with the fix.</item>
+/// <item><c>@open-types: set aside</c>: the program gives a value a type verified code refuses (<c>object</c>, an interface, an
+/// unlimited <c>T</c>), to try the checks behind that refusal. The verdict is the one those checks give, and the refusal must
+/// be there too.</item>
 /// <item><c>@runtime: skip reason</c>: do not run the random cross-check, for example because a loop is too slow.</item>
 /// <item><c>@library: Name checked|unchecked [metadata|source]</c> (repeatable): a second assembly, built before the
 /// program and referenced by it. Its code is the file section that starts with the line
@@ -52,9 +55,10 @@ public sealed record CorpusProgram(
     string? NoWitnessReason,
     string? KnownBug,
     string? RuntimeSkipReason,
-    IReadOnlyList<CorpusLibrary> Libraries)
+    IReadOnlyList<CorpusLibrary> Libraries,
+    bool SetsOpenTypesAside = false)
 {
-    private static readonly string[] KnownDirectives = ["expect", "witness", "no-witness", "known-bug", "runtime", "library"];
+    private static readonly string[] KnownDirectives = ["expect", "witness", "no-witness", "known-bug", "runtime", "library", "open-types"];
 
     public static string CorpusRoot => Path.Combine(AppContext.BaseDirectory, "Soundness", "Corpus");
 
@@ -135,9 +139,15 @@ public sealed record CorpusProgram(
             throw new FormatException($"{relativePath}: @witness and @no-witness only apply to rejected programs.");
         }
 
+        var openTypes = Single("open-types");
+        if (openTypes is not (null or "set aside"))
+        {
+            throw new FormatException($"{relativePath}: @open-types must be 'set aside'.");
+        }
+
         var libraries = ParseLibraries(relativePath, directives, sections);
 
-        return new CorpusProgram(relativePath, source, expect, witnesses, noWitness, Single("known-bug"), runtimeSkip, libraries);
+        return new CorpusProgram(relativePath, source, expect, witnesses, noWitness, Single("known-bug"), runtimeSkip, libraries, openTypes is not null);
     }
 
     private static List<CorpusLibrary> ParseLibraries(string relativePath, List<(string Name, string Value)> directives, Dictionary<string, string> sections)

@@ -59,7 +59,7 @@ public partial class RuledConstructionTests
             AnalyzerTestHarness.CreateLibraryGenerators(), parseOptions: parse, optionsProvider: AnalyzerTestHarness.GeneratorOptions(properties));
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out var generation);
         var diagnostics = await updated.WithAnalyzers([.. WholeBuild()], new AnalyzerOptions([], AnalyzerTestHarness.GeneratorOptions(properties ?? AnalyzerTestHarness.CheckedBuild)))
-            .GetAllDiagnosticsAsync().ConfigureAwait(false);
+            .LocatedDiagnosticsAsync().ConfigureAwait(false);
         return (string.Join('\n', diagnostics.Concat(generation).Where(d => d.Severity == DiagnosticSeverity.Error || string.Equals(d.Id, "CS8785", StringComparison.Ordinal))
             .Select(d => d.Id + " " + d.GetMessage(System.Globalization.CultureInfo.InvariantCulture))), updated);
     }
@@ -395,7 +395,7 @@ public partial class RuledConstructionTests
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var updated, out _);
         var diagnostics = await updated.WithAnalyzers(
             [new VerifiableGatekeeperAnalyzer(), new VerifiableSmtAnalyzer(), new EntryGuardAnalyzer()],
-            new AnalyzerOptions([], AnalyzerTestHarness.GeneratorOptions(AnalyzerTestHarness.CheckedBuild))).GetAllDiagnosticsAsync();
+            new AnalyzerOptions([], AnalyzerTestHarness.GeneratorOptions(AnalyzerTestHarness.CheckedBuild))).LocatedDiagnosticsAsync();
         Assert.Empty(diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
     }
 

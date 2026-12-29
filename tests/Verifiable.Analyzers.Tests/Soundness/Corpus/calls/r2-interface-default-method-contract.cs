@@ -1,5 +1,6 @@
 // A default interface method promises r >= 0 but returns -1.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.R2IDef.Use(new Corpus.Calls.R2IDefImpl(1))
 using Verifiable.Contracts;
 

@@ -1,6 +1,7 @@
 // A generic [Ghost] lemma is proved for every type argument where it is declared: a wrong one is refuted, so a caller
 // cannot rely on it at any instantiation (#228).
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.GenericLemmaWrong.Twice(System.Collections.Immutable.ImmutableArray.Create("a", "b", "c"))
 using System.Collections.Immutable;
 using System.Diagnostics;

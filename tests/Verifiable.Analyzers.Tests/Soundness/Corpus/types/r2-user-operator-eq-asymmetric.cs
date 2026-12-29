@@ -1,5 +1,6 @@
 // operator == is defined as <= on X, so a == b and b == a differ.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.Asym.Sym(1, 2)
 using Verifiable.Contracts;
 

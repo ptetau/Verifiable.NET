@@ -116,16 +116,17 @@ public class RuledFormFixTests
     {
         var after = await AssertFixKeeps(One(
             """
+            public record U(int N);
             public static class Outer
             {
                 [Verifiable]
-                public readonly record struct A<T>(T Item, int Count) where T : struct
+                public readonly record struct A<T>(T Item, int Count) where T : U
                 {
                     [Invariant("Some.")] public bool Ok() => Count >= 0;
                 }
             }
             """,
-            "var a = new Outer.A<int>(1, 2); o.Add(a); var json = JsonSerializer.Serialize(a); o.Add(JsonSerializer.Deserialize<Outer.A<int>>(json).Equals(a));"));
+            "var a = new Outer.A<U>(new U(1), 2); o.Add(a); var json = JsonSerializer.Serialize(a); o.Add(JsonSerializer.Deserialize<Outer.A<U>>(json).Equals(a));"));
 
         Assert.Contains("public static partial class Outer", Text(after), StringComparison.Ordinal);
     }

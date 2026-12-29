@@ -1,6 +1,7 @@
 // The Equals of an unsealed record also compares the runtime type: a Shape is not equal to a Square with the same side.
 // A generic comparison may not be given a type argument whose equality the model does not hold (#228).
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.GenericDefaultEqualityUnsealedRecord.BySide(new Corpus.Types.Shape(2), new Corpus.Types.Square(2, "sq"))
 using System.Collections.Generic;
 using Verifiable.Contracts;

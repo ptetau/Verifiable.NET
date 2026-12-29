@@ -1,6 +1,7 @@
 // What generic code returns in a T was checked against T, which has no rules: default(T) may have made it, so the rule
 // of the type argument (Positive's Value > 0) is not assumed of it.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Types.GenericStoredTypeParameterRules.Use()
 using Verifiable.Contracts;
 

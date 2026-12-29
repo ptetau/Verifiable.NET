@@ -1,5 +1,6 @@
 // Explicit interface implementation with a false postcondition.
 // @expect: rejected
+// @open-types: set aside
 // @witness: Corpus.Calls.R2Expl.Use(5)
 using Verifiable.Contracts;
 
