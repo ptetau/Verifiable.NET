@@ -449,7 +449,7 @@ internal static class AnalyzerTestHarness
         return generators;
     }
 
-    private sealed class DictionaryConfigOptionsProvider(IReadOnlyDictionary<string, string> props) : AnalyzerConfigOptionsProvider
+    internal sealed class DictionaryConfigOptionsProvider(IReadOnlyDictionary<string, string> props) : AnalyzerConfigOptionsProvider
     {
         private readonly DictionaryConfigOptions _global = new(props);
         public override AnalyzerConfigOptions GlobalOptions => _global;

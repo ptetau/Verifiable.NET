@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -18,6 +20,15 @@ internal static class CertainValues
 {
     /// <summary>How many locals deep <see cref="SoleValue"/> follows a value back to where it was made.</summary>
     private const int MaxLocalDepth = 4;
+
+    /// <summary>
+    /// How many locals <see cref="IsStatedNotNull(IOperation)"/> follows before it answers that nothing is known. A bound, so that a
+    /// local made from itself (which is met while code is typed) ends, and a long chain of locals costs each use little.
+    /// </summary>
+    private const int MaxStatedDepth = 32;
+
+    /// <summary>The <see cref="SoleValue"/> of every local of a member body, read once for each body.</summary>
+    private static readonly ConditionalWeakTable<IOperation, Dictionary<ISymbol, IOperation?>> SoleValuesByBody = new();
 
     /// <summary>Whether <paramref name="value"/>, passed where <paramref name="fact"/> is assumed of it, meets it.</summary>
     internal static bool Meets(EntryFact fact, IOperation value) => Holds(fact.Fact, fact.AboutAPart, value, 0);
@@ -116,7 +127,9 @@ internal static class CertainValues
     /// Whether <paramref name="value"/> is certainly not null, or C# knows it is not: not after <c>!</c>, and not from where
     /// nullable annotations are off, which say nothing (#364).
     /// </summary>
-    internal static bool IsStatedNotNull(IOperation value)
+    internal static bool IsStatedNotNull(IOperation value) => IsStatedNotNull(value, 0);
+
+    private static bool IsStatedNotNull(IOperation value, int depth)
     {
         var op = Strip(value);
         if (IsNotNull(op, 0))
@@ -126,13 +139,19 @@ internal static class CertainValues
 
         if (SoleValue(op) is { } initial)
         {
-            return IsStatedNotNull(initial);
+            return depth < MaxStatedDepth && IsStatedNotNull(initial, depth + 1);
+        }
+
+        // After `!` C# says not null whatever it knew before, so nothing is known of the value.
+        if (Suppression(op.Syntax) is not null)
+        {
+            return false;
         }
 
         var syntax = op.Syntax;
-        while (syntax is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } or ParenthesizedExpressionSyntax)
+        while (syntax is ParenthesizedExpressionSyntax parenthesized)
         {
-            syntax = syntax is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)syntax).Expression;
+            syntax = parenthesized.Expression;
         }
 
         // Where nothing was analysed (nullable off), what the value's type was declared as still counts.
@@ -143,6 +162,27 @@ internal static class CertainValues
             Microsoft.CodeAnalysis.NullableAnnotation.None => op.Type?.NullableAnnotation == Microsoft.CodeAnalysis.NullableAnnotation.NotAnnotated,
             _ => false,
         };
+    }
+
+    /// <summary>The <c>!</c> the expression at <paramref name="syntax"/> is under, through parentheses; null when none.</summary>
+    internal static SyntaxNode? Suppression(SyntaxNode syntax)
+    {
+        while (syntax is ParenthesizedExpressionSyntax inner)
+        {
+            syntax = inner.Expression;
+        }
+
+        while (!syntax.IsKind(SyntaxKind.SuppressNullableWarningExpression) && syntax.Parent is ParenthesizedExpressionSyntax outer)
+        {
+            syntax = outer;
+        }
+
+        if (syntax.IsKind(SyntaxKind.SuppressNullableWarningExpression))
+        {
+            return syntax;
+        }
+
+        return syntax.Parent is { } parent && parent.IsKind(SyntaxKind.SuppressNullableWarningExpression) ? parent : null;
     }
 
     private static bool IsModelled(IInvocationOperation invocation) =>
@@ -239,7 +279,7 @@ internal static class CertainValues
     /// assigned again, passed by <see langword="ref"/>, <see langword="out"/> or <see langword="in"/>, deconstructed into,
     /// or referred to by <see langword="ref"/> or address, anywhere in the member, its lambdas and its local functions.
     /// </summary>
-    private static IOperation? SoleValue(IOperation op)
+    internal static IOperation? SoleValue(IOperation op)
     {
         if (op is not ILocalReferenceOperation { Local: { RefKind: RefKind.None, IsConst: false } local } || !IsUnchangedInPlace(local.Type))
         {
@@ -257,25 +297,26 @@ internal static class CertainValues
             return null;
         }
 
-        IOperation? initial = null;
-        foreach (var node in root.Descendants())
-        {
-            if (node is IVariableDeclaratorOperation declarator && SymbolEqualityComparer.Default.Equals(declarator.Symbol, local))
-            {
-                if (initial is not null || declarator.GetVariableInitializer() is not { Value: var value })
-                {
-                    return null;
-                }
+        return SoleValuesByBody.GetValue(root, SoleValues).TryGetValue(local, out var sole) ? sole : null;
+    }
 
-                initial = value;
-            }
-            else if (node is ILocalReferenceOperation reference && SymbolEqualityComparer.Default.Equals(reference.Local, local) && MayChange(reference))
+    /// <summary>Each local <paramref name="body"/> declares or may change, with the value it always holds, or null.</summary>
+    private static Dictionary<ISymbol, IOperation?> SoleValues(IOperation body)
+    {
+        var values = new Dictionary<ISymbol, IOperation?>(SymbolEqualityComparer.Default);
+        foreach (var node in body.Descendants())
+        {
+            if (node is IVariableDeclaratorOperation declarator)
             {
-                return null;
+                values[declarator.Symbol] = values.ContainsKey(declarator.Symbol) ? null : declarator.GetVariableInitializer()?.Value;
+            }
+            else if (node is ILocalReferenceOperation reference && MayChange(reference))
+            {
+                values[reference.Local] = null;
             }
         }
 
-        return initial;
+        return values;
     }
 
     private static bool IsUnchangedInPlace(ITypeSymbol type) => type switch

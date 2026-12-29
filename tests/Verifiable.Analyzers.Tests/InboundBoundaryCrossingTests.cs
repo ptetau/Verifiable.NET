@@ -286,9 +286,18 @@ public class InboundBoundaryCrossingTests
         Assert.True(ver008.Exists(d => d.GetMessage(CultureInfo.InvariantCulture).Contains(expected, StringComparison.Ordinal)), Show(ver008));
     }
 
-    /// <summary>Shell code that respects the contract, or passes values that cannot break it, is left alone.</summary>
+    /// <summary>A null made for a parameter that says it is not null is reported, also where the member never reads it (#364).</summary>
     [Theory]
     [InlineData("_ = Core.Plain(x, null!);")]
+    [InlineData("_ = new Customer(null!);")]
+    public async Task ANullMadeByUnprovedCode_IsReported(string body)
+    {
+        var ver008 = await Ver008Async(Shell(body));
+        Assert.True(ver008.Count == 1, Show(ver008));
+    }
+
+    /// <summary>Shell code that respects the contract, or passes values that cannot break it, is left alone.</summary>
+    [Theory]
     [InlineData("_ = Core.Id(new TodoId(1));")]
     [InlineData("_ = Core.Left(new Pair(new Customer(\"a\"), 1));")]
     [InlineData("var t = new TodoId(1); _ = Core.Id(t);")]
@@ -317,7 +326,6 @@ public class InboundBoundaryCrossingTests
     [InlineData("_ = a.Size + pair.Count;")]
     [InlineData("_ = nameof(Core.Guarded);")]
     [InlineData("_ = default(int?);")]
-    [InlineData("_ = new Customer(null!);")]
     [InlineData("_ = new int[x];")]
     [InlineData("_ = Core.NameLength(x > 0 ? new Customer(\"a\") : new Customer(\"b\"));")]
     [InlineData("_ = Core.NameLength(new Factory().Fixed());")]

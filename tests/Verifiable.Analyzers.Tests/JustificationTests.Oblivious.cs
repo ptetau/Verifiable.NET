@@ -49,7 +49,7 @@ public partial class JustificationTests
     [InlineData("Read(Outer<Square>.Inner r) => r.V.Size", "Read(new Outer<Square>.Inner(new Square(1)))")]
     [InlineData("Read<T>(T r) where T : Shape => r.Size", "Read<Shape>(new Shape(1))")]
     public async Task ACertainPartGivenWithNullableOff_IsAccepted(string member, string call) =>
-        Assert.Empty(await Refusals(Program(Parts + Class("[Unverifiable] static Square Old() => null!; public static int " + member + "; " + Off +
+        Assert.Empty(await Refusals(Program(Parts + Class("[Unverifiable] static Square? Old() => null; public static int " + member + "; " + Off +
             "[Unverifiable] public static object Shell() => " + call + ";"))));
 
     private static async Task ReportedAndThrows(string members)
